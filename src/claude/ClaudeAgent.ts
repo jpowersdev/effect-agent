@@ -28,9 +28,9 @@
 import type {
   AccountInfo,
   EffortLevel,
-  HookCallback,
   HookCallbackMatcher,
   HookEvent,
+  HookInput,
   McpServerConfig,
   Options,
   SDKRateLimitInfo,
@@ -40,7 +40,7 @@ import type {
   SettingSource,
   SyncHookJSONOutput,
 } from "@anthropic-ai/claude-agent-sdk"
-import { Array as Arr, Cause, Clock, Context, DateTime, type Duration, Effect, Fiber, FileSystem, Layer, Option, Path, pipe, Record, Stream, String as Str, Tracer } from "effect"
+import { Array as Arr, Cause, Clock, Context, DateTime, type Duration, Effect, Fiber, FileSystem, Layer, Option, Path, pipe, Predicate, Record, Stream, String as Str, Tracer } from "effect"
 import { SecureRandom } from "effect/crypto"
 import { tmpdir } from "../internal/node.ts"
 import {
@@ -131,6 +131,10 @@ export interface ClaudeAgentOptions {
   /** Default for `RunOptions.watchdog.grace` (10 seconds when neither is set). */
   readonly stallGrace?: Duration.Input
 }
+
+/** An untyped value's fields, to read as unknowns: an object's own, an array's by index, none for anything else. */
+const record = (value: unknown): { readonly [key: string]: unknown } =>
+  Predicate.isObject(value) ? value : Arr.isArray(value) ? Record.fromEntries(Arr.map(value, (item, i) => [String(i), item])) : {}
 
 // ---------------------------------------------------------------------------
 // RunOptions -> SDK Options
@@ -231,8 +235,8 @@ const runBeforeTool = (run: RunHook, hook: () => Effect.Effect<BeforeToolResult>
  */
 export const toolResponseText = (response: unknown): string => {
   if (typeof response === "string") return response
-  if (typeof response === "object" && response !== null) {
-    const r = response as Record<string, unknown>
+  if (Predicate.isObject(response)) {
+    const r = response
     if (typeof r.stdout === "string" || typeof r.stderr === "string") {
       return pipe(
         [r.stdout, r.stderr],
@@ -250,14 +254,17 @@ type ContextEvent = "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "Stop"
 const addContext = (hookEventName: ContextEvent, text: string | undefined): SyncHookJSONOutput =>
   text === undefined ? {} : ({ hookSpecificOutput: { hookEventName, additionalContext: text } })
 
+const isHookFor = <E extends HookEvent>(input: HookInput, event: E): input is Extract<HookInput, { readonly hook_event_name: E }> =>
+  input.hook_event_name === event
+
 const matcher = <E extends HookEvent>(
   event: E,
-  handle: (input: Extract<Parameters<HookCallback>[0], { readonly hook_event_name: E }>, signal: AbortSignal) => Promise<SyncHookJSONOutput>,
+  handle: (input: Extract<HookInput, { readonly hook_event_name: E }>, signal: AbortSignal) => Promise<SyncHookJSONOutput>,
 ): Array<HookCallbackMatcher> => [
   {
     hooks: [
       (input, _toolUseId, { signal }) =>
-        input.hook_event_name === event ? handle(input as never, signal) : Promise.resolve({}),
+        isHookFor(input, event) ? handle(input, signal) : Promise.resolve({}),
     ],
   },
 ]
@@ -468,7 +475,7 @@ const firstLine = (text: string, max = 200): string => {
  * @internal
  */
 export const toolSummary = (name: string, input: unknown): string => {
-  const i = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>
+  const i = record(input)
   const pick = (...keys: ReadonlyArray<string>) => {
     for (const k of keys) if (typeof i[k] === "string" && i[k] !== "") return firstLine(i[k])
     return undefined
@@ -513,7 +520,7 @@ export const flattenToolContent = (content: unknown): string => {
   return pipe(
     content,
     Arr.map((block) => {
-      const b = (typeof block === "object" && block !== null ? block : {}) as Record<string, unknown>
+      const b = record(block)
       if (b.type === "text" && typeof b.text === "string") return b.text
       return `[${typeof b.type === "string" ? b.type : "content"}]`
     }),
@@ -562,10 +569,10 @@ const limitWindow = (label: string, w: { readonly utilization?: unknown; readonl
  * @internal
  */
 export const limitWindows = (info: SDKRateLimitInfo): Array<LimitWindowStatus> => {
-  const unified = (info as { readonly unifiedWindows?: unknown }).unifiedWindows
+  const unified = Predicate.hasProperty(info, "unifiedWindows") ? info.unifiedWindows : undefined
   if (typeof unified === "object" && unified !== null) {
     return pipe(
-      unified as Record<string, unknown>,
+      record(unified),
       Record.toEntries,
       Arr.flatMap(([label, w]) => (typeof w === "object" && w !== null ? [limitWindow(label, w)] : [])),
     )
@@ -1002,13 +1009,14 @@ const stepFrame = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame): Step
     }
     case "assistant": {
       const turn = state.turn
-      const error = (frame).error
+      const error = frame.error
       if (turn !== null && error !== undefined && (frame.parent_tool_use_id ?? null) === null) {
-        const params = (frame as { readonly api_error_params?: { readonly rate_limit_info?: SDKRateLimitInfo } })
-          .api_error_params
+        // `api_error_params` is not in the SDK's types; its `rate_limit_info` is trusted as a typed `rate_limit_event`'s is.
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+        const info = record(record(frame).api_error_params).rate_limit_info as SDKRateLimitInfo | null | undefined
         const next: State = {
           ...state,
-          turn: { ...turn, assistantError: error, rateLimit: params?.rate_limit_info ?? turn.rateLimit },
+          turn: { ...turn, assistantError: error, rateLimit: info ?? turn.rateLimit },
         }
         return { state: next, events: frameEvents(frame, turn.turnId) }
       }
@@ -1079,6 +1087,9 @@ export const markStalled = (state: State, turnId: TurnId, stall: Stall): State =
 // ---------------------------------------------------------------------------
 
 const agentError = Session.agentError(provider)
+const isUuid = (text: string): text is `${string}-${string}-${string}-${string}-${string}` =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text)
+
 const sessionClosed = Session.sessionClosed(provider)
 const timed = Session.timed(provider)
 
@@ -1213,7 +1224,8 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
   const submit = (input: Input, priority: "next" | "later") =>
     Effect.gen(function* () {
       // The SDK types a uuid by its shape; a UUIDv4 has it.
-      const uuid = SecureRandom.uuidV4Unsafe() as `${string}-${string}-${string}-${string}-${string}`
+      const uuid = SecureRandom.uuidV4Unsafe()
+      if (!isUuid(uuid)) return yield* Effect.die(`not a uuid: ${uuid}`)
       const id = MessageId.make(uuid)
       // Check and register in one step, so `finish` either fails this message or we see `closed`.
       yield* Effect.suspend(() => {
@@ -1325,11 +1337,11 @@ const percent = (value: unknown): number | null => (typeof value === "number" &&
  */
 export const usageWindows = (rateLimits: unknown): Array<LimitWindowStatus> => {
   if (typeof rateLimits !== "object" || rateLimits === null) return []
-  const r = rateLimits as Record<string, unknown>
+  const r = record(rateLimits)
   const windows: Array<LimitWindowStatus> = []
   for (const [label, value] of Record.toEntries(r)) {
     if (label === "extra_usage" || typeof value !== "object" || value === null || Arr.isArray(value)) continue
-    const w = value as Record<string, unknown>
+    const w = record(value)
     if (!("utilization" in w) || !("resets_at" in w)) continue
     windows.push({
       window: normalizeWindow(label),
@@ -1340,8 +1352,9 @@ export const usageWindows = (rateLimits: unknown): Array<LimitWindowStatus> => {
     })
   }
   if (Arr.isArray(r.model_scoped)) {
-    for (const value of r.model_scoped as ReadonlyArray<Record<string, unknown>>) {
-      if (typeof value?.display_name !== "string") continue
+    for (const scoped of r.model_scoped) {
+      const value = record(scoped)
+      if (typeof value.display_name !== "string") continue
       windows.push({
         window: "other",
         label: `model_scoped:${value.display_name}`,
@@ -1352,9 +1365,10 @@ export const usageWindows = (rateLimits: unknown): Array<LimitWindowStatus> => {
     }
   }
   if (windows.length === 0 && Arr.isArray(r.limits)) {
-    for (const value of r.limits as ReadonlyArray<Record<string, unknown>>) {
-      if (typeof value?.kind !== "string") continue
-      const model = (value.scope as { model?: { display_name?: unknown } } | null | undefined)?.model?.display_name
+    for (const limit of r.limits) {
+      const value = record(limit)
+      if (typeof value.kind !== "string") continue
+      const model = record(record(value.scope).model).display_name
       const window: LimitWindow = value.kind === "session" ? "five_hour" : value.kind === "weekly_all" ? "weekly" : "other"
       windows.push({
         window,
@@ -1408,11 +1422,11 @@ const interruptMarker = /^\[Request interrupted by user/
 const promptText = (content: unknown): string | null => {
   if (typeof content === "string") return content
   if (!Arr.isArray(content) || content.length === 0) return null
-  const blocks = content as ReadonlyArray<{ readonly type?: unknown; readonly text?: unknown }>
-  if (Arr.some(blocks, (b) => b?.type === "tool_result")) return null
+  const blocks = Arr.map(content, record)
+  if (Arr.some(blocks, (b) => b.type === "tool_result")) return null
   return pipe(
     blocks,
-    Arr.flatMap((b) => (b?.type === "text" && typeof b.text === "string" ? [b.text] : [])),
+    Arr.flatMap((b) => (b.type === "text" && typeof b.text === "string" ? [b.text] : [])),
     Arr.join("\n"),
   )
 }
@@ -1480,7 +1494,9 @@ export const historyEvents = (messages: ReadonlyArray<SessionMessage>): Array<Ag
       }
     }
     if (m.type === "assistant" && m.parent_tool_use_id === null) lastStop = message.stop_reason ?? null
-    for (const event of frameEvents(m as unknown as ClaudeSdk.Frame, turnId)) {
+    // A transcript message is a frame as the CLI stored it; the SDK types it loosely (`message: unknown`).
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    for (const event of frameEvents(m as ClaudeSdk.Frame, turnId)) {
       if (historyTags.has(event._tag)) events.push({ ...event, raw })
     }
   }

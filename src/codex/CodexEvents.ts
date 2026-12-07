@@ -266,17 +266,12 @@ export const classifyOutcome = (turn: P.Turn, ctx: OutcomeContext): TurnOutcome 
   const error = turn.error
   const message = error?.message ?? `turn ${turn.status}`
   const kind = errorKind(error?.codexErrorInfo)
-  // Typed so each case must be a kind protocol.ts names.
-  switch (kind as P.CodexErrorKind | null) {
-    case "usageLimitExceeded":
-      return UsageLimited.make({ message, ...usageLimitDetails(ctx.rateLimits) })
-    case "unauthorized":
-      return AuthFailed.make({ message })
-    case "contextWindowExceeded":
-      return ContextExhausted.make({ message })
-    case "sessionBudgetExceeded":
-      return SpendCapReached.make({ message, capUsd: ctx.capUsd ?? 0, spentUsd: null, estimated: false })
-  }
+  // Typed so each kind must be one protocol.ts names.
+  const is = (named: P.CodexErrorKind): boolean => kind === named
+  if (is("usageLimitExceeded")) return UsageLimited.make({ message, ...usageLimitDetails(ctx.rateLimits) })
+  if (is("unauthorized")) return AuthFailed.make({ message })
+  if (is("contextWindowExceeded")) return ContextExhausted.make({ message })
+  if (is("sessionBudgetExceeded")) return SpendCapReached.make({ message, capUsd: ctx.capUsd ?? 0, spentUsd: null, estimated: false })
   if (kind !== null && throttleKinds.has(kind)) return Throttled.make({ message, retriesLeft: 0 })
   return AgentFailed.make({ message, kind })
 }
@@ -329,7 +324,7 @@ export const toolCallOf = (item: P.ThreadItem): ToolCallInfo | null => {
 }
 
 const textOf = (c: unknown): string | undefined =>
-  typeof c === "object" && c !== null && typeof (c as { text?: unknown }).text === "string" ? (c as { text: string }).text : undefined
+  typeof c === "object" && c !== null && "text" in c && typeof c.text === "string" ? c.text : undefined
 
 const textOfContent = (content: ReadonlyArray<unknown> | null | undefined): string =>
   pipe(content ?? [], Arr.map((c) => textOf(c) ?? Json.stringify(c)), Arr.join("\n"))
@@ -440,32 +435,34 @@ export const mapNotification = (msg: P.Incoming, state: MapState, nowMs: number)
 
   if ("id" in msg && msg.id !== undefined) return [{ _tag: "Other", raw }] // server request
 
-  // Typed so each case must be a method protocol.ts names.
-  switch (msg.method as P.NotificationMethod) {
-    case "item/started": {
-      const item = (params as P.ItemNotification).item
-      if (item.type === "reasoning" || item.type === "agentMessage") return heartbeat()
-      const events = call(item)
-      return events.length > 0 ? events : [{ _tag: "Other", raw }]
-    }
-    case "item/completed": {
-      const item = (params as P.ItemNotification).item
-      if (P.isItem(item, "agentMessage")) return [{ _tag: "Text", turnId, text: item.text ?? "", raw }]
-      if (item.type === "contextCompaction") return [{ _tag: "Compacted", turnId, trigger: null, raw }]
-      if (item.type === "reasoning") return heartbeat()
-      const result = toolResultOf(item)
-      if (result === null) return [{ _tag: "Other", raw }]
-      return [...call(item), { _tag: "ToolResult", turnId, callId: item.id, ...result, raw }]
-    }
-    case "account/rateLimits/updated": {
-      state.rateLimits = mergeRateLimits(state.rateLimits, (params as P.RateLimitsUpdatedNotification).rateLimits)
-      return [{ _tag: "LimitsUpdated", windows: limitWindows(state.rateLimits), raw }]
-    }
-    case "error": {
-      const n = params as P.ErrorNotification
-      if (!n.willRetry) return [{ _tag: "Other", raw }]
-      const message = n.error?.message ?? "retrying"
-      return [{ _tag: "Retrying", turnId, ...parseRetry(message), delayMs: null, message, raw }]
+  // Any other frame (a method protocol.ts doesn't name, or params that aren't an object) goes on to the lines below the switch.
+  if (P.isKnownNotification(msg)) {
+    switch (msg.method) {
+      case "item/started": {
+        const item = msg.params.item
+        if (item.type === "reasoning" || item.type === "agentMessage") return heartbeat()
+        const events = call(item)
+        return events.length > 0 ? events : [{ _tag: "Other", raw }]
+      }
+      case "item/completed": {
+        const item = msg.params.item
+        if (P.isItem(item, "agentMessage")) return [{ _tag: "Text", turnId, text: item.text ?? "", raw }]
+        if (item.type === "contextCompaction") return [{ _tag: "Compacted", turnId, trigger: null, raw }]
+        if (item.type === "reasoning") return heartbeat()
+        const result = toolResultOf(item)
+        if (result === null) return [{ _tag: "Other", raw }]
+        return [...call(item), { _tag: "ToolResult", turnId, callId: item.id, ...result, raw }]
+      }
+      case "account/rateLimits/updated": {
+        state.rateLimits = mergeRateLimits(state.rateLimits, msg.params.rateLimits)
+        return [{ _tag: "LimitsUpdated", windows: limitWindows(state.rateLimits), raw }]
+      }
+      case "error": {
+        const n = msg.params
+        if (!n.willRetry) return [{ _tag: "Other", raw }]
+        const message = n.error?.message ?? "retrying"
+        return [{ _tag: "Retrying", turnId, ...parseRetry(message), delayMs: null, message, raw }]
+      }
     }
   }
   if (heartbeatMethods.has(msg.method)) return heartbeat()
@@ -532,13 +529,14 @@ export const accountStatus = (
       : spendLimited
         ? "spend_limited"
         : null
-  const acct = account.account as { readonly planType?: string | null } | null
+  const acct = account.account
+  const plan = typeof acct === "object" && acct !== null && "planType" in acct ? acct.planType : null
   return {
     provider: "codex",
     usable: reason === null,
     reason,
     windows,
-    plan: acct?.planType ?? main?.planType ?? null,
+    plan: plan ?? main?.planType ?? null,
     checkedAt: DateTime.makeUnsafe(checkedAtMs),
   }
 }
@@ -598,7 +596,7 @@ export const historyEvents = (turns: ReadonlyArray<P.Turn>): Array<AgentEvent> =
       if (call === null) continue
       out.push({ _tag: "ToolCall", turnId, callId: item.id, ...call, raw: item })
       const result = toolResultOf(item)
-      if (result !== null && (item as { readonly status?: unknown }).status !== "inProgress") {
+      if (result !== null && !("status" in item && item.status === "inProgress")) {
         out.push({ _tag: "ToolResult", turnId, callId: item.id, ...result, raw: item })
       }
     }

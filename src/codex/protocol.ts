@@ -472,6 +472,62 @@ export interface RateLimitsUpdatedNotification {
   readonly rateLimits: RateLimitSnapshot
 }
 
+/** The notifications whose `params` effect-agent reads. */
+type ReadNotification =
+  | { readonly method: "turn/started" | "turn/completed"; readonly params: TurnNotification }
+  | { readonly method: "item/started" | "item/completed"; readonly params: ItemNotification }
+  | { readonly method: "thread/tokenUsage/updated"; readonly params: TokenUsageNotification }
+  | { readonly method: "account/rateLimits/updated"; readonly params: RateLimitsUpdatedNotification }
+  | { readonly method: "error"; readonly params: ErrorNotification }
+
+/**
+ * A frame whose `method` is one of `NotificationMethod`, with the `params`
+ * app-server sends for it. `params` is `unknown` where effect-agent reads nothing from it.
+ */
+export type KnownNotification =
+  | ReadNotification
+  | { readonly method: Exclude<NotificationMethod, ReadNotification["method"]>; readonly params: unknown }
+
+/** Every `NotificationMethod`: whether its `params` are read, so must be an object. */
+const notificationParamsRead = {
+  "turn/started": true,
+  "turn/completed": true,
+  "item/started": true,
+  "item/completed": true,
+  "thread/tokenUsage/updated": true,
+  "account/rateLimits/updated": true,
+  error: true,
+  "item/agentMessage/delta": false,
+  "item/reasoning/textDelta": false,
+  "item/reasoning/summaryTextDelta": false,
+  "item/reasoning/summaryPartAdded": false,
+  "item/commandExecution/outputDelta": false,
+  "item/fileChange/outputDelta": false,
+  "item/plan/delta": false,
+  "item/mcpToolCall/progress": false,
+  "turn/plan/updated": false,
+  "turn/diff/updated": false,
+  "turn/moderationMetadata": false,
+  "remoteControl/status/changed": false,
+  "rawResponse/completed": false,
+  "rawResponseItem/completed": false,
+} satisfies { readonly [M in NotificationMethod]: M extends ReadNotification["method"] ? true : false }
+
+/** By any string. Only the methods above map to a boolean (`toString` and the like are inherited, and aren't). */
+const paramsReadByMethod: { readonly [method: string]: unknown } = notificationParamsRead
+
+/**
+ * Narrows a frame to a `KnownNotification` by its `method`. This is where the
+ * shapes app-server promises are trusted: of `params`, only "is an object" is
+ * checked (where they are read), never the fields. Any other frame, including a
+ * named method whose `params` aren't an object, is not one.
+ */
+export const isKnownNotification = (msg: Message): msg is Message & KnownNotification => {
+  const paramsRead = msg.method === undefined ? undefined : paramsReadByMethod[msg.method]
+  if (typeof paramsRead !== "boolean") return false
+  return !paramsRead || (typeof msg.params === "object" && msg.params !== null)
+}
+
 // ---------------------------------------------------------------------------
 // Server -> client requests we answer
 // ---------------------------------------------------------------------------

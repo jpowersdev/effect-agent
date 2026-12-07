@@ -33,7 +33,7 @@
  * @since 0.1.0
  */
 import type { HookEvent, HookInput } from "@anthropic-ai/claude-agent-sdk"
-import { Array as Arr, Cause, Effect, Exit, FileSystem, Layer, Option, pipe, type PlatformError, Queue, Schema, Scope, Semaphore, Stream, String as Str } from "effect"
+import { Array as Arr, Cause, Effect, Exit, FileSystem, Layer, Option, pipe, type PlatformError, Predicate, Queue, Schema, Scope, Semaphore, Stream, String as Str } from "effect"
 import * as Json from "../internal/json.ts"
 import * as ClaudeSdk from "./ClaudeSdk.ts"
 
@@ -45,7 +45,10 @@ import * as ClaudeSdk from "./ClaudeSdk.ts"
  */
 export type Recording = ReadonlyArray<ClaudeSdk.RecordLine>
 
-const isRecordLine = Schema.is(Schema.Struct({ dir: Schema.Literals(["out", "in", "ctl", "hook", "status", "history", "error"]) }))
+const hasDir = Schema.is(Schema.Struct({ dir: Schema.Literals(["out", "in", "ctl", "hook", "status", "history", "error"]) }))
+
+/** The SDK frames inside are the SDK's types; only the line's own shape (its `dir`) is checked. */
+const isRecordLine = (value: unknown): value is ClaudeSdk.RecordLine => hasDir(value)
 
 /**
  * Parse a JSONL recording; blank lines are skipped. Throws on a line that isn't a `RecordLine`.
@@ -58,8 +61,7 @@ export const parse = (text: string): Recording =>
     if (Str.trim(line) === "") return []
     const value = Option.getOrUndefined(Json.parse(line))
     if (!isRecordLine(value)) throw new Error(`line ${i + 1} of the recording is not a recording line: ${Str.slice(0, 200)(line)}`)
-    // The SDK frames inside are the SDK's types; only the line's own shape is checked.
-    return [value as ClaudeSdk.RecordLine]
+    return [value]
   })
 
 /**
@@ -148,7 +150,8 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
       if (ids.size === 0) return value
       let text = Json.stringify(value)
       for (const [recorded, actual] of ids) if (recorded !== actual) text = Str.replaceAll(recorded, actual)(text)
-      // The same value with ids swapped: still an `A`.
+      // The same value with ids swapped: still an `A`, which a JSON round trip can't show.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
       return Option.getOrElse(Json.parse(text), () => value) as A
     }
 
@@ -192,8 +195,10 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
 
         const callHook = (line: Extract<ClaudeSdk.RecordLine, { dir: "hook" }>) =>
           Effect.gen(function* () {
+            // A recorded hook input is what the SDK passed the recorded run's callbacks; it is not checked, as the frames aren't.
+            // oxlint-disable-next-line typescript/no-unsafe-type-assertion
             const input = remap(line.input) as HookInput
-            const toolUseId = (input as { tool_use_id?: string }).tool_use_id
+            const toolUseId = Predicate.hasProperty(input, "tool_use_id") && typeof input.tool_use_id === "string" ? input.tool_use_id : undefined
             const outputs: Array<unknown> = []
             for (const matcher of sdkOptions.hooks?.[line.event] ?? []) {
               for (const callback of matcher.hooks) {

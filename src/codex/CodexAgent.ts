@@ -578,10 +578,11 @@ export const step = (ctx: StepContext, state: State, msg: P.Incoming): Step => {
   // Subagent threads share the connection; their turns aren't ours.
   if (typeof params.threadId === "string" && params.threadId !== ctx.threadId) return other(state, msg)
   let commands: ReadonlyArray<Command> = []
-  if (!("id" in msg && msg.id !== undefined)) {
-    switch (msg.method as P.NotificationMethod) {
+  // Any other frame (a method protocol.ts doesn't name, or params that aren't an object) goes straight to `mapNotification`.
+  if (!("id" in msg && msg.id !== undefined) && P.isKnownNotification(msg)) {
+    switch (msg.method) {
       case "turn/started": {
-        const turnId = TurnId.make((msg.params as P.TurnNotification).turn.id)
+        const turnId = TurnId.make(msg.params.turn.id)
         // A turn we didn't start (e.g. app-server continuing one) still gets tracked.
         const run = state.run ?? newRun(state, [])
         const nextSeq = state.run === null ? state.nextSeq + 1 : state.nextSeq
@@ -594,7 +595,7 @@ export const step = (ctx: StepContext, state: State, msg: P.Incoming): Step => {
         }
       }
       case "turn/completed": {
-        const turn = (msg.params as P.TurnNotification).turn
+        const turn = msg.params.turn
         const run = state.run
         if (run === null || (run.turnId !== null && run.turnId !== turn.id)) return other(state, msg)
         const turnId = run.turnId ?? TurnId.make(turn.id)
@@ -605,21 +606,22 @@ export const step = (ctx: StepContext, state: State, msg: P.Incoming): Step => {
         }
       }
       case "thread/tokenUsage/updated": {
-        const next = tokenUsage(ctx, state, msg.params as P.TokenUsageNotification)
+        const next = tokenUsage(ctx, state, msg.params)
         state = next.state
         commands = next.commands
         break
       }
       case "item/started": {
-        const item = (msg.params as P.ItemNotification).item
+        const item = msg.params.item
         const run = state.run
         if (P.isItem(item, "userMessage")) {
           const messageId =
             run === null
               ? undefined
-              : item.clientId !== null && run.unlanded.includes(item.clientId as MessageId)
-                ? (item.clientId as MessageId)
-                : run.unlanded[0]
+              : pipe(
+                  Arr.findFirst(run.unlanded, (id) => id === item.clientId),
+                  Option.getOrElse(() => run.unlanded[0]),
+                )
           if (run === null || messageId === undefined || run.turnId === null) return other(state, msg)
           return {
             state: { ...state, run: { ...run, unlanded: Arr.filter(run.unlanded, (id) => id !== messageId) } },
@@ -633,7 +635,7 @@ export const step = (ctx: StepContext, state: State, msg: P.Incoming): Step => {
         break
       }
       case "item/completed": {
-        const item = (msg.params as P.ItemNotification).item
+        const item = msg.params.item
         if (P.isItem(item, "agentMessage") && state.run !== null) {
           const run = state.run
           state = { ...state, run: { ...run, agentMessages: [...run.agentMessages, { text: item.text ?? "", phase: item.phase ?? null }] } }

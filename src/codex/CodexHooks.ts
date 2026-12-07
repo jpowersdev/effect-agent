@@ -167,8 +167,8 @@ const toml = (s: string) => Json.stringify(s)
 export const stoppedByConfig = (config: Readonly<Record<string, P.JsonValue>> | undefined): string | null => {
   if (config === undefined) return null
   const features = config["features"]
-  const nested = typeof features === "object" && features !== null ? (features as Readonly<Record<string, P.JsonValue>>) : {}
-  if (config["features.hooks"] === false || nested["hooks"] === false) return "features.hooks"
+  const nestedHooks = typeof features === "object" && features !== null && "hooks" in features ? features.hooks : undefined
+  if (config["features.hooks"] === false || nestedHooks === false) return "features.hooks"
   return pipe(
     Record.keys(config),
     Arr.findFirst((key) => key === "hooks" || Str.startsWith("hooks.")(key)),
@@ -270,8 +270,8 @@ export const notRunnable = (hookPlan: Plan, listed: P.HooksListResponse): string
  * @internal
  */
 export const failedCallId = (msg: P.Incoming): string | null => {
-  if (msg.method !== "item/completed") return null
-  const { item } = msg.params as P.ItemNotification
+  if (!P.isKnownNotification(msg) || msg.method !== "item/completed") return null
+  const { item } = msg.params
   return P.isItem(item, "commandExecution") && (item.status === "failed" || (item.exitCode !== null && item.exitCode !== 0)) ? item.id : null
 }
 

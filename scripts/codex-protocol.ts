@@ -136,6 +136,8 @@ const local: Readonly<Record<string, string>> = {
   isServerRequest: "JSON-RPC framing",
   isNotification: "JSON-RPC framing",
   isItem: "a type guard over ThreadItem; the ThreadItem tags themselves are checked",
+  KnownNotification: "the notifications of NotificationMethod with their params; the methods and params types are checked",
+  isKnownNotification: "a type guard over KnownNotification",
   METHOD_NOT_FOUND: "JSON-RPC error code",
   INVALID_REQUEST: "JSON-RPC error code (its messages are covered by the steer-stale fixture)",
   UserInput: "alias of TextInput",
