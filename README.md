@@ -25,6 +25,7 @@ pnpm add @effect/platform-node   # or @effect/platform-bun; see Platform
 ```
 
 ```ts
+import { NodeServices } from "@effect/platform-node"
 import { Agent } from "@jpowersdev/effect-agent"
 import { ClaudeAgent, ClaudeSdk } from "@jpowersdev/effect-agent/claude"
 import { Effect, Layer, Stream } from "effect"
@@ -42,7 +43,14 @@ const program = Effect.scoped(
     const result = yield* session.turn("Fix the failing test")
     //    ^ fails with UsageLimited | AuthFailed | SpendCapReached | Stalled | ...
   })
-).pipe(Effect.provide(ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()))))
+).pipe(
+  Effect.provide(
+    ClaudeAgent.layer().pipe(
+      Layer.provide(ClaudeSdk.layer()),
+      Layer.provide(NodeServices.layer)
+    )
+  )
+)
 ```
 
 Closing the scope ends the session and stops the agent process and everything it started.
@@ -84,7 +92,7 @@ Where Codex differs:
 
 ## Platform
 
-The library imports no platform package; `effect` is a peer dependency. Where Effect has a platform service, the library takes it from context: Codex spawns its app-server through `ChildProcessSpawner`, and a session host reads its spec and reports readiness through `Stdio`. Provide `NodeServices.layer` from `@effect/platform-node`, or `BunServices.layer` from `@effect/platform-bun`. Everything else uses Node's built-in modules, which Bun implements; Effect's own Bun platform is built on the same modules. That covers files, the Claude SDK's process, the leftover-process sweep, and unix sockets through `@effect/platform-node-shared`. The test suite runs hosts on both runtimes.
+The library imports no platform package; `effect` is a peer dependency. Where Effect has a platform service, the library takes it from context: files through `FileSystem`, paths through `Path`, the Codex app-server and git through `ChildProcessSpawner`, and a session host's spec and readiness line through `Stdio`. So every provider layer needs your platform's services: provide `NodeServices.layer` from `@effect/platform-node`, or `BunServices.layer` from `@effect/platform-bun`. A few things Effect has no service for use Node's built-in modules, which Bun implements: the process the Claude SDK spawns, a host started detached from its parent, the host's synchronous event log, and the Codex hook relay's socket. They are all in `src/internal/node.ts`. Unix sockets otherwise go through `@effect/platform-node-shared`. The test suite runs hosts on both runtimes.
 
 ## Sessions
 
@@ -342,8 +350,14 @@ const session = yield* (yield* AgentHosts).attach(sessionId, {
 Swap the transport for a replay of a recorded session, so the real event mapping runs with no process:
 
 ```ts
-ClaudeAgent.layer().pipe(Layer.provide(ClaudeReplay.layerFile("session.jsonl")))
-CodexAgent.layer().pipe(Layer.provide(CodexReplay.layer(recordingText)))
+ClaudeAgent.layer().pipe(
+  Layer.provide(ClaudeReplay.layerFile("session.jsonl")),
+  Layer.provide(NodeServices.layer)
+)
+CodexAgent.layer().pipe(
+  Layer.provide(CodexReplay.layer(recordingText)),
+  Layer.provide(NodeServices.layer)
+)
 ```
 
 Record with the transports' `record` option. A Codex connection truncates the file and records until it closes; one that starts while another is recording (a `status` call during a session, say) isn't recorded. A Codex replay runs no commands, so it never calls your hooks; test those by calling them directly, or with a real `codex`. Claude recordings also capture SDK hook calls (the event, the CLI's input, what the hooks returned, and where in the frame stream they came). `ClaudeReplay` calls the session's own hooks at those points and reports what they answered to `onHook`. `test/conformance.test.ts` runs the same programs against both providers.

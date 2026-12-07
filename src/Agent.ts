@@ -3,8 +3,11 @@
  * provides `Agent`:
  *
  * ```ts skip-type-checking
- * import * as ClaudeAgent from "@jpowersdev/effect-agent/claude"
- * program.pipe(Effect.provide(ClaudeAgent.layer()))
+ * import { NodeServices } from "@effect/platform-node"
+ * import { ClaudeAgent, ClaudeSdk } from "@jpowersdev/effect-agent/claude"
+ * program.pipe(
+ *   Effect.provide(ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()), Layer.provide(NodeServices.layer))),
+ * )
  * ```
  *
  * A session is a scoped resource: closing its Scope stops the agent process.
@@ -391,7 +394,7 @@ export interface StatusOptions {
  * }).pipe(
  *   // Closing the scope ends the session and stops the agent process
  *   Effect.scoped,
- *   Effect.provide(ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer())))
+ *   Effect.provide(ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()), Layer.provide(NodeServices.layer)))
  * )
  * ```
  *

@@ -2,9 +2,14 @@
  * `Agent` backed by Claude Code (`@anthropic-ai/claude-agent-sdk`).
  *
  * ```ts skip-type-checking
+ * import { NodeServices } from "@effect/platform-node"
  * import { ClaudeAgent, ClaudeSdk } from "@jpowersdev/effect-agent/claude"
- * program.pipe(Effect.provide(ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()))))
+ * program.pipe(
+ *   Effect.provide(ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()), Layer.provide(NodeServices.layer))),
+ * )
  * ```
+ *
+ * The layer needs `FileSystem` and `Path`, which `NodeServices.layer` (or Bun's) provides.
  *
  * Turns are defined by the CLI's `command_lifecycle` frames: a turn starts
  * when one of our messages goes `started` while no turn is running (its

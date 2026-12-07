@@ -10,12 +10,17 @@ Your program asks for `Agent`. Which agent runs is decided by the layer you prov
 ## Use Claude Code
 
 The Claude layer runs Claude Code through the Agent SDK, which bundles the CLI. Sessions
-use whatever account `claude` is signed in to.
+use whatever account `claude` is signed in to. The layer reads session files through your
+platform's services.
 
 ```ts
+import { NodeServices } from "@effect/platform-node"
 import { ClaudeAgent, ClaudeSdk } from "@jpowersdev/effect-agent/claude"
 
-const Claude = ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()))
+const Claude = ClaudeAgent.layer().pipe(
+  Layer.provide(ClaudeSdk.layer()),
+  Layer.provide(NodeServices.layer)
+)
 
 program.pipe(Effect.provide(Claude))
 ```

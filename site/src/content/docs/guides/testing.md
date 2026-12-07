@@ -13,7 +13,8 @@ Run your program once against the real CLI, with `record` on the transport.
 const Recording = ClaudeAgent.layer().pipe(
   Layer.provide(ClaudeSdk.layer({
     record: "test/fixtures/fix-issue.jsonl"
-  }))
+  })),
+  Layer.provide(NodeServices.layer)
 )
 ```
 
@@ -27,11 +28,13 @@ Swap the transport for a replay. The real event mapping runs, but no process sta
 the test is fast and free.
 
 ```ts
+import { NodeServices } from "@effect/platform-node"
 import { it } from "@effect/vitest"
 import { ClaudeReplay } from "@jpowersdev/effect-agent/claude"
 
 const Replay = ClaudeAgent.layer().pipe(
-  Layer.provide(ClaudeReplay.layerFile("test/fixtures/fix-issue.jsonl"))
+  Layer.provide(ClaudeReplay.layerFile("test/fixtures/fix-issue.jsonl")),
+  Layer.provide(NodeServices.layer)
 )
 
 it.effect("replies on the issue", () =>
@@ -57,7 +60,8 @@ const Replay = ClaudeAgent.layer().pipe(
     ClaudeReplay.layerFile("test/fixtures/fix-issue.jsonl", {
       onHook: (call) => answers.push(call.outputs)
     })
-  )
+  ),
+  Layer.provide(NodeServices.layer)
 )
 ```
 

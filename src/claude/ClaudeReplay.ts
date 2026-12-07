@@ -3,7 +3,10 @@
  * `ClaudeSdk.layer({ record })`.
  *
  * ```ts skip-type-checking
- * ClaudeAgent.layer().pipe(Layer.provide(ClaudeReplay.layerFile("test/fixtures/claude/simple-turn.jsonl")))
+ * ClaudeAgent.layer().pipe(
+ *   Layer.provide(ClaudeReplay.layerFile("test/fixtures/claude/simple-turn.jsonl")),
+ *   Layer.provide(NodeServices.layer),
+ * )
  * ```
  *
  * Each `open` takes the next recorded session (from its `ctl open` line).
@@ -86,7 +89,7 @@ export interface ReplayOptions {
   /** Reported CLI version; defaults to the first recorded `init` frame's. */
   readonly version?: string | null
   /** Each replayed hook call: the session's callbacks' outputs for the recorded input. A returned Effect is run before the replay goes on. */
-  readonly onHook?: (call: ReplayedHook) => void | Effect.Effect<void>
+  readonly onHook?: ((call: ReplayedHook) => void) | ((call: ReplayedHook) => Effect.Effect<void>)
 }
 
 /**
