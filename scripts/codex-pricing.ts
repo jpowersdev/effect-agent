@@ -75,7 +75,9 @@ const islands = (html: string): Array<Island> => {
 
 /** A price cell: USD per million tokens, or `-` / null where the model has none. */
 const Cell = Schema.Union([Schema.Number, Schema.Literal("-"), Schema.Null])
-const Name = Schema.String
+/** A model name: a plain string, or `{ label, deprecated }` for a model the page marks as deprecated (still priced, so kept). */
+const Name = Schema.Union([Schema.String, Schema.Struct({ label: Schema.String, deprecated: Schema.optionalKey(Schema.Boolean) })])
+const nameOf = (name: typeof Name.Type) => (typeof name === "string" ? name : name.label)
 
 /**
  * `TextTokenPricingTables` rows. The component reads five-cell rows as
@@ -117,7 +119,7 @@ const textPrices = (all: ReadonlyArray<Island>) =>
     const standard = tables.filter((t) => t.tier === "standard" && t.modelGroup === undefined)
     if (standard.length !== 1) return yield* changed(`${standard.length} standard flagship text-token tables, expected 1`)
     return standard[0]!.rows.map((row): readonly [string, ModelPrice] => {
-      const id = modelId(row[0])
+      const id = modelId(nameOf(row[0]))
       const [input, cachedInput, output] = row.length === 5 ? [row[1], row[2], row[4]] : [row[1], row[2], row[3]]
       return [id, price(id, { input, cachedInput, output })]
     })
@@ -139,8 +141,9 @@ const codexPrices = (all: ReadonlyArray<Island>) =>
       }
       const [model, input, output, cachedInput] = [column("Model"), column("Input"), column("Output"), column("Cached input")]
       for (const row of group.rows) {
-        if (typeof row[model] !== "string") throw changed("Codex row without a model name")
-        const id = modelId(row[model])
+        const name = Schema.decodeUnknownOption(Name)(row[model])
+        if (name._tag === "None") throw changed("Codex row without a model name")
+        const id = modelId(nameOf(name.value))
         found.push([id, price(id, { input: row[input], cachedInput: row[cachedInput], output: row[output] })])
       }
     }
