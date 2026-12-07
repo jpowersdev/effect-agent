@@ -11,7 +11,6 @@ import * as Json from "../internal/json.ts"
 import type { Agent } from "../Agent.ts"
 import type { ClaudeAgentOptions } from "../claude/ClaudeAgent.ts"
 import type { ReplayedHook } from "../claude/ClaudeReplay.ts"
-import type { JsonValue } from "../codex/protocol.ts"
 import { type ClaudeOptionsSpec, type ProviderSpec, toDuration } from "./HostSpec.ts"
 
 const claudeOptions = (spec: ClaudeOptionsSpec = {}): ClaudeAgentOptions => ({
@@ -73,8 +72,7 @@ const codex = (spec: ProviderSpec) =>
             ...(options.forceKillAfter !== undefined && { forceKillAfter: toDuration(options.forceKillAfter) }),
           })
     return CodexAgent.layer({
-      // Decoded from the JSON spec, so the values are JSON.
-      ...(options.config !== undefined && { config: options.config as Readonly<Record<string, JsonValue>> }),
+      ...(options.config !== undefined && { config: options.config }),
       ...(options.stallGrace !== undefined && { stallGrace: toDuration(options.stallGrace) }),
       ...(options.sandbox !== undefined && { sandbox: options.sandbox }),
     }).pipe(Layer.provide(server))

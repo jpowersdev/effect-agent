@@ -5,7 +5,15 @@
  */
 import { Array as Arr, Duration, Option, pipe, Record, Schema, SchemaGetter } from "effect"
 
-const isDurationInput = (u: unknown): u is Duration.Input => Option.isSome(Duration.fromInput(u as Duration.Input))
+/**
+ * `u` as a duration, if it is a `Duration.Input`. `Duration.fromInput` is the
+ * only check there is for one, and it is typed to take what it checks for.
+ */
+const toDuration = (u: unknown): Option.Option<Duration.Duration> =>
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  Duration.fromInput(u as Duration.Input)
+
+const isDurationInput = (u: unknown): u is Duration.Input => Option.isSome(toDuration(u))
 
 /** Millis; an infinite duration as `"Infinity"` or `"-Infinity"`, which JSON (having no infinities) would otherwise turn into `null`. */
 const encodeMillis = (input: Duration.Input): string | number => {
@@ -24,7 +32,8 @@ const encodeMillis = (input: Duration.Input): string | number => {
 export const DurationInput = Schema.Union([Schema.String, Schema.Finite]).pipe(
   Schema.check(Schema.makeFilter(isDurationInput)),
   Schema.decodeTo(Schema.declare(isDurationInput), {
-    decode: SchemaGetter.transform((spec) => Duration.fromInputUnsafe(spec as Duration.Input)),
+    // Checked by the filter above, so there is always one.
+    decode: SchemaGetter.transform((spec) => Option.getOrThrow(toDuration(spec))),
     encode: SchemaGetter.transform(encodeMillis),
   }),
 )

@@ -79,7 +79,7 @@ const ModelPrice = Schema.Struct({
  * @category models
  */
 export const CodexOptionsSpec = Schema.Struct({
-  config: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  config: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
   stallGrace: Schema.optionalKey(DurationSpec),
   sandbox: Schema.optionalKey(CodexSandbox),
   codexPath: Schema.optionalKey(Schema.String),

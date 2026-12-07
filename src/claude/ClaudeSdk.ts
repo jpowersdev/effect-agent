@@ -327,6 +327,9 @@ export const makeSpawner = (launch: Launch) => {
     })
     // The SDK listens for `error` too; this keeps an unhandled one from crashing us.
     child.on("error", () => {})
+    // Node's ChildProcess has everything the SDK's SpawnedProcess asks for, but the two declare
+    // their event listeners differently, so the types don't line up.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     return child as unknown as SpawnedProcess
   }
   return {

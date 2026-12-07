@@ -107,15 +107,17 @@ const keepHookDelivery = () => false
  * @category constructors
  */
 export const makeOnce = (scope: Scope.Scope, limit: number) => {
-  const results = new Map<string, Deferred.Deferred<unknown, unknown>>()
+  /** Each call's result, to await. */
+  const results = new Map<string, Effect.Effect<unknown, unknown>>()
   return <A, E>(rpc: string, requestId: string, effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
     Effect.suspend(() => {
       const key = `${rpc}:${requestId}`
-      // Only `rpc` stores results under `key`, and it always stores an `Exit<A, E>`.
-      const existing = results.get(key) as Deferred.Deferred<A, E> | undefined
-      if (existing !== undefined) return Deferred.await(existing)
+      // Only `rpc` stores results under `key`, and it always stores an `Effect<A, E>`; the map can't say so.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      const existing = results.get(key) as Effect.Effect<A, E> | undefined
+      if (existing !== undefined) return existing
       const result = Deferred.makeUnsafe<A, E>()
-      results.set(key, result as Deferred.Deferred<unknown, unknown>)
+      results.set(key, Deferred.await(result))
       if (results.size > limit) results.delete(results.keys().next().value!)
       return effect.pipe(
         Effect.onExit((exit) => Deferred.done(result, exit)),
