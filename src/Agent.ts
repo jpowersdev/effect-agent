@@ -405,6 +405,7 @@ export interface StatusOptions {
  *
  * @example
  * ```ts
+ * import { NodeServices } from "@effect/platform-node"
  * import { Agent } from "@jpowersdev/effect-agent"
  * import { ClaudeAgent, ClaudeSdk } from "@jpowersdev/effect-agent/claude"
  * import { Effect, Layer, Stream } from "effect"
