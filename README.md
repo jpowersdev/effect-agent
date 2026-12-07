@@ -65,6 +65,7 @@ Each provider is two layers: a transport (`ClaudeSdk`, `CodexAppServer`) and an 
 | Steer into the running turn | ✅ lands at the next tool boundary | ✅ `turn/steer` |
 | Resume, history | ✅ | ✅ |
 | Fork (`resume` with `fork: true`) | ✅ the SDK's `forkSession`, under an id this library picks | ✅ `thread/fork` |
+| Structured output (`outputSchema`) | ✅ the SDK's `outputFormat`, fixed when the session starts | ✅ `outputSchema` on every `turn/start`; the schema must be OpenAI's strict form |
 | Cost | ✅ reported | 🟡 estimated: tokens × `CodexAgent.CodexPricing` (this release's prices unless you provide others) |
 | Spend cap | ✅ native (`maxBudgetUsd`) | 🟡 estimated, enforced by interrupting |
 | Usage-limit reset times | ✅ | ✅ |
@@ -107,7 +108,7 @@ The library imports no platform package; `effect` is a peer dependency. Where Ef
 - `subscribe` / `events`: the normalized event stream; every subscription starts with `SessionStarted`.
 - `sessionId`, `location` (the transcript file), `pid`.
 
-`RunOptions` covers `cwd`, `env` (`undefined` removes a variable; nesting markers such as `CLAUDECODE` are always removed, and Codex sessions also drop Claude Code's `CLAUDE_CODE_OAUTH_TOKEN`, since Codex hands its environment to every command it runs), `model`, `effort`, `appendSystemPrompt` (added to the default, never replacing it), `disable`, `mcp`, `mcpServers`, `spendCapUsd`, `resume`, `fork` (with `resume`: go on with a copy of that session under a new id, leaving the original as it was), `watchdog` and `hooks`. Permissions are off unless the provider layer says otherwise (`ClaudeAgentOptions.permissionMode`, `CodexAgentOptions.sandbox`). Without `mcp`, a session loads no MCP servers but its own `mcpServers`: none of the user's, no claude.ai connectors, no ChatGPT apps (but see Codex's `config.toml` above). `RunSettings` is `RunOptions` without `hooks` as a Schema, for storing options or sending them to another process (durations encode as millis); `settingsOf` drops the hooks.
+`RunOptions` covers `cwd`, `env` (`undefined` removes a variable; nesting markers such as `CLAUDECODE` are always removed, and Codex sessions also drop Claude Code's `CLAUDE_CODE_OAUTH_TOKEN`, since Codex hands its environment to every command it runs), `model`, `effort`, `appendSystemPrompt` (added to the default, never replacing it), `disable`, `mcp`, `mcpServers`, `spendCapUsd`, `resume`, `fork` (with `resume`: go on with a copy of that session under a new id, leaving the original as it was), `outputSchema` (a JSON Schema every turn answers in; the parsed answer is `TurnSucceeded.structured`), `watchdog` and `hooks`. Permissions are off unless the provider layer says otherwise (`ClaudeAgentOptions.permissionMode`, `CodexAgentOptions.sandbox`). Without `mcp`, a session loads no MCP servers but its own `mcpServers`: none of the user's, no claude.ai connectors, no ChatGPT apps (but see Codex's `config.toml` above). `RunSettings` is `RunOptions` without `hooks` as a Schema, for storing options or sending them to another process (durations encode as millis); `settingsOf` drops the hooks.
 
 ### MCP servers and connectors
 
@@ -156,7 +157,7 @@ Without `mcp` they are the only servers, and every tool on them can be called. W
 
 A turn ends `Succeeded`, or fails with one of these `Schema` tagged errors (also on `TurnEnded.outcome`):
 
-`AgentFailed`, `UsageLimited { window, resetsAt, overageAvailable }`, `Throttled { retriesLeft }`, `AuthFailed`, `SpendCapReached`, `ContextExhausted`, `ProcessKilled { signal, exitCode }`, `Stalled { idleMs, inTool }`, `Interrupted`.
+`AgentFailed`, `UsageLimited { window, resetsAt, overageAvailable }`, `Throttled { retriesLeft }`, `AuthFailed`, `SpendCapReached`, `ContextExhausted`, `ProcessKilled { signal, exitCode }`, `Stalled { idleMs, inTool }`, `Interrupted`, `StructuredOutputFailed` (a session with `outputSchema` whose turn ended without an answer in it).
 
 `open` and `history` fail with `SessionNotFound` for an unknown session; infrastructure failures are `AgentError`. Once a session has ended (`end`, its Scope closed, or its agent process died), its calls fail with `SessionClosed`; `end` itself succeeds if the session ended cleanly and fails with what ended it otherwise.
 

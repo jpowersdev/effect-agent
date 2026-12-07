@@ -20,6 +20,9 @@ export const functionCall = (name: string, args: unknown, options: { readonly ca
   arguments: JSON.stringify(args),
 })
 
+/** A final assistant message. */
+export const message = (text: string): ResponseItem => ({ type: "message", role: "assistant", id: "m_scripted", content: [{ type: "output_text", text }] })
+
 export const applyPatch = (input: string): ResponseItem => ({ type: "custom_tool_call", id: "ct1", call_id: "call_1", name: "apply_patch", input })
 
 /** A tool as a request offers it: one tool, or a namespace of them. */
@@ -36,6 +39,7 @@ const RequestBody = Schema.fromJsonString(
   Schema.Struct({
     tools: Schema.optional(Tools),
     input: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)).pipe(Schema.optional),
+    text: Schema.optional(Schema.Unknown),
   }),
 )
 
@@ -46,6 +50,8 @@ export interface ModelRequest {
   /** `namespace/name` for a tool in a namespace. */
   readonly tools: ReadonlyArray<string>
   readonly input: ReadonlyArray<Record<string, unknown>>
+  /** The request's `text`: where an output schema goes (`text.format`). */
+  readonly text: unknown
 }
 
 export interface MockResponses {
@@ -83,7 +89,7 @@ export const make: Effect.Effect<MockResponses, never, Scope.Scope> = Effect.acq
         const parsed = Schema.decodeSync(RequestBody)(body)
         // A model whose catalog entry sets `use_responses_lite` is sent its tools in the input instead.
         const additional = (parsed.input ?? []).flatMap((item) => (item.type === "additional_tools" ? Schema.decodeUnknownSync(Tools)(item.tools) : []))
-        requests.push({ tools: [...(parsed.tools ?? []), ...additional].flatMap(toolNames), input: parsed.input ?? [] })
+        requests.push({ tools: [...(parsed.tools ?? []), ...additional].flatMap(toolNames), input: parsed.input ?? [], text: parsed.text })
         const id = `r${requests.length}`
         const item = script.shift() ?? { type: "message", role: "assistant", id: `m${requests.length}`, content: [{ type: "output_text", text: "done" }] }
         res.writeHead(200, { "content-type": "text/event-stream" })

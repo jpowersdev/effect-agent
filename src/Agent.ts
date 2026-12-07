@@ -145,6 +145,23 @@ export const RunSettings = Schema.Struct({
    */
   fork: Schema.optionalKey(Schema.Boolean),
   /**
+   * A JSON Schema every turn of the session must answer in. A turn that
+   * succeeds carries the answer, parsed, as `TurnSucceeded.structured`
+   * (`finalText` is the same answer as JSON text); one that ends without a
+   * fitting answer fails with `StructuredOutputFailed`.
+   *
+   * It is the session's, not a turn's: Claude Code takes it when it starts
+   * (`outputFormat`), so the same holds for Codex, where it goes on every
+   * `turn/start`. It is not stored with the session: a resume or fork has
+   * the schema its own `open` passes, or none.
+   *
+   * Write it for both: an object at the top, with `additionalProperties:
+   * false` and every property in `required` (OpenAI's strict form, which
+   * Codex's API refuses to go without). Only where
+   * `capabilities.structuredOutput` is true.
+   */
+  outputSchema: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
+  /**
    * End a running turn `Stalled` after this long with no events. `Heartbeat`
    * events count, so a model that is thinking is not idle. While a tool call
    * is running (a `ToolCall` without its `ToolResult`) the limit is `toolIdle`,
@@ -280,6 +297,8 @@ export const Capabilities = Schema.Struct({
   resume: Schema.Boolean,
   /** `RunOptions.fork` works. Absent from a host on a release before 0.10.0. */
   fork: Schema.optionalKey(Schema.Boolean),
+  /** `RunOptions.outputSchema` works. Absent from a host on a release before 0.10.0. */
+  structuredOutput: Schema.optionalKey(Schema.Boolean),
   cost: Schema.Literals(["reported", "estimated", "none"]),
   spendCap: Schema.Literals(["native", "estimated", "none"]),
   resetTimes: Schema.Boolean,

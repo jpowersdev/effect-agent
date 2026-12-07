@@ -70,6 +70,7 @@ import {
   ProcessKilled,
   SpendCapReached,
   Stalled,
+  StructuredOutputFailed,
   Throttled,
   TurnId,
   type TurnOutcome,
@@ -403,6 +404,8 @@ export const buildOptions = (
     ...(run.mcpServers !== undefined && { mcpServers: toSdkServers(run.mcpServers) }),
     ...(config.settingSources !== undefined && { settingSources: [...config.settingSources] }),
     ...(run.spendCapUsd !== undefined && { maxBudgetUsd: run.spendCapUsd }),
+    // The session's: Claude Code takes it when it starts, and holds every turn to it.
+    ...(run.outputSchema !== undefined && { outputFormat: { type: "json_schema" as const, schema: run.outputSchema } }),
     ...(config.pathToClaudeCodeExecutable !== undefined && {
       pathToClaudeCodeExecutable: config.pathToClaudeCodeExecutable,
     }),
@@ -715,6 +718,8 @@ export interface OutcomeInput {
   readonly capUsd: number | null
   /** Set when the watchdog stopped this turn. */
   readonly stalled?: Stall | null
+  /** The session has `RunOptions.outputSchema`, so a turn that succeeds has a `structured_output`. */
+  readonly structured?: boolean
 }
 
 const stalledError = (stall: Stall, killed: boolean) =>
@@ -762,9 +767,20 @@ export const classifyOutcome = (input: OutcomeInput): TurnOutcome => {
   // An interrupted turn ends `error_during_execution` / `aborted_streaming` with diagnostics in
   // `errors`: classify by the fact that we asked for it, not by the text.
   if (input.interruptRequested && !ok) return Interrupted.make({ message: "interrupted" })
-  if (ok) return { _tag: "Succeeded", turnId, finalText: result.result ?? "" }
+  if (ok) {
+    const finalText = result.result ?? ""
+    if (input.structured !== true) return { _tag: "Succeeded", turnId, finalText }
+    return Option.match(Json.asJson(result.structured_output), {
+      // `undefined` is no answer; Claude Code retries for one, so this is a turn it didn't hold to the schema.
+      onNone: () => StructuredOutputFailed.make({ message: "the turn succeeded without an answer in the session's outputSchema" }),
+      onSome: (structured): TurnOutcome => ({ _tag: "Succeeded", turnId, finalText, structured }),
+    })
+  }
 
   const message = resultMessage(result)
+  if (result.subtype === "error_max_structured_output_retries") {
+    return StructuredOutputFailed.make({ message: `no answer fit the session's outputSchema after Claude Code's retries: ${message}` })
+  }
   if (result.subtype === "error_max_budget_usd") {
     return SpendCapReached.make({
       message,
@@ -878,6 +894,8 @@ export interface StepContext {
   readonly sessionId: SessionId
   readonly resumed: boolean
   readonly capUsd: number | null
+  /** The session has `RunOptions.outputSchema`. */
+  readonly structured?: boolean
   readonly nowMs: number
   /** The oldest message sent but not yet landed, for CLIs without lifecycle frames. */
   readonly nextPending?: string | null
@@ -919,6 +937,7 @@ const endTurn = (ctx: StepContext, state: State, turn: TurnState, result: SDKRes
         processError,
         capUsd: ctx.capUsd,
         stalled: turn.stalled ?? null,
+        structured: ctx.structured === true,
       }),
       usage: result !== null ? turnUsage(result) : null,
       cost: result !== null && typeof result.total_cost_usd === "number" ? { usd: result.total_cost_usd, source: "reported" } : null,
@@ -1145,7 +1164,7 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
   const runtime = yield* Session.make({ provider, watchdog: run.watchdog, stallGrace: config.stallGrace })
   const { turns } = runtime
 
-  const ctx = { sessionId, resumed: run.resume !== undefined, capUsd: run.spendCapUsd ?? null }
+  const ctx = { sessionId, resumed: run.resume !== undefined, capUsd: run.spendCapUsd ?? null, structured: run.outputSchema !== undefined }
   let state = initialState
   /** Set as soon as the frame stream ends, so calls made while the last turn resolves already fail. */
   let closed: { readonly error: AgentError | null } | null = null
@@ -1531,6 +1550,7 @@ export const capabilities = (version: string | null): Capabilities => ({
   resume: true,
   fork: true,
   cost: "reported",
+  structuredOutput: true,
   spendCap: "native",
   resetTimes: true,
   hooks: true,

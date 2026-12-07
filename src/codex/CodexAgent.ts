@@ -292,6 +292,24 @@ export const threadRequest = (
 }
 
 /**
+ * The `turn/start` for one message. Codex takes an output schema per turn, and a session with
+ * `RunOptions.outputSchema` sends it on every one, so each turn is held to it as Claude's are.
+ *
+ * @internal
+ */
+export const turnStartParams = (
+  options: Pick<RunOptions, "effort" | "outputSchema">,
+  threadId: string,
+  message: { readonly input: Parameters<typeof textInput>[0]; readonly messageId: MessageId },
+): P.TurnStartParams => ({
+  threadId,
+  input: textInput(message.input),
+  clientUserMessageId: message.messageId,
+  ...(options.effort !== undefined ? { effort: codexEffort(options.effort) } : {}),
+  ...(options.outputSchema !== undefined ? { outputSchema: options.outputSchema } : {}),
+})
+
+/**
  * Thread overrides shared by `thread/start`, `thread/resume` and `thread/fork`.
  *
  * @internal
@@ -441,6 +459,8 @@ export interface StepContext {
   readonly mapState: Events.MapState
   /** `RunOptions.spendCapUsd`, when there is a price to estimate spend with. */
   readonly cap: { readonly capUsd: number; readonly price: Pricing.ModelPrice } | null
+  /** The session has `RunOptions.outputSchema`, sent with every `turn/start`. */
+  readonly structured?: boolean
 }
 
 /**
@@ -691,7 +711,7 @@ const costOf = (price: Pricing.ModelPrice | undefined, state: State) =>
  * @internal
  */
 export const completeTurn = (
-  ctx: Pick<StepContext, "cap">,
+  ctx: Pick<StepContext, "cap" | "structured">,
   state: State,
   input: {
     /** The run `Complete` was issued for. */
@@ -719,6 +739,7 @@ export const completeTurn = (
     finalText: Events.finalTextOf(messages),
     rateLimits: input.rateLimits,
     stalled: run.stalled,
+    structured: ctx.structured === true,
   })
   return {
     state: { ...state, run: null },
@@ -1136,12 +1157,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
       const seq = state.nextSeq - 1
       claimed.set(seq, q)
       return launch(
-        send("turn/start", {
-          threadId,
-          input: textInput(q.input),
-          clientUserMessageId: q.messageId,
-          ...(options.effort !== undefined ? { effort: codexEffort(options.effort) } : {}),
-        }),
+        send("turn/start", turnStartParams(options, threadId, q)),
         (answer): Input => ({ _tag: "Started", seq, answer }),
       )
     }
@@ -1182,7 +1198,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
       completing = null
       // app-server is gone: final before the turn ends and anyone is told.
       if (processExit !== null) dead ??= deathOf(processExit)
-      const done = completeTurn({ cap }, state, { seq, turn, raw, price, rateLimits, processExit })
+      const done = completeTurn({ cap, structured: options.outputSchema !== undefined }, state, { seq, turn, raw, price, rateLimits, processExit })
       state = done.state
       yield* runtime.emitAll(done.events)
       for (const msg of held.splice(0)) yield* onFrame(msg)
@@ -1614,6 +1630,7 @@ export const make = (options: CodexAgentOptions = {}) =>
         resume: true,
         fork: true,
         cost: "estimated" as const,
+        structuredOutput: true,
         spendCap: "estimated" as const,
         resetTimes: true,
         hooks: true,

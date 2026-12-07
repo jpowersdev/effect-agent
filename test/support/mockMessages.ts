@@ -17,6 +17,8 @@ export interface ToolCall {
 export interface MessagesRequest {
   readonly tools: ReadonlyArray<string>
   readonly messages: ReadonlyArray<unknown>
+  /** Each offered tool's `input_schema`, by name. */
+  readonly schemas: Readonly<Record<string, unknown>>
 }
 
 export interface MockMessages {
@@ -50,7 +52,7 @@ const RequestBody = Schema.fromJsonString(
   Schema.Struct({
     stream: Schema.optional(Schema.Boolean),
     model: Schema.String,
-    tools: Schema.Array(Schema.Struct({ name: Schema.String })).pipe(Schema.optional),
+    tools: Schema.Array(Schema.Struct({ name: Schema.String, input_schema: Schema.optional(Schema.Unknown) })).pipe(Schema.optional),
     messages: Schema.Array(Schema.Unknown).pipe(Schema.optional),
   }),
 )
@@ -75,7 +77,7 @@ export const make: Effect.Effect<MockMessages, never, Scope.Scope> = Effect.acqu
           if (parsed.stream === true) return stream(res, undefined, 0)
           return json(res, { id: "m", type: "message", role: "assistant", model: parsed.model, content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } })
         }
-        requests.push({ tools, messages: parsed.messages ?? [] })
+        requests.push({ tools, messages: parsed.messages ?? [], schemas: Object.fromEntries((parsed.tools ?? []).map((t) => [t.name, t.input_schema])) })
         stream(res, script.shift(), requests.length)
       })
     })

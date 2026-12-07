@@ -6,7 +6,7 @@
  *
  * @since 0.1.0
  */
-import { Array as Arr, DateTime, Option, Order, pipe, Record } from "effect"
+import { Array as Arr, DateTime, Option, Order, pipe, Record, String as Str } from "effect"
 import * as Json from "../internal/json.ts"
 import type { AccountStatus } from "../Agent.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
@@ -19,6 +19,7 @@ import {
   ProcessKilled,
   SpendCapReached,
   Stalled,
+  StructuredOutputFailed,
   Throttled,
   TurnId,
   type TurnOutcome,
@@ -210,6 +211,8 @@ export interface OutcomeContext {
   readonly rateLimits: P.GetAccountRateLimitsResponse | null
   /** The watchdog stopped the turn (by interrupt, or by killing app-server). */
   readonly stalled?: { readonly idleMs: number; readonly inTool: boolean } | null
+  /** The turn was started with an `outputSchema`, so its final text is the answer as JSON. */
+  readonly structured?: boolean
 }
 
 /**
@@ -251,7 +254,15 @@ export const classifyOutcome = (turn: P.Turn, ctx: OutcomeContext): TurnOutcome 
       exitCode,
     })
   }
-  if (turn.status === "completed") return { _tag: "Succeeded", turnId, finalText: ctx.finalText }
+  if (turn.status === "completed") {
+    const { finalText } = ctx
+    if (ctx.structured !== true) return { _tag: "Succeeded", turnId, finalText }
+    return Option.match(Json.parseJson(finalText), {
+      // The API holds the message to the schema, so this is a refusal or a cut-off answer.
+      onNone: () => StructuredOutputFailed.make({ message: `the turn's final message is not JSON: ${Str.slice(0, 200)(finalText)}` }),
+      onSome: (structured): TurnOutcome => ({ _tag: "Succeeded", turnId, finalText, structured }),
+    })
+  }
   if (turn.status === "interrupted") {
     if (ctx.spendCap !== null) {
       return SpendCapReached.make({

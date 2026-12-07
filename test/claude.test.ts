@@ -136,6 +136,12 @@ describe("ClaudeAgent.buildOptions", () => {
     expect(ClaudeAgent.buildOptions({ cwd: "/tmp/x", fork: true }, {}, fork, {})).not.toHaveProperty("forkSession")
   })
 
+  it("outputSchema is the session's outputFormat", () => {
+    const outputSchema = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false }
+    expect(ClaudeAgent.buildOptions({ cwd: "/x", outputSchema }, {}, sessionId, {}).outputFormat).toEqual({ type: "json_schema", schema: outputSchema })
+    expect(ClaudeAgent.buildOptions({ cwd: "/x" }, {}, sessionId, {})).not.toHaveProperty("outputFormat")
+  })
+
   it("dontAsk replaces bypassed permissions, with the layer's allowedTools", () => {
     const options = ClaudeAgent.buildOptions({ cwd: "/x" }, { permissionMode: "dontAsk", allowedTools: ["Read", "Bash(git log:*)"] }, sessionId, {})
     expect(options).toMatchObject({ permissionMode: "dontAsk", allowedTools: ["Read", "Bash(git log:*)"] })
@@ -318,6 +324,30 @@ describe("ClaudeAgent.classifyOutcome", () => {
     expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: failed }))).toMatchObject({ _tag: "AgentFailed", kind: "error_during_execution" })
   })
 
+  it("a session with outputSchema: the result's structured_output, or StructuredOutputFailed", () => {
+    const answered = result({ result: '{"ok":true}', structured_output: { ok: true } })
+    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: answered, structured: true }))).toEqual({
+      _tag: "Succeeded",
+      turnId,
+      finalText: '{"ok":true}',
+      structured: { ok: true },
+    })
+    // Any JSON value is an answer, null too.
+    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: result({ structured_output: null }), structured: true }))).toMatchObject({ _tag: "Succeeded", structured: null })
+    // The model said something else and Claude Code let the turn end.
+    expect(ClaudeAgent.classifyOutcome(outcomeInput({ structured: true }))._tag).toBe("StructuredOutputFailed")
+    // Claude Code gave up asking.
+    const gaveUp = result({ subtype: "error_max_structured_output_retries", is_error: true, errors: ["no valid output"], terminal_reason: "structured_output_retry_exhausted" })
+    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: gaveUp, structured: true }))).toMatchObject({
+      _tag: "StructuredOutputFailed",
+      message: expect.stringContaining("no valid output"),
+    })
+    // Still the turn's own story when it was interrupted or ran out of budget.
+    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: gaveUp, structured: true, interruptRequested: true }))._tag).toBe("Interrupted")
+    // A session without one never reports structured, whatever the result carries.
+    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: answered }))).toEqual({ _tag: "Succeeded", turnId, finalText: '{"ok":true}' })
+  })
+
   it("interrupt is classified by our request, not the error text", () => {
     const aborted = result({ subtype: "error_during_execution", is_error: true, terminal_reason: "aborted_streaming", errors: ["[ede_diagnostic] …"] })
     expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: aborted, interruptRequested: true }))._tag).toBe("Interrupted")
@@ -459,6 +489,7 @@ describe("capabilities", () => {
       queue: true,
       resume: true,
       fork: true,
+      structuredOutput: true,
       cost: "reported",
       spendCap: "native",
       resetTimes: true,

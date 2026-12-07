@@ -115,6 +115,7 @@ const outcomes = events.pipe(
 | `ProcessKilled` | `signal`, `exitCode` | The process died mid-turn |
 | `Stalled` | `idleMs`, `inTool` | The watchdog stopped it |
 | `Interrupted` | | `session.interrupt` |
+| `StructuredOutputFailed` | | The session has an `outputSchema`, and the turn ended without an answer in it |
 
 Outside of turns, `open` and `history` fail with `SessionNotFound` for an unknown
 session. Infrastructure failures, such as a process that won't start, are `AgentError`.

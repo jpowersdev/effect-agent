@@ -31,6 +31,24 @@ describe("classifyOutcome", () => {
     expect(CodexEvents.classifyOutcome(turn("completed"), ctx())).toEqual({ _tag: "Succeeded", turnId: "t-1", finalText: "done" })
   })
 
+  it("a turn started with an outputSchema: its final text parsed, or StructuredOutputFailed", () => {
+    expect(CodexEvents.classifyOutcome(turn("completed"), ctx({ structured: true, finalText: '{"ok":true}' }))).toEqual({
+      _tag: "Succeeded",
+      turnId: "t-1",
+      finalText: '{"ok":true}',
+      structured: { ok: true },
+    })
+    expect(CodexEvents.classifyOutcome(turn("completed"), ctx({ structured: true, finalText: "I can't help with that." }))).toMatchObject({
+      _tag: "StructuredOutputFailed",
+      message: expect.stringContaining("I can't help with that."),
+    })
+    expect(CodexEvents.classifyOutcome(turn("completed"), ctx({ structured: true, finalText: "" }))._tag).toBe("StructuredOutputFailed")
+    // A turn that didn't complete fails as it would have.
+    expect(CodexEvents.classifyOutcome(turn("interrupted"), ctx({ structured: true, interruptRequested: true }))._tag).toBe("Interrupted")
+    // Without a schema, JSON-looking text is only text.
+    expect(CodexEvents.classifyOutcome(turn("completed"), ctx({ finalText: '{"ok":true}' }))).not.toHaveProperty("structured")
+  })
+
   it("interrupted: ours, spend cap, process death, unrequested", () => {
     expect(CodexEvents.classifyOutcome(turn("interrupted"), ctx({ interruptRequested: true }))._tag).toBe("Interrupted")
     const cap = CodexEvents.classifyOutcome(turn("interrupted"), ctx({ spendCap: { capUsd: 1, spentUsd: 1.2 } }))
@@ -260,6 +278,17 @@ describe("helpers", () => {
     expect(CodexAgent.threadRequest({ resume: thread, fork: false }, overrides).method).toBe("thread/resume")
     // Rejected before this by `open`; if it got here it would start, not fork nothing.
     expect(CodexAgent.threadRequest({ fork: true }, overrides).method).toBe("thread/start")
+  })
+
+  it("turn/start carries the session's outputSchema on every turn, and nothing for a session without one", () => {
+    const message = { input: "go", messageId: MessageId.make("m-1") }
+    expect(CodexAgent.turnStartParams({}, "thread-1", message)).toEqual({
+      threadId: "thread-1",
+      input: [{ type: "text", text: "go", text_elements: [] }],
+      clientUserMessageId: "m-1",
+    })
+    const outputSchema = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false }
+    expect(CodexAgent.turnStartParams({ effort: "max", outputSchema }, "thread-1", message)).toMatchObject({ effort: "xhigh", outputSchema })
   })
 
   it("builds thread overrides", () => {

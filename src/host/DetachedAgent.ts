@@ -967,9 +967,15 @@ export const layer = (
             return yield* agentError(`fork: the session host resumed ${run.resume} instead of forking it; it is from a release before 0.10.0`)
           }
           const answering = run.hooks !== undefined ? { hooks: run.hooks, timeout: session.hookTimeout ?? hookTimeout } : undefined
-          return yield* connect(ready, onScopeClose, answering).pipe(
+          const opened = yield* connect(ready, onScopeClose, answering).pipe(
             Effect.tapError(() => Effect.sync(() => signal(ready.pid, "SIGTERM"))),
           )
+          if (run.outputSchema === undefined) return opened
+          // A host from a release before 0.10.0 drops `outputSchema`, and its turns would succeed without `structured`.
+          const info = yield* opened.info.pipe(Effect.mapError((e) => (isAgentError(e) ? e : agentError(e.message, e))))
+          if (info.capabilities.structuredOutput === true) return opened
+          signal(ready.pid, "SIGTERM")
+          return yield* agentError("outputSchema: the session host does not take one; it is from a release before 0.10.0")
         }).pipe(Effect.withSpan("DetachedAgent.open"))
 
       const attach = (

@@ -307,6 +307,8 @@ export interface TurnStartParams {
   /** Echoed back as `clientId` on the `userMessage` item. */
   readonly clientUserMessageId?: string
   readonly effort?: ReasoningEffort
+  /** A JSON Schema the turn's final assistant message must fit. This turn only. */
+  readonly outputSchema?: JsonValue
 }
 export interface TurnStartResponse {
   readonly turn: Turn

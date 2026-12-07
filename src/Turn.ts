@@ -125,6 +125,22 @@ export class Interrupted extends Schema.TaggedError<Interrupted, { readonly bran
 }) {}
 
 /**
+ * The session has `RunOptions.outputSchema`, and the turn ended without an
+ * answer that fits it: the model gave none after the provider's retries
+ * (Claude), or its last message was not JSON (Codex). What the turn did
+ * before that stands.
+ *
+ * @since 0.10.0
+ * @category errors
+ */
+export class StructuredOutputFailed extends Schema.TaggedError<StructuredOutputFailed, { readonly brand: unique symbol }>()(
+  "StructuredOutputFailed",
+  {
+    message: Schema.String,
+  },
+) {}
+
+/**
  * Every way a turn can fail: the error of `AgentSession.turn`, and the failed `TurnEnded` outcomes.
  *
  * @since 0.1.0
@@ -140,6 +156,7 @@ export const TurnFailure = Schema.Union([
   ProcessKilled,
   Stalled,
   Interrupted,
+  StructuredOutputFailed,
 ])
 
 /**
@@ -157,6 +174,13 @@ export type TurnFailure = typeof TurnFailure.Type
 export const TurnSucceeded = Schema.TaggedStruct("Succeeded", {
   turnId: TurnId,
   finalText: Schema.String,
+  /**
+   * The turn's answer as a JSON value fitting `RunOptions.outputSchema`.
+   * Present exactly when the session has one.
+   *
+   * @since 0.10.0
+   */
+  structured: Schema.optionalKey(Schema.Json),
 })
 
 /**

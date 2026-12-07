@@ -78,6 +78,43 @@ agent.open({
 })
 ```
 
+## Get an answer as data
+
+Give the session a JSON Schema as `outputSchema`. Every turn then answers in it: a turn
+that succeeds has the answer, parsed, as `structured`, and `finalText` is the same
+answer as JSON text.
+
+```ts
+const session = yield* agent.open({
+  cwd,
+  outputSchema: {
+    type: "object",
+    properties: {
+      verdict: { type: "string", enum: ["page", "ignore"] },
+      reason: { type: "string" }
+    },
+    required: ["verdict", "reason"],
+    additionalProperties: false
+  }
+})
+const { structured } = yield* session.turn("Triage the alert in alert.json.")
+const triage = yield* Schema.decodeUnknownEffect(Triage)(structured)
+```
+
+The provider holds the model to the schema, and `structured` is whatever JSON came back:
+decode it with your own Schema to get a type. A turn that ends without an answer in the
+schema fails with `StructuredOutputFailed`; what the turn did before that stands.
+
+The schema belongs to the session, not to a turn. Claude Code takes it when it starts
+and can't change it afterwards, so Codex, which could take a different one each turn, is
+given the same one on every turn. It isn't stored with the session either: a resume or a
+fork has the schema its own `open` passes, or none. So to ask one conversation for a
+different shape, fork it with another `outputSchema`.
+
+Write the schema for both providers: an object at the top, `additionalProperties: false`,
+and every property listed in `required`. Codex's API refuses anything looser.
+`capabilities.structuredOutput` says whether a provider can.
+
 ## Cap what it spends
 
 The turn that crosses the cap fails with `SpendCapReached`. Codex enforces it from
