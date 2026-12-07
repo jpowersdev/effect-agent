@@ -37,7 +37,8 @@ const scenario = (name: string, options: SystemdLauncher.Options, prompt: string
       Effect.gen(function* () {
         const session = yield* (yield* Agent).open({ cwd, model })
         const [unit] = yield* systemd.units
-        const pid = Option.getOrThrow(yield* session.pid)
+        const reported = yield* session.pid
+        const pid = Option.getOrThrow(reported)
         ok(`the agent (pid ${pid}) runs in ${unit}`, readFileSync(`/proc/${pid}/cgroup`, "utf8").includes(unit))
         return yield* session.turn(prompt).pipe(Effect.exit)
       }),
@@ -66,10 +67,7 @@ const program = Effect.gen(function* () {
   ok("the agent carried on and the turn succeeded", cont.outcome._tag === "Success")
   ok("reported as an OOM kill", cont.oomKilled)
   console.log("\nall passed")
-}).pipe(
-  Effect.provide(ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()), Layer.provide(NodeServices.layer))),
-  Effect.provide(NodeServices.layer),
-)
+}).pipe(Effect.provide(ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()), Layer.provideMerge(NodeServices.layer))))
 
 Effect.runPromise(program).catch((e) => {
   console.error(e)

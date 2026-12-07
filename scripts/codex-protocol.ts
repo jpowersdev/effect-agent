@@ -168,7 +168,7 @@ run(codex, ["app-server", "generate-json-schema", "--experimental", "--out", joi
 run(codex, ["app-server", "generate-ts", "--experimental", "--out", join(out, "ts")])
 
 type Schema = { readonly [key: string]: any }
-const bundle = JSON.parse(readFileSync(join(out, "schema", "codex_app_server_protocol.schemas.json"), "utf8")) as Schema
+const bundle: Schema = JSON.parse(readFileSync(join(out, "schema", "codex_app_server_protocol.schemas.json"), "utf8"))
 /** Root and `v2` definitions in one namespace (v2 wins on a clash, as in the TS bindings below). */
 const defs: Record<string, Schema> = { ...bundle["definitions"], ...bundle["definitions"]["v2"] }
 delete defs["v2"]
@@ -189,12 +189,14 @@ interface MethodInfo {
   readonly params: string | null
   readonly paramsRequired: boolean
 }
-const methodsOf = (union: string): Array<MethodInfo> =>
-  ((defs[union]?.["oneOf"] ?? []) as Array<Schema>).map((v) => ({
-    method: v["properties"]["method"]["enum"][0] as string,
-    params: firstRef(v["properties"]["params"]),
-    paramsRequired: ((v["required"] ?? []) as Array<string>).includes("params"),
-  }))
+const methodsOf = (union: string): Array<MethodInfo> => {
+  const variants: Array<Schema> = defs[union]?.["oneOf"] ?? []
+  return variants.map((v) => {
+    const method: string = v["properties"]["method"]["enum"][0]
+    const required: Array<string> = v["required"] ?? []
+    return { method, params: firstRef(v["properties"]["params"]), paramsRequired: required.includes("params") }
+  })
+}
 const clientRequestMethods = methodsOf("ClientRequest")
 
 /**
@@ -248,7 +250,7 @@ const typeText = (s: Schema): string => {
 const fieldsOf = (s: Schema) => {
   const required = new Set<string>(s["required"] ?? [])
   return Object.keys(s["properties"] ?? {})
-    .sort()
+    .toSorted()
     .map((name) => ({
       name,
       optional: !required.has(name),
@@ -298,7 +300,7 @@ const renderMethods = (union: string): Array<string> => [
   `${union} methods`,
   ...tsMethodsOf(union)
     .map((m) => `  ${m.method}${m.params === "undefined" ? "" : `  (${m.params}${m.optional ? ", optional" : ""})`}`)
-    .sort(),
+    .toSorted(),
 ]
 
 const theirsNames = (expr: string) => [...expr.matchAll(/\bG\.(\w+)/g)].map((m) => m[1])
@@ -307,7 +309,7 @@ const methodUnions = new Set(["ClientRequest", "ServerNotification", "ServerRequ
 const surface = (): string => {
   const names = new Set<string>()
   for (const c of checks) for (const n of theirsNames(c.theirs)) if (!methodUnions.has(n)) names.add(n)
-  for (const m of clientRequestMethods.filter((m) => clientMethods.includes(m.method))) {
+  for (const m of clientRequestMethods.filter((r) => clientMethods.includes(r.method))) {
     if (m.params !== null) names.add(m.params)
     const response = responseOf(m)
     if (response !== null) names.add(response)
@@ -316,7 +318,7 @@ const surface = (): string => {
     [`# ${version}: codex app-server generate-json-schema --experimental, the part protocol.ts depends on.`],
     ["# Written by `node scripts/codex-protocol.ts --update`; don't edit."],
     ...[...methodUnions].map(renderMethods),
-    ...[...names].sort().map(renderDef),
+    ...[...names].toSorted().map(renderDef),
   ]
   return blocks.map((b) => b.join("\n")).join("\n\n") + "\n"
 }
@@ -387,7 +389,8 @@ const labelOf = (c: Check) => c.label ?? `${c.ours.replace(/^P\./, "")}${c.their
 const requiredOf = (name: string, variant?: string): Array<string> => {
   const s = defs[name]
   if (s === undefined) return []
-  const target = variant === undefined ? s : ((s["oneOf"] ?? s["anyOf"] ?? []) as Array<Schema>).find((v) => tagOf(v) === variant)
+  const variants: Array<Schema> = s["oneOf"] ?? s["anyOf"] ?? []
+  const target = variant === undefined ? s : variants.find((v) => tagOf(v) === variant)
   return target?.["required"] ?? []
 }
 const union = (keys: ReadonlyArray<string>) => (keys.length === 0 ? "never" : keys.map(quote).join(" | "))
@@ -437,6 +440,8 @@ const checkLines = (): Array<string> => {
         const t = c.variant === undefined ? theirs : `Extract<${theirs}, { type: ${quote(c.variant)} }>`
         return `Out<${n}, ${ours}, ${t}, ${union(requiredOf(theirsNames(c.theirs)[0], c.variant))}>`
       }
+      default:
+        return c.kind satisfies never
     }
   })
   for (const method of clientMethods) {
@@ -459,7 +464,7 @@ const canary = `In<"canary", { readonly field: string }, {}>`
 const conformance = (): { readonly issues: Array<string>; readonly setupErrors: Array<string> } => {
   const lines = [...checkLines(), canary]
   const used = new Set(["ClientRequest", ...lines.flatMap((l) => [...l.matchAll(/\bG_(\w+)/g)].map((m) => m[1]))])
-  const imports = [...used].sort().map((name) => {
+  const imports = [...used].toSorted().map((name) => {
     const path = existsSync(join(out, "ts", "v2", `${name}.ts`)) ? `./ts/v2/${name}` : `./ts/${name}`
     return `import type { ${name} as G_${name} } from ${quote(path)}`
   })
@@ -492,7 +497,7 @@ const conformance = (): { readonly issues: Array<string>; readonly setupErrors: 
   try {
     run(join(repo, "node_modules", ".bin", "tsc"), ["-p", join(out, "tsconfig.json"), "--pretty", "false"])
   } catch (e) {
-    output = String((e as { stdout?: unknown }).stdout ?? e)
+    output = String((typeof e === "object" && e !== null && "stdout" in e ? e.stdout : undefined) ?? e)
   }
   // One diagnostic per `file(line,col): error ...` line, with its indented continuation lines.
   const diagnostics = output.split(/\n(?=\S)/).filter((d) => /\): error TS\d+/.test(d))
@@ -512,7 +517,7 @@ const conformance = (): { readonly issues: Array<string>; readonly setupErrors: 
     }
   }
   if (!sawCanary) setupErrors.push("the canary check passed: the conformance check is not running")
-  return { issues: [...issues].sort(), setupErrors }
+  return { issues: [...issues].toSorted(), setupErrors }
 }
 
 // ---------------------------------------------------------------------------

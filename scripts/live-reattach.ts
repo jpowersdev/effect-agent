@@ -39,7 +39,7 @@ import { spawn } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { Duration, Effect, Fiber, Option, Ref, Stream } from "effect"
+import { Duration, Effect, Fiber, Layer, Option, Ref, Schema, Stream } from "effect"
 import { type RunOptions, SessionId, TurnId } from "../src/index.ts"
 import { AgentHosts, HostSpec, DetachedAgent, type SeqEvent } from "../src/host/index.ts"
 import { host } from "../test/support/hostCommand.ts"
@@ -48,8 +48,12 @@ const root = "/tmp/effect-agent-live/reattach"
 const dir = join(root, "hosts")
 const self = fileURLToPath(import.meta.url)
 type Provider = "claude" | "codex"
+const isProvider = (s: string | undefined): s is Provider => s === "claude" || s === "codex"
 
-const check = (cond: unknown, message: string) => {
+/** Something outside the checks went wrong: a wait ran out, or process A didn't do its part. */
+class Failed extends Schema.TaggedError<Failed, { readonly brand: unique symbol }>()("Failed", { message: Schema.String }) {}
+
+const check = (cond: boolean, message: string) => {
   if (!cond) throw new Error(`ASSERTION FAILED: ${message}`)
   console.log(`  ok: ${message}`)
 }
@@ -96,10 +100,12 @@ const dropsLogged = (sessionId: string) => {
 const waitFor = (cond: () => boolean, what: string, ms = 60_000) =>
   Effect.gen(function* () {
     const deadline = Date.now() + ms
-    while (!cond()) {
-      if (Date.now() > deadline) return yield* Effect.fail(new Error(`timed out waiting for ${what}`))
-      yield* Effect.sleep(Duration.millis(50))
+    let timedOut = false
+    while (!timedOut && !cond()) {
+      timedOut = Date.now() > deadline
+      if (!timedOut) yield* Effect.sleep(Duration.millis(50))
     }
+    return yield* (timedOut ? Effect.fail(Failed.make({ message: `timed out waiting for ${what}` })) : Effect.void)
   })
 
 // ---------------------------------------------------------------------------
@@ -120,35 +126,37 @@ const processA = (provider: Provider) =>
       Stream.runDrain,
       Effect.timeout(Duration.seconds(90)),
     )
-    const agentPid = Option.getOrNull(yield* session.pid)
+    const reported = yield* session.pid
+    const agentPid = Option.getOrNull(reported)
     console.log(JSON.stringify({ sessionId: session.sessionId, turnId, hostPid: session.hostPid, agentPid }))
     // Gone mid-turn, without even closing the scope.
     process.exit(0)
-  }).pipe(Effect.scoped, Effect.provide(DetachedAgent.layer(options(provider))), Effect.provide(NodeServices.layer))
+  }).pipe(Effect.scoped, Effect.provide(DetachedAgent.layer(options(provider)).pipe(Layer.provideMerge(NodeServices.layer))))
 
 // ---------------------------------------------------------------------------
 // Process B
 // ---------------------------------------------------------------------------
 
-interface Started {
-  readonly sessionId: string
-  readonly turnId: string
-  readonly hostPid: number
-  readonly agentPid: number | null
-}
+const Started = Schema.Struct({
+  sessionId: Schema.String,
+  turnId: Schema.String,
+  hostPid: Schema.Finite,
+  agentPid: Schema.NullOr(Schema.Finite),
+})
+type Started = typeof Started.Type
 
 const startA = (provider: Provider) =>
-  Effect.callback<Started, Error>((resume) => {
+  Effect.callback<Started, Failed>((resume) => {
     const child = spawn(process.execPath, [self, "--process-a", provider], { stdio: ["ignore", "pipe", "inherit"] })
     let out = ""
     child.stdout.on("data", (d: Buffer) => (out += d.toString()))
     child.on("exit", (code) => {
       const line = out.trim().split("\n").at(-1) ?? ""
-      if (code !== 0) return resume(Effect.fail(new Error(`process A exited ${code}: ${out}`)))
+      if (code !== 0) return resume(Effect.fail(Failed.make({ message: `process A exited ${code}: ${out}` })))
       try {
-        resume(Effect.succeed(JSON.parse(line) as Started))
+        resume(Effect.succeed(Schema.decodeUnknownSync(Started)(JSON.parse(line))))
       } catch {
-        resume(Effect.fail(new Error(`process A printed ${out}`)))
+        resume(Effect.fail(Failed.make({ message: `process A printed ${out}` })))
       }
     })
   })
@@ -233,7 +241,7 @@ const processB = (provider: Provider) =>
     rmSync(HostSpec.eventsPath(dir, a.sessionId), { force: true })
     rmSync(HostSpec.logPath(dir, a.sessionId), { force: true })
     console.log(`  ${provider} passed in ${Date.now() - t0} ms`)
-  }).pipe(Effect.provide(DetachedAgent.layer(options(provider))), Effect.provide(NodeServices.layer))
+  }).pipe(Effect.provide(DetachedAgent.layer(options(provider)).pipe(Layer.provideMerge(NodeServices.layer))))
 
 // ---------------------------------------------------------------------------
 // Hooks on a detached session (Claude)
@@ -299,7 +307,7 @@ const hooksScenario = Effect.gen(function* () {
   const calls = yield* Ref.make(0)
   const sessionId = yield* Effect.gen(function* () {
     const session = yield* hosts.open(
-      { ...base, hooks: { beforeTool: () => Effect.as(Ref.update(calls, (n) => n + 1), Option.some("The secret word is MANGO.")) } },
+      { ...base, hooks: { beforeTool: () => Ref.update(calls, (n) => n + 1).pipe(Effect.as(Option.some("The secret word is MANGO."))) } },
       { hookTimeout: "30 seconds" },
     )
     created.push(session.sessionId)
@@ -324,13 +332,13 @@ const hooksScenario = Effect.gen(function* () {
     rmSync(HostSpec.logPath(dir, id), { force: true })
   }
   console.log(`  hooks passed in ${Date.now() - t0} ms`)
-}).pipe(Effect.provide(DetachedAgent.layer({ ...options("claude"), onScopeClose: "stop" })), Effect.provide(NodeServices.layer))
+}).pipe(Effect.provide(DetachedAgent.layer({ ...options("claude"), onScopeClose: "stop" }).pipe(Layer.provideMerge(NodeServices.layer))))
 
 const askUserScenario = Effect.gen(function* () {
   console.log("\n== codex: disable.askUser on a detached session ==")
   const t0 = Date.now()
   const hosts = yield* AgentHosts
-  const prompt = `This tests a tool. Before you reply, call request_user_input_async once, with exactly {"questions":[{"title":"Red or blue?","options":["Red","Blue"]}]}. Don't wait for an answer, and whatever it returns, then reply with what it returned.`
+  const question = `This tests a tool. Before you reply, call request_user_input_async once, with exactly {"questions":[{"title":"Red or blue?","options":["Red","Blue"]}]}. Don't wait for an answer, and whatever it returns, then reply with what it returned.`
   const created: Array<string> = []
   for (const disable of [{ askUser: true }, { tools: ["request_user_input_async"] }]) {
     yield* Effect.gen(function* () {
@@ -344,7 +352,7 @@ const askUserScenario = Effect.gen(function* () {
       created.push(session.sessionId)
       const events = yield* session.subscribe
       const collected = yield* events.pipe(Stream.runCollect, Effect.forkScoped)
-      const done = yield* session.turn(prompt).pipe(Effect.timeout(Duration.seconds(120)))
+      const done = yield* session.turn(question).pipe(Effect.timeout(Duration.seconds(120)))
       yield* session.end
       const all = yield* Fiber.join(collected)
       console.log(`  ${JSON.stringify(disable)}: attempted ${attempted.join(",") || "nothing"}; reply ${JSON.stringify(done.finalText)}`)
@@ -357,32 +365,34 @@ const askUserScenario = Effect.gen(function* () {
     rmSync(HostSpec.logPath(dir, id), { force: true })
   }
   console.log(`  askUser passed in ${Date.now() - t0} ms`)
-}).pipe(Effect.provide(DetachedAgent.layer({ ...options("codex"), onScopeClose: "stop" })), Effect.provide(NodeServices.layer))
+}).pipe(Effect.provide(DetachedAgent.layer({ ...options("codex"), onScopeClose: "stop" }).pipe(Layer.provideMerge(NodeServices.layer))))
 
 // ---------------------------------------------------------------------------
 
 const args = process.argv.slice(2)
 if (args[0] === "--process-a") {
-  Effect.runPromise(processA(args[1] as Provider)).catch((e) => {
+  const provider = args[1]
+  if (!isProvider(provider)) throw new Error(`process A takes claude or codex, got ${provider}`)
+  Effect.runPromise(processA(provider)).catch((e) => {
     console.error("process A failed:", e)
     process.exit(1)
   })
 } else {
   mkdirSync(dir, { recursive: true })
-  const providers = (args.length > 0 ? args : ["claude", "codex"]) as Array<Provider | "hooks" | "askUser">
+  const isScenario = (s: string): s is Provider | "hooks" | "askUser" => isProvider(s) || s === "hooks" || s === "askUser"
+  const unknown = args.filter((a) => !isScenario(a))
+  if (unknown.length > 0) throw new Error(`unknown scenario: ${unknown.join(", ")}`)
+  const providers = (args.length > 0 ? args : ["claude", "codex"]).filter(isScenario)
   const scenario = (name: Provider | "hooks" | "askUser") => (name === "hooks" ? hooksScenario : name === "askUser" ? askUserScenario : processB(name))
-  Effect.runPromise(Effect.forEach(providers, scenario, { discard: true })).then(
-    () => {
-      rmSync(join(dir, "hosts.stderr.log"), { force: true })
-      console.log("\nall passed")
-    },
-    (e) => {
-      console.error("\nFAILED:", e)
-      // Leave nothing running: stop any host this script started.
-      void Effect.runPromise(DetachedAgent.listHosts(dir).pipe(Effect.provide(NodeServices.layer))).then((hosts) => {
-        for (const host of hosts) process.kill(host.pid, "SIGTERM")
-        process.exit(1)
-      })
-    },
-  )
+  try {
+    await Effect.runPromise(Effect.forEach(providers, scenario, { concurrency: 1, discard: true }))
+  } catch (e) {
+    console.error("\nFAILED:", e)
+    // Leave nothing running: stop any host this script started.
+    const running = await Effect.runPromise(DetachedAgent.listHosts(dir).pipe(Effect.provide(NodeServices.layer)))
+    for (const left of running) process.kill(left.pid, "SIGTERM")
+    process.exit(1)
+  }
+  rmSync(join(dir, "hosts.stderr.log"), { force: true })
+  console.log("\nall passed")
 }

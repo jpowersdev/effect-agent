@@ -25,7 +25,8 @@
  * the session outlives the Scope it was opened in, and its systemd scope ends
  * on its own once the host has exited and nothing else is left in it.
  */
-import { Effect, FileSystem, type Scope } from "effect"
+import { Array as Arr, Effect, FileSystem, Record as Rec, type Scope, String as Str } from "effect"
+import { SecureRandom } from "effect/crypto"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Launcher } from "../src/index.ts" // in your app: "@jpowersdev/effect-agent"
 
@@ -68,19 +69,22 @@ export const make = (
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const fs = yield* FileSystem.FileSystem
     const stopOnEnd = options.stopOnEnd ?? true
-    const properties = Object.entries({
-      ...options.properties,
-      ...(options.oomPolicy !== undefined && {
-        OOMPolicy: options.oomPolicy
-      })
-    }).flatMap(([key, value]) => ["--property", `${key}=${value}`])
+    const properties = Arr.flatMap(
+      Rec.toEntries<string, string>({
+        ...options.properties,
+        ...(options.oomPolicy !== undefined && {
+          OOMPolicy: options.oomPolicy
+        })
+      }),
+      ([key, value]) => ["--property", `${key}=${value}`]
+    )
     // Dashes in a slice name mean nesting, so the id has none.
-    const slice = `effect_agent-${crypto.randomUUID().replaceAll("-", "")}.slice`
+    const slice = `effect_agent-${Str.replaceAll("-", "")(SecureRandom.uuidV4Unsafe())}.slice`
     const units: Array<string> = []
 
     const systemctl = (...args: Array<string>) =>
       spawner.string(ChildProcess.make("systemctl", ["--user", ...args])).pipe(
-        Effect.map((out) => out.trim()),
+        Effect.map(Str.trim),
         Effect.orElseSucceed(() => "")
       )
 
@@ -91,7 +95,7 @@ export const make = (
     const launcher: Launcher.Launcher["Service"] = {
       prepare: ({ provider }) =>
         Effect.gen(function*() {
-          const unit = `effect-agent-${provider}-${crypto.randomUUID()}.scope`
+          const unit = `effect-agent-${provider}-${SecureRandom.uuidV4Unsafe()}.scope`
           units.push(unit)
           // Runs after the library has stopped the agent process (finalizers run in reverse).
           if (stopOnEnd) {
