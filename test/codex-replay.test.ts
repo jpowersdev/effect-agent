@@ -3,6 +3,7 @@
  * (test/fixtures/codex/*.jsonl, recorded by `node scripts/live-codex.ts --record`;
  * usage-limit and process-killed are built by scripts/make-codex-fixtures.ts).
  */
+import { NodeServices } from "@effect/platform-node"
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "@effect/vitest"
 import { DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Stream } from "effect"
@@ -11,7 +12,7 @@ import { CodexAgent, CodexReplay } from "../src/codex/index.ts"
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/codex/${name}.jsonl`, import.meta.url), "utf8")
 const agent = (name: string, options: CodexAgent.CodexAgentOptions = {}) =>
-  CodexAgent.layer(options).pipe(Layer.provide(CodexReplay.layer(fixture(name))))
+  CodexAgent.layer(options).pipe(Layer.provide(CodexReplay.layer(fixture(name))), Layer.provide(NodeServices.layer))
 
 /** `agent`, with `CodexPricing` provided to the sessions it opens. */
 const priced = (name: string, pricing: Pricing.PriceTable) => Layer.merge(agent(name), Layer.succeed(CodexAgent.CodexPricing, pricing))
@@ -101,7 +102,7 @@ describe("CodexAgent over replays", () => {
       expect(ended.outcome).toMatchObject({ _tag: "Succeeded", finalText: expect.stringMatching(/STEERED/) })
       const landed = events.filter(is("MessageLanded"))
       expect(landed.map((e) => e.turnId)).toEqual([started.turnId, started.turnId])
-      expect(landed[1]!.messageId).toBe(outcome.messageId)
+      expect(landed[1].messageId).toBe(outcome.messageId)
     }).pipe(Effect.provide(agent("steer-landed"))),
   )
 
@@ -151,10 +152,10 @@ describe("CodexAgent over replays", () => {
       expect(second.finalText).toMatch(/second/i)
       const ends = events.filter(is("TurnEnded"))
       expect(ends).toHaveLength(2)
-      expect(ends[1]!.turnId).toBe(second.turnId)
+      expect(ends[1].turnId).toBe(second.turnId)
       const landed = events.filter(is("MessageLanded"))
       expect(landed.map((e) => e.messageId)[0]).toBe(first)
-      expect(landed[1]!.turnId).toBe(second.turnId)
+      expect(landed[1].turnId).toBe(second.turnId)
     }).pipe(Effect.provide(agent("queue"))),
   )
 
@@ -258,8 +259,8 @@ describe("CodexAgent over replays", () => {
         "TurnStarted", "UserMessage", "Text", "TurnEnded",
       ])
       const user = events.filter(is("UserMessage"))
-      expect(user[0]!.text).toMatch(/echo history-probe/)
-      expect(user[0]!.messageId).toMatch(/^ea-/)
+      expect(user[0].text).toMatch(/echo history-probe/)
+      expect(user[0].messageId).toMatch(/^ea-/)
       expect(events.find(is("ToolCall"))).toMatchObject({ name: "shell", summary: "echo history-probe" })
       expect(events.find(is("ToolResult"))).toMatchObject({ isError: false, output: expect.stringContaining("history-probe") })
       const ends = events.filter(is("TurnEnded"))
@@ -267,7 +268,7 @@ describe("CodexAgent over replays", () => {
         ["Succeeded", null, null],
         ["Succeeded", null, null],
       ])
-      expect(ends[1]!.outcome).toMatchObject({ finalText: expect.stringMatching(/pong/i) })
+      expect(ends[1].outcome).toMatchObject({ finalText: expect.stringMatching(/pong/i) })
       // every event belongs to its turn
       const starts = events.filter(is("TurnStarted"))
       expect(ends.map((e) => e.turnId)).toEqual(starts.map((e) => e.turnId))

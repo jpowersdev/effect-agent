@@ -393,7 +393,7 @@ const launcher: Scenario = Effect.gen(function* () {
       return {
         pid,
         command: /group=\s*(\d+)\s+(\d+)/.exec(out)?.slice(1).join("/") ?? "?",
-        bg: `${ps(bg!, "pgid")}/${ps(bg!, "sid")}`,
+        bg: `${ps(bg, "pgid")}/${ps(bg, "sid")}`,
         finishedBg,
       }
       // scope closes here, mid-command, without `end`

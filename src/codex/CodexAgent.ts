@@ -25,7 +25,7 @@
  *
  * @since 0.1.0
  */
-import { Cause, Clock, type Context, Deferred, Duration, Effect, Exit, Layer, Option, Queue, Scope, Stream } from "effect"
+import { Cause, Clock, type Context, Deferred, Duration, Effect, Exit, FileSystem, Layer, Option, Path, Queue, Scope, Stream } from "effect"
 import { type AccountStatus, Agent, type Capabilities, type Effort, type RunOptions } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
@@ -922,7 +922,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
 
   const resumed = options.resume !== undefined
   const started: P.ThreadStartResponse = resumed
-    ? yield* timed("thread/resume", conn.request("thread/resume", { threadId: options.resume!, excludeTurns: true, ...overrides })).pipe(
+    ? yield* timed("thread/resume", conn.request("thread/resume", { threadId: options.resume, excludeTurns: true, ...overrides })).pipe(
         Effect.catchTag("CodexRpcError", (e) =>
           Effect.fail(
             isSessionNotFoundError(e)
@@ -1568,6 +1568,9 @@ export const readHistory = (
 export const make = (options: CodexAgentOptions = {}) =>
   Effect.gen(function* () {
     const server = yield* CodexAppServer
+    // For the hook relay's socket directory: sessions then need no services of their own.
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
     const trustCache: TrustCache = new Map()
     const capabilities: Effect.Effect<Capabilities, AgentError> = server.version.pipe(
       Effect.orElseSucceed(() => null),
@@ -1594,6 +1597,8 @@ export const make = (options: CodexAgentOptions = {}) =>
         // What a failed open acquired goes with it, not when the caller's scope closes.
         Effect.flatMap(Effect.flatMap(Effect.scope, Scope.fork), (scope) =>
           openSession(server, options, runOptions, trustCache).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.provideService(Path.Path, paths),
             Scope.provide(scope),
             Effect.onError(() => Scope.close(scope, Exit.void)),
           ),
@@ -1604,7 +1609,8 @@ export const make = (options: CodexAgentOptions = {}) =>
   })
 
 /**
- * `Agent` backed by `codex app-server`; requires `CodexAppServer`.
+ * `Agent` backed by `codex app-server`; requires `CodexAppServer`, and a
+ * `FileSystem` and `Path` (`NodeServices.layer`, `BunServices.layer`).
  *
  * @example
  * ```ts
@@ -1622,5 +1628,7 @@ export const make = (options: CodexAgentOptions = {}) =>
  * @since 0.1.0
  * @category layers
  */
-export const layer = (options: CodexAgentOptions = {}): Layer.Layer<Agent, never, CodexAppServer> =>
+export const layer = (
+  options: CodexAgentOptions = {},
+): Layer.Layer<Agent, never, CodexAppServer | FileSystem.FileSystem | Path.Path> =>
   Layer.effect(Agent, make(options))

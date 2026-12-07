@@ -150,11 +150,11 @@ const local: Readonly<Record<string, string>> = {
 // ---------------------------------------------------------------------------
 
 const protocolSource = readFileSync(protocolPath, "utf8")
-const exportsOf = (source: string) => [...source.matchAll(/^export (?:interface|type|const) (\w+)/gm)].map((m) => m[1]!)
+const exportsOf = (source: string) => [...source.matchAll(/^export (?:interface|type|const) (\w+)/gm)].map((m) => m[1])
 const clientRequestsBlock = /^export interface ClientRequests \{\n([\s\S]*?)\n\}/m.exec(protocolSource)?.[1] ?? ""
 /** Methods we call, in protocol.ts order. */
-const clientMethods = [...clientRequestsBlock.matchAll(/^ {2}readonly (?:"([^"]+)"|(\w+)): \{/gm)].map((m) => m[1] ?? m[2]!)
-const clientRequestTypes = new Set([...clientRequestsBlock.matchAll(/(?:params|result): (\w+)/g)].map((m) => m[1]!))
+const clientMethods = [...clientRequestsBlock.matchAll(/^ {2}readonly (?:"([^"]+)"|(\w+)): \{/gm)].map((m) => m[1] ?? m[2])
+const clientRequestTypes = new Set([...clientRequestsBlock.matchAll(/(?:params|result): (\w+)/g)].map((m) => m[1]))
 
 // ---------------------------------------------------------------------------
 // Generate
@@ -204,8 +204,8 @@ const clientRequestMethods = methodsOf("ClientRequest")
  */
 const tsMethodsOf = (union: string): Array<{ readonly method: string; readonly params: string; readonly optional: boolean }> =>
   [...readFileSync(join(out, "ts", `${union}.ts`), "utf8").matchAll(/\{ "method": "([^"]+)",[^}]*?"?params"?(\?)?: (\w+)/g)].map((m) => ({
-    method: m[1]!,
-    params: m[3]!,
+    method: m[1],
+    params: m[3],
     optional: m[2] === "?",
   }))
 const responseOf = (m: MethodInfo): string | null => {
@@ -301,7 +301,7 @@ const renderMethods = (union: string): Array<string> => [
     .sort(),
 ]
 
-const theirsNames = (expr: string) => [...expr.matchAll(/\bG\.(\w+)/g)].map((m) => m[1]!)
+const theirsNames = (expr: string) => [...expr.matchAll(/\bG\.(\w+)/g)].map((m) => m[1])
 const methodUnions = new Set(["ClientRequest", "ServerNotification", "ServerRequest"])
 
 const surface = (): string => {
@@ -416,8 +416,8 @@ const literalsOf = (s: Schema | undefined, seen = new Set<string>()): { names: A
 /** Codex's literals for a `known` check, as a TS type. */
 const knownLiterals = (theirs: string): string => {
   const methods = /^G\.(\w+)\["method"\]$/.exec(theirs)
-  if (methods !== null) return union(tsMethodsOf(methods[1]!).map((m) => m.method))
-  const { names, open } = literalsOf(defs[theirsNames(theirs)[0]!])
+  if (methods !== null) return union(tsMethodsOf(methods[1]).map((m) => m.method))
+  const { names, open } = literalsOf(defs[theirsNames(theirs)[0]])
   return names.length === 0 && open ? "string" : union([...new Set(names)])
 }
 
@@ -435,7 +435,7 @@ const checkLines = (): Array<string> => {
         return `Known<${n}, ${ours}, ${knownLiterals(c.theirs)}>`
       case "out": {
         const t = c.variant === undefined ? theirs : `Extract<${theirs}, { type: ${quote(c.variant)} }>`
-        return `Out<${n}, ${ours}, ${t}, ${union(requiredOf(theirsNames(c.theirs)[0]!, c.variant))}>`
+        return `Out<${n}, ${ours}, ${t}, ${union(requiredOf(theirsNames(c.theirs)[0], c.variant))}>`
       }
     }
   })
@@ -458,7 +458,7 @@ const canary = `In<"canary", { readonly field: string }, {}>`
 
 const conformance = (): { readonly issues: Array<string>; readonly setupErrors: Array<string> } => {
   const lines = [...checkLines(), canary]
-  const used = new Set(["ClientRequest", ...lines.flatMap((l) => [...l.matchAll(/\bG_(\w+)/g)].map((m) => m[1]!))])
+  const used = new Set(["ClientRequest", ...lines.flatMap((l) => [...l.matchAll(/\bG_(\w+)/g)].map((m) => m[1]))])
   const imports = [...used].sort().map((name) => {
     const path = existsSync(join(out, "ts", "v2", `${name}.ts`)) ? `./ts/v2/${name}` : `./ts/${name}`
     return `import type { ${name} as G_${name} } from ${quote(path)}`
@@ -504,7 +504,7 @@ const conformance = (): { readonly issues: Array<string>; readonly setupErrors: 
       setupErrors.push(d)
       continue
     }
-    const messages = [...d.matchAll(/"([^"]+: [^"]+)"/g)].map((m) => m[1]!)
+    const messages = [...d.matchAll(/"([^"]+: [^"]+)"/g)].map((m) => m[1])
     if (messages.length === 0) setupErrors.push(d)
     for (const m of messages) {
       if (m.startsWith("canary")) sawCanary = true
@@ -523,7 +523,7 @@ const exported = exportsOf(protocolSource)
 const covered = new Set([
   ...Object.keys(local),
   ...clientRequestTypes,
-  ...checks.flatMap((c) => [...c.ours.matchAll(/\bP\.(\w+)/g)].map((m) => m[1]!)),
+  ...checks.flatMap((c) => [...c.ours.matchAll(/\bP\.(\w+)/g)].map((m) => m[1])),
 ])
 const uncovered = exported.filter((name) => !covered.has(name))
 

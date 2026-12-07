@@ -12,6 +12,7 @@ import { AgentError } from "../src/AgentError.ts"
 import { CodexAgent, CodexAppServer } from "../src/codex/index.ts"
 import * as CodexHooks from "../src/codex/CodexHooks.ts"
 import type * as P from "../src/codex/protocol.ts"
+import { liveNode } from "./support/node.ts"
 
 const beforeTool: NonNullable<Hooks["beforeTool"]> = () => Effect.succeedNone
 const flagsOf = (plan: CodexHooks.Plan | null) => plan!.flags.filter((f) => f !== "-c")
@@ -61,7 +62,7 @@ describe("plan", () => {
 
 describe("trust", () => {
   const plan = CodexHooks.plan({ beforeTool }, [], false, "/bin/node")!
-  const command = [...plan.commands][0]!
+  const command = [...plan.commands][0]
   const hook = (over: Partial<P.HookMetadata> = {}): P.HookMetadata => ({
     key: "/<session-flags>/config.toml:pre_tool_use:0:0",
     eventName: "preToolUse",
@@ -96,13 +97,13 @@ describe("trust", () => {
 })
 
 describe("failedCallId", () => {
-  const item = (fields: object): P.Incoming => ({ method: "item/completed", params: { threadId: "t", turnId: "u", item: { type: "commandExecution", id: "call_1", ...fields } } }) as P.Incoming
+  const item = (fields: object): P.Incoming => ({ method: "item/completed", params: { threadId: "t", turnId: "u", item: { type: "commandExecution", id: "call_1", ...fields } } })
 
   it("finds commands that failed", () => {
     expect(CodexHooks.failedCallId(item({ status: "failed", exitCode: 3 }))).toBe("call_1")
     expect(CodexHooks.failedCallId(item({ status: "failed", exitCode: null }))).toBe("call_1")
     expect(CodexHooks.failedCallId(item({ status: "completed", exitCode: 0 }))).toBeNull()
-    expect(CodexHooks.failedCallId({ method: "turn/started", params: {} } as P.Incoming)).toBeNull()
+    expect(CodexHooks.failedCallId({ method: "turn/started", params: {} })).toBeNull()
   })
 })
 
@@ -198,7 +199,7 @@ const relay = (execPath: string, socket: string | undefined, input: string) =>
 
 describe("the relay process", () => {
   for (const [name, execPath] of runtimes) {
-    it.live(`${name}: carries a call and its answer, multi-line JSON included`, () =>
+    liveNode(`${name}: carries a call and its answer, multi-line JSON included`, () =>
       Effect.gen(function* () {
         const socket = yield* CodexHooks.serve(
           { beforeTool: (call) => Effect.succeed(Option.some(`saw ${(call.input as { text: string }).text}`)) },
@@ -211,14 +212,14 @@ describe("the relay process", () => {
       }).pipe(Effect.scoped),
     )
 
-    it.live(`${name}: prints nothing when the hook adds nothing`, () =>
+    liveNode(`${name}: prints nothing when the hook adds nothing`, () =>
       Effect.gen(function* () {
         const socket = yield* CodexHooks.serve({ beforeTool }, () => false)
         expect(yield* relay(execPath, socket, `{"hook_event_name":"PreToolUse"}`)).toEqual({ code: 0, stdout: "" })
       }).pipe(Effect.scoped),
     )
 
-    it.live(`${name}: exits 0 with nothing to say when it can't reach the session`, () =>
+    liveNode(`${name}: exits 0 with nothing to say when it can't reach the session`, () =>
       Effect.gen(function* () {
         expect(yield* relay(execPath, "/nonexistent/socket", `{"hook_event_name":"Stop"}`)).toEqual({ code: 0, stdout: "" })
         expect(yield* relay(execPath, undefined, `{"hook_event_name":"Stop"}`)).toEqual({ code: 0, stdout: "" })
@@ -226,7 +227,7 @@ describe("the relay process", () => {
     )
   }
 
-  it.live("a relay that goes away interrupts its call", () =>
+  liveNode("a relay that goes away interrupts its call", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>()
       const interrupted = yield* Deferred.make<void>()
@@ -252,7 +253,7 @@ describe("the relay process", () => {
     }).pipe(Effect.scoped),
   )
 
-  it.live("a socket it can't listen on fails, rather than hanging", () =>
+  liveNode("a socket it can't listen on fails, rather than hanging", () =>
     Effect.gen(function* () {
       const previous = process.env.TMPDIR
       process.env.TMPDIR = `/tmp/${"x".repeat(200)}`
@@ -272,7 +273,7 @@ describe("the relay process", () => {
     }),
   )
 
-  it.live("its socket goes away with the scope", () =>
+  liveNode("its socket goes away with the scope", () =>
     Effect.gen(function* () {
       const socket = yield* CodexHooks.serve({ beforeTool }, () => false).pipe(Effect.scoped)
       expect(existsSync(socket)).toBe(false)
@@ -282,7 +283,7 @@ describe("the relay process", () => {
 })
 
 describe("closing the relay", () => {
-  it.live("waits for a running hook's cleanup, so that it can still use what the caller holds", () =>
+  liveNode("waits for a running hook's cleanup, so that it can still use what the caller holds", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>()
       let cleanedUp = false
@@ -314,7 +315,7 @@ describe("closing the relay", () => {
     }),
   )
 
-  it.live("doesn't wait for the hook that's closing it, which would never finish", () =>
+  liveNode("doesn't wait for the hook that's closing it, which would never finish", () =>
     Effect.gen(function* () {
       const hookFinished = yield* Deferred.make<void>()
       const otherFinalizer = yield* Deferred.make<void>()
@@ -342,7 +343,7 @@ describe("closing the relay", () => {
 })
 
 describe("a failed open", () => {
-  it.live("stops serving the relay, without waiting for the caller's scope", () =>
+  liveNode("stops serving the relay, without waiting for the caller's scope", () =>
     Effect.gen(function* () {
       let socket: string | undefined
       const server = Layer.succeed(

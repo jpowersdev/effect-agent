@@ -41,7 +41,7 @@ export const errorKind = (info: P.CodexErrorInfo | null | undefined): string | n
   if (info === null || info === undefined) return null
   if (typeof info === "string") return info
   const keys = Object.keys(info)
-  return keys.length > 0 ? keys[0]! : null
+  return keys.length > 0 ? keys[0] : null
 }
 
 /**
@@ -474,7 +474,7 @@ export const mapNotification = (msg: P.Incoming, state: MapState, nowMs: number)
  * @category utils
  */
 export const finalTextOf = (messages: ReadonlyArray<{ readonly text: string; readonly phase: string | null }>): string => {
-  for (let i = messages.length - 1; i >= 0; i--) if (messages[i]!.phase === "final_answer") return messages[i]!.text
+  for (let i = messages.length - 1; i >= 0; i--) if (messages[i].phase === "final_answer") return messages[i].text
   return messages.at(-1)?.text ?? ""
 }
 

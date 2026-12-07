@@ -1,6 +1,8 @@
 import type { HookCallback, SDKRateLimitInfo, SDKResultMessage, SessionMessage } from "@anthropic-ai/claude-agent-sdk"
 import { describe, expect, it } from "@effect/vitest"
 import { DateTime, Effect, Option, Schema } from "effect"
+import { NodeServices } from "@effect/platform-node"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { ClaudeAgent, ClaudeReplay, ClaudeSdk } from "../src/claude/index.ts"
 import { AccountStatus, AgentEvent, refuseTool, SessionId, TurnId } from "../src/index.ts"
@@ -154,12 +156,14 @@ describe("transcript location", () => {
     expect(encoded.length).toBeGreaterThan(201)
   })
 
-  it("joins config dir, project dir and session id", () => {
-    expect(ClaudeSdk.transcriptPath("/nonexistent/a.b", "s1", "/cfg")).toBe("/cfg/projects/-nonexistent-a-b/s1.jsonl")
-    expect(ClaudeAgent.location({ cwd: "/nonexistent/p", env: { CLAUDE_CONFIG_DIR: "/c2" } }, sessionId)).toBe(
-      `/c2/projects/-nonexistent-p/${sessionId}.jsonl`,
-    )
-  })
+  it.effect("joins config dir, project dir and session id", () =>
+    Effect.gen(function* () {
+      expect(yield* ClaudeSdk.transcriptPath("/nonexistent/a.b", "s1", "/cfg")).toBe("/cfg/projects/-nonexistent-a-b/s1.jsonl")
+      expect(yield* ClaudeAgent.location({ cwd: "/nonexistent/p", env: { CLAUDE_CONFIG_DIR: "/c2" } }, sessionId)).toBe(
+        `/c2/projects/-nonexistent-p/${sessionId}.jsonl`,
+      )
+    }).pipe(Effect.provide(NodeServices.layer)),
+  )
 })
 
 describe("frame mapping", () => {
@@ -230,7 +234,7 @@ describe("frame mapping", () => {
       ["weekly", "seven_day", 19],
       ["other", "seven_day_opus", 50],
     ])
-    expect(DateTime.toEpochMillis(windows[0]!.resetsAt!)).toBe(1793319600_000)
+    expect(DateTime.toEpochMillis(windows[0].resetsAt!)).toBe(1793319600_000)
     expect(ClaudeAgent.limitWindows({ status: "allowed", rateLimitType: "seven_day", resetsAt: 10 })).toMatchObject([
       { window: "weekly", label: "seven_day", usedPercent: null },
     ])
@@ -387,7 +391,7 @@ describe("ClaudeAgent.step", () => {
   it("throttles heartbeats to one per second", () => {
     const hb = { type: "system", subtype: "thinking_tokens", estimated_tokens: 1, estimated_tokens_delta: 1 } as unknown as ClaudeSdk.Frame
     const times = [0, 0, 0, 500, 1000, 1500, 2100]
-    const { events } = run([init, init, ...times.slice(2).map(() => hb)], (i) => times[i]!)
+    const { events } = run([init, init, ...times.slice(2).map(() => hb)], (i) => times[i])
     expect(events.filter((e) => e._tag === "Heartbeat")).toHaveLength(3)
   })
 
@@ -420,9 +424,11 @@ describe("ClaudeAgent.step", () => {
 })
 
 describe("capabilities", () => {
-  it("reads the bundled CLI version from the SDK manifest", () => {
-    expect(Effect.runSync(ClaudeSdk.bundledVersion)).toMatch(/^\d+\.\d+\.\d+/)
-  })
+  it.effect("reads the bundled CLI version from the SDK manifest", () =>
+    Effect.gen(function* () {
+      expect(yield* ClaudeSdk.bundledVersion).toMatch(/^\d+\.\d+\.\d+/)
+    }).pipe(Effect.provide(NodeServices.layer)),
+  )
 
   it("reports Claude's features", () => {
     expect(ClaudeAgent.capabilities("2.1.312")).toEqual({
@@ -446,7 +452,7 @@ describe("capabilities", () => {
 // Phase 2: hooks, stalls, status, history
 // ---------------------------------------------------------------------------
 
-const fixture = (name: string) => ClaudeReplay.load(join(import.meta.dirname, "fixtures", "claude", `${name}.jsonl`))
+const fixture = (name: string) => ClaudeReplay.parse(readFileSync(join(import.meta.dirname, "fixtures", "claude", `${name}.jsonl`), "utf8"))
 
 describe("ClaudeAgent.sdkHooks", () => {
   const base = { session_id: sessionId, transcript_path: "/t.jsonl", cwd: "/tmp/x" }
@@ -462,18 +468,18 @@ describe("ClaudeAgent.sdkHooks", () => {
       beforeStop: () => Effect.succeed(Option.some("keep going")),
     })
     expect(Object.keys(hooks).sort()).toEqual(["PostToolUse", "PostToolUseFailure", "PreToolUse", "Stop"])
-    expect(await call(hooks.PreToolUse![0]!.hooks[0], pre)).toEqual({
+    expect(await call(hooks.PreToolUse![0].hooks[0], pre)).toEqual({
       hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: "before" },
     })
     const post = { ...pre, hook_event_name: "PostToolUse", tool_response: { stdout: "a.txt", stderr: "", interrupted: false } }
-    expect(await call(hooks.PostToolUse![0]!.hooks[0], post)).toEqual({
+    expect(await call(hooks.PostToolUse![0].hooks[0], post)).toEqual({
       hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "after:a.txt" },
     })
     const failure = { ...pre, hook_event_name: "PostToolUseFailure", error: "exit 1" }
-    expect(await call(hooks.PostToolUseFailure![0]!.hooks[0], failure)).toEqual({
+    expect(await call(hooks.PostToolUseFailure![0].hooks[0], failure)).toEqual({
       hookSpecificOutput: { hookEventName: "PostToolUseFailure", additionalContext: "after:exit 1" },
     })
-    expect(await call(hooks.Stop![0]!.hooks[0], { ...base, hook_event_name: "Stop", stop_hook_active: false })).toEqual({
+    expect(await call(hooks.Stop![0].hooks[0], { ...base, hook_event_name: "Stop", stop_hook_active: false })).toEqual({
       hookSpecificOutput: { hookEventName: "Stop", additionalContext: "keep going" },
     })
     expect(seen).toEqual([
@@ -485,38 +491,38 @@ describe("ClaudeAgent.sdkHooks", () => {
 
   it("makes beforeTool's refusal a deny, with its reason", async () => {
     const hooks = ClaudeAgent.sdkHooks({ beforeTool: () => Effect.succeed(refuseTool("The board is paused.")) })
-    expect(await call(hooks.PreToolUse![0]!.hooks[0], pre)).toEqual({
+    expect(await call(hooks.PreToolUse![0].hooks[0], pre)).toEqual({
       hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "The board is paused." },
     })
     const blank = ClaudeAgent.sdkHooks({ beforeTool: () => Effect.succeed(refuseTool(" ")) })
-    expect(await call(blank.PreToolUse![0]!.hooks[0], pre)).toMatchObject({
+    expect(await call(blank.PreToolUse![0].hooks[0], pre)).toMatchObject({
       hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: "This tool call was refused." },
     })
   })
 
   it("adds nothing for None, empty text, failures, defects and aborts", async () => {
     const none = ClaudeAgent.sdkHooks({ beforeTool: () => Effect.succeed(Option.none()) })
-    expect(await call(none.PreToolUse![0]!.hooks[0], pre)).toEqual({})
+    expect(await call(none.PreToolUse![0].hooks[0], pre)).toEqual({})
     const empty = ClaudeAgent.sdkHooks({ beforeTool: () => Effect.succeed(Option.some("")) })
-    expect(await call(empty.PreToolUse![0]!.hooks[0], pre)).toEqual({})
+    expect(await call(empty.PreToolUse![0].hooks[0], pre)).toEqual({})
     const failing = ClaudeAgent.sdkHooks({ beforeTool: () => Effect.fail("nope").pipe(Effect.orDie) })
-    expect(await call(failing.PreToolUse![0]!.hooks[0], pre)).toEqual({})
+    expect(await call(failing.PreToolUse![0].hooks[0], pre)).toEqual({})
     const throwing = ClaudeAgent.sdkHooks({
       beforeTool: () => {
         throw new Error("sync throw")
       },
     })
-    expect(await call(throwing.PreToolUse![0]!.hooks[0], pre)).toEqual({})
+    expect(await call(throwing.PreToolUse![0].hooks[0], pre)).toEqual({})
     const slow = ClaudeAgent.sdkHooks({ beforeTool: () => Effect.never })
     const abort = new AbortController()
-    const pending = call(slow.PreToolUse![0]!.hooks[0], pre, abort.signal)
+    const pending = call(slow.PreToolUse![0].hooks[0], pre, abort.signal)
     abort.abort()
     expect(await pending).toEqual({})
   })
 
   it("ignores inputs for other events", async () => {
     const hooks = ClaudeAgent.sdkHooks({ beforeTool: () => Effect.succeed(Option.some("x")) })
-    expect(await call(hooks.PreToolUse![0]!.hooks[0], { ...base, hook_event_name: "Stop" })).toEqual({})
+    expect(await call(hooks.PreToolUse![0].hooks[0], { ...base, hook_event_name: "Stop" })).toEqual({})
   })
 
   it("flattens tool responses for afterTool", () => {
@@ -588,7 +594,7 @@ describe("ClaudeAgent.accountStatus", () => {
   const decode = (status: AccountStatus) => Schema.encodeUnknownSync(AccountStatus)(status)
 
   it("maps a recorded status (signed in, room left, extra usage exhausted but not needed)", () => {
-    const recorded = fixture("status").flatMap((l) => (l.dir === "status" ? [l.status] : []))[0]!
+    const recorded = fixture("status").flatMap((l) => (l.dir === "status" ? [l.status] : []))[0]
     const status = ClaudeAgent.accountStatus(recorded, checkedAt)
     decode(status)
     expect(status).toMatchObject({ provider: "claude", usable: true, reason: null, plan: "max" })
@@ -597,18 +603,18 @@ describe("ClaudeAgent.accountStatus", () => {
       ["seven_day", "weekly"],
       ["model_scoped:Fable", "other"],
     ])
-    expect(status.windows[0]!.usedPercent).toBeGreaterThanOrEqual(0)
-    expect(status.windows[0]!.resetsAt).not.toBeNull()
+    expect(status.windows[0].usedPercent).toBeGreaterThanOrEqual(0)
+    expect(status.windows[0].resetsAt).not.toBeNull()
   })
 
   it("parses ISO reset times with microseconds", () => {
     const [w] = ClaudeAgent.usageWindows({ five_hour: window(65) })
     expect(w).toMatchObject({ window: "five_hour", label: "five_hour", usedPercent: 65 })
-    expect(DateTime.toEpochMillis(w!.resetsAt!)).toBe(Date.parse("2026-10-30T00:20:00.508Z"))
+    expect(DateTime.toEpochMillis(w.resetsAt!)).toBe(Date.parse("2026-10-30T00:20:00.508Z"))
   })
 
   it("unauthenticated, from a recorded signed-out CLI", () => {
-    const recorded = fixture("status-unauthenticated").flatMap((l) => (l.dir === "status" ? [l.status] : []))[0]!
+    const recorded = fixture("status-unauthenticated").flatMap((l) => (l.dir === "status" ? [l.status] : []))[0]
     expect(ClaudeAgent.accountStatus(recorded, checkedAt)).toMatchObject({ usable: false, reason: "unauthenticated", windows: [], plan: null })
   })
 

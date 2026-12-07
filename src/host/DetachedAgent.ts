@@ -46,14 +46,28 @@
  */
 // The unix-socket client Effect's Node and Bun platforms both use.
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket"
-import { Cause, Context, Deferred, Duration, Effect, Exit, Layer, Option, Result, Schedule, Schema, Scope, Stream } from "effect"
+import {
+  Cause,
+  Context,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Result,
+  Schedule,
+  Schema,
+  Scope,
+  Stream,
+} from "effect"
+import { SecureRandom } from "effect/crypto"
 import { RpcClient, RpcClientError, RpcSerialization } from "effect/rpc"
 import type { ChildProcessSpawner } from "effect/process"
 import { Socket } from "effect/socket"
-import { spawn } from "node:child_process"
-import { randomUUID } from "node:crypto"
-import { closeSync, existsSync, openSync, readdirSync, rmSync } from "node:fs"
-import { join } from "node:path"
+import { closeSync, openSync, spawn } from "../internal/node.ts"
 import { Agent, type BeforeToolResult, type Hooks, isToolRefusal, type RunOptions, settingsOf } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import { HooksNotRun } from "../internal/session.ts"
@@ -277,10 +291,12 @@ export class AgentHosts extends Context.Service<
   }
 >()("effect-agent/AgentHosts") {}
 
-const removeHostFiles = (dir: string, sessionId: string) => {
-  rmSync(manifestPath(dir, sessionId), { force: true })
-  rmSync(socketPath(dir, sessionId), { force: true })
-}
+const removeHostFiles = (dir: string, sessionId: string): Effect.Effect<void, never, FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    yield* Effect.ignore(fs.remove(manifestPath(dir, sessionId), { force: true }))
+    yield* Effect.ignore(fs.remove(socketPath(dir, sessionId), { force: true }))
+  })
 
 /** What `answerHooks` needs from a connection to a host. */
 interface HookChannel {
@@ -337,7 +353,7 @@ const answerHooks = (channel: HookChannel, hooks: Hooks, timeout: Duration.Durat
   Effect.gen(function* () {
     const names = hookNames(hooks)
     if (names.length === 0) return
-    const clientId = randomUUID()
+    const clientId = SecureRandom.uuidV4Unsafe()
     const timeoutMs = Duration.toMillis(timeout)
     /** Results by hook id: a request delivered again after a reconnect doesn't run twice. */
     const runs = new Map<string, Deferred.Deferred<HookAnswer>>()
@@ -388,23 +404,21 @@ const answerHooks = (channel: HookChannel, hooks: Hooks, timeout: Duration.Durat
  *
  * @internal
  */
-export const listHosts = (dir: string): Array<Manifest> => {
-  let names: Array<string>
-  try {
-    names = readdirSync(dir)
-  } catch {
-    return []
-  }
-  const live: Array<Manifest> = []
-  for (const name of names) {
-    if (!name.endsWith(".json")) continue
-    const manifest = readManifest(join(dir, name))
-    if (manifest === undefined) continue
-    if (isLive(manifest)) live.push(manifest)
-    else removeHostFiles(dir, manifest.sessionId)
-  }
-  return live
-}
+export const listHosts = (dir: string): Effect.Effect<Array<Manifest>, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
+    const names = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed((): Array<string> => []))
+    const live: Array<Manifest> = []
+    for (const name of names) {
+      if (!name.endsWith(".json")) continue
+      const manifest = yield* readManifest(paths.join(dir, name))
+      if (manifest === undefined) continue
+      if (isLive(manifest)) live.push(manifest)
+      else yield* removeHostFiles(dir, manifest.sessionId)
+    }
+    return live
+  })
 
 /** Whether `pid` exits within `timeout`. */
 const waitForExit = (pid: number, timeout: Duration.Input): Effect.Effect<boolean> =>
@@ -424,14 +438,23 @@ const { isAlive, signal } = ProcessTree
  */
 export const layer = (
   options: DetachedAgentOptions,
-): Layer.Layer<Agent | AgentHosts, never, ChildProcessSpawner.ChildProcessSpawner> =>
+): Layer.Layer<Agent | AgentHosts, never, ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path> =>
   Layer.effectContext(
     Effect.gen(function* () {
       const provider = options.provider
-      const dir = options.dir ?? defaultDir()
+      const fs = yield* FileSystem.FileSystem
+      const paths = yield* Path.Path
+      /** Run with the layer's file services, so sessions and streams need none of their own. */
+      const withFiles = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>): Effect.Effect<A, E> =>
+        effect.pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.provideService(Path.Path, paths))
+      const dir = options.dir ?? (yield* defaultDir)
       const onScopeClose = options.onScopeClose ?? "stop"
       const retainEvents = Duration.fromInputUnsafe(options.retainEvents ?? hostDefaults.retainEvents)
-      const prune = () => pruneEvents(dir, retainEvents)
+      const prune = withFiles(pruneEvents(dir, retainEvents))
+      const manifestOf = (sessionId: string) => withFiles(readManifest(manifestPath(dir, sessionId)))
+      const removeFiles = (sessionId: string) => withFiles(removeHostFiles(dir, sessionId))
+      const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false))
+      const stderrLog = paths.join(dir, "hosts.stderr.log")
       const readyTimeout = options.readyTimeout ?? Duration.seconds(60)
       const hostCommand = options.host
       const local = Context.get(yield* Layer.build(providerLayer(options)), Agent)
@@ -447,14 +470,13 @@ export const layer = (
 
       // ---- starting a host ----
 
-      const startHost = (command: Launcher.Command, spec: string) =>
+      const spawnHost = (command: Launcher.Command, spec: string) =>
         Effect.callback<{ readonly sessionId: SessionId; readonly socket: string; readonly pid: number }, SessionNotFound | AgentError>(
           (resume) => {
             // Output from before the host opens its own log (e.g. a crash at startup).
             let stderr: number
             try {
-              ensureDir(dir)
-              stderr = openSync(join(dir, "hosts.stderr.log"), "a", 0o600)
+              stderr = openSync(stderrLog, "a", 0o600)
             } catch (e) {
               return resume(Effect.fail(agentError(`cannot use host directory ${dir}: ${String(e)}`, e)))
             }
@@ -470,7 +492,6 @@ export const layer = (
             const finish = (exit: Exit.Exit<{ sessionId: SessionId; socket: string; pid: number }, SessionNotFound | AgentError>) => {
               if (done) return
               done = true
-              clearTimeout(timer)
               child.removeAllListeners("exit")
               child.stdout?.removeAllListeners("data")
               // Let go of the pipes so the host fully outlives us.
@@ -482,15 +503,11 @@ export const layer = (
             const kill = () => {
               if (child.pid !== undefined) signal(-child.pid, "SIGTERM")
             }
-            const timer = setTimeout(() => {
-              kill()
-              finish(Exit.fail(agentError(`host did not become ready within ${Duration.format(Duration.fromInputUnsafe(readyTimeout))}`)))
-            }, Duration.toMillis(Duration.fromInputUnsafe(readyTimeout)))
             child.on("error", (e) => finish(Exit.fail(agentError(`cannot start host ${command.command}: ${e.message}`, e))))
             child.on("exit", (code, sig) =>
               finish(
                 Exit.fail(
-                  agentError(`host exited (${sig ?? `code ${code}`}) before it was ready; see ${join(dir, "hosts.stderr.log")}`),
+                  agentError(`host exited (${sig ?? `code ${code}`}) before it was ready; see ${stderrLog}`),
                 ),
               ),
             )
@@ -513,12 +530,24 @@ export const layer = (
               finish(Exit.succeed({ sessionId: line.sessionId, socket: line.socket, pid: line.pid }))
             })
             child.stdin?.end(spec)
+            // Interrupted, or out of time (below): stop the host and let go of it.
             return Effect.sync(() => {
               if (done) return
               kill()
               finish(Exit.fail(agentError("interrupted while starting the host")))
             })
           },
+        )
+
+      const startHost = (command: Launcher.Command, spec: string) =>
+        withFiles(ensureDir(dir)).pipe(
+          Effect.mapError((e) => agentError(`cannot use host directory ${dir}: ${e.message}`, e)),
+          Effect.andThen(spawnHost(command, spec)),
+          Effect.timeoutOrElse({
+            duration: readyTimeout,
+            orElse: () =>
+              Effect.fail(agentError(`host did not become ready within ${Duration.format(Duration.fromInputUnsafe(readyTimeout))}`)),
+          }),
         )
 
       // ---- connecting ----
@@ -584,12 +613,11 @@ export const layer = (
           const detachedError = () => new SessionClosed({ message: "detached from the session", provider })
           const whenDetached = Effect.andThen(Deferred.await(detachedSignal), Effect.fail(detachedError()))
 
-          const hostGone = (): string | null => {
-            const manifest = readManifest(manifestPath(dir, target.sessionId))
+          const hostGone: Effect.Effect<string | null> = Effect.map(manifestOf(target.sessionId), (manifest) => {
             if (manifest === undefined) return `host ${target.pid} is gone (its manifest was removed)`
             if (manifest.pid !== target.pid || !isAlive(target.pid)) return `host ${target.pid} is gone`
             return null
-          }
+          })
           const lostError = (message: string) => new ConnectionLost({ message, provider })
 
           /** Dial the host; when this connection drops later, `lost` hears of it at once. */
@@ -618,12 +646,9 @@ export const layer = (
           /** Re-dial on the schedule; fail at once if the host is clearly gone. */
           const reconnect = (next: Deferred.Deferred<Conn, Unreachable>, schedule: Schedule.Schedule<unknown, AgentError>) =>
             Effect.gen(function* () {
-              const attempt = Effect.suspend(() => {
-                const gone = hostGone()
-                return gone !== null ? Effect.fail(agentError(gone)) : dialTracked
-              })
+              const attempt = Effect.flatMap(hostGone, (gone) => (gone !== null ? Effect.fail(agentError(gone)) : dialTracked))
               const exit = yield* attempt.pipe(
-                Effect.retry({ schedule, while: () => !detached && hostGone() === null }),
+                Effect.retry({ schedule, while: () => (detached ? Effect.succeed(false) : Effect.map(hostGone, (gone) => gone === null)) }),
                 Effect.exit,
               )
               if (Exit.isSuccess(exit)) {
@@ -638,7 +663,7 @@ export const layer = (
                 return yield* Deferred.succeed(next, conn)
               }
               const last = Cause.findErrorOption(exit.cause)
-              const gone = hostGone()
+              const gone = yield* hostGone
               const error = detached
                 ? detachedError()
                 : gone !== null
@@ -804,7 +829,7 @@ export const layer = (
           )
 
           /** One request id per call, repeated by its retries, so the host acts on it once. */
-          const once = <A, E>(make: (requestId: string) => Effect.Effect<A, E>) => Effect.suspend(() => make(randomUUID()))
+          const once = <A, E>(make: (requestId: string) => Effect.Effect<A, E>) => Effect.suspend(() => make(SecureRandom.uuidV4Unsafe()))
           const session: DetachedSession = {
             sessionId: first.info.sessionId,
             provider: first.info.provider,
@@ -884,7 +909,7 @@ export const layer = (
           yield* Effect.annotateCurrentSpan({ provider, resume: run.resume !== undefined })
           yield* refuseHooks(run.hooks)
           if (run.resume !== undefined) {
-            const existing = readManifest(manifestPath(dir, run.resume))
+            const existing = yield* manifestOf(run.resume)
             if (existing !== undefined && isLive(existing)) {
               return yield* agentError(`session ${run.resume} is already running in host ${existing.pid}; attach to it instead`)
             }
@@ -927,11 +952,11 @@ export const layer = (
         Effect.gen(function* () {
           yield* Effect.annotateCurrentSpan({ provider, sessionId })
           yield* refuseHooks(attachOptions.hooks)
-          prune()
-          const manifest = readManifest(manifestPath(dir, sessionId))
+          yield* prune
+          const manifest = yield* manifestOf(sessionId)
           if (manifest === undefined) return yield* notFound(sessionId, "no manifest")
           if (!isLive(manifest)) {
-            removeHostFiles(dir, sessionId)
+            yield* removeFiles(sessionId)
             return yield* notFound(sessionId, `host ${manifest.pid} is gone`)
           }
           const answering =
@@ -940,10 +965,10 @@ export const layer = (
               : undefined
           return yield* Effect.when(refuseIfNoHooks(manifest.socket), Effect.sync(() => hookNames(attachOptions.hooks).length > 0)).pipe(
             Effect.andThen(connect(manifest, onScopeClose, answering)),
-            Effect.mapError((e) => {
-              if (e.cause instanceof HooksNotRun) return e
-              if (!isAlive(manifest.pid)) removeHostFiles(dir, sessionId)
-              return notFound(sessionId, e.message)
+            Effect.catch((e): Effect.Effect<never, SessionNotFound | AgentError> => {
+              if (e.cause instanceof HooksNotRun) return Effect.fail(e)
+              const missing = Effect.fail(notFound(sessionId, e.message))
+              return isAlive(manifest.pid) ? missing : Effect.andThen(removeFiles(sessionId), missing)
             }),
           )
         }).pipe(Effect.withSpan("DetachedAgent.attach"))
@@ -955,13 +980,15 @@ export const layer = (
         )
 
       const events = (sessionId: SessionId, fromSeq = 0): Stream.Stream<SeqEvent, SessionNotFound | EventsTrimmed | SessionError> =>
-        Stream.suspend((): Stream.Stream<SeqEvent, SessionNotFound | EventsTrimmed | SessionError> => {
-          prune()
+        Stream.unwrap(
+          Effect.gen(function* (): Effect.fn.Return<Stream.Stream<SeqEvent, SessionNotFound | EventsTrimmed | SessionError>> {
+          yield* prune
           const file = eventsPath(dir, sessionId)
-          const manifest = readManifest(manifestPath(dir, sessionId))
+          const manifest = yield* manifestOf(sessionId)
           if (manifest === undefined || !isLive(manifest)) {
-            if (manifest !== undefined) removeHostFiles(dir, sessionId)
-            if (!existsSync(file)) return Stream.fail(notFound(sessionId, "no host and no events file"))
+            if (manifest !== undefined) yield* removeFiles(sessionId)
+            const there = yield* exists(file)
+            if (!there) return Stream.fail(notFound(sessionId, "no host and no events file"))
             return fromFile(sessionId, fromSeq)
           }
           // Follow the live host; if it goes away mid-stream, finish from its file.
@@ -977,13 +1004,17 @@ export const layer = (
                 if (entry.seq >= next) next = entry.seq + 1
               }),
             ),
-            Stream.catchIf(
-              (e): e is ConnectionLost => e._tag === "ConnectionLost" && existsSync(file),
-              () => Stream.suspend(() => fromFile(sessionId, next)),
+            Stream.catchTag("ConnectionLost", (lost) =>
+              Stream.unwrap(
+                Effect.map(exists(file), (there): Stream.Stream<SeqEvent, AgentError | ConnectionLost> =>
+                  there ? fromFile(sessionId, next) : Stream.fail(lost),
+                ),
+              ),
             ),
           )
           return followed
-        })
+          }),
+        )
 
       const agent = Agent.of({
         provider,
@@ -993,11 +1024,7 @@ export const layer = (
         status: local.status,
         history: local.history,
       })
-      const list = Effect.sync(() => {
-        const live = listHosts(dir)
-        prune()
-        return live
-      })
+      const list = withFiles(listHosts(dir)).pipe(Effect.tap(prune))
       const hosts = AgentHosts.of({ open, attach, list, events })
       return Context.make(Agent, agent).pipe(Context.add(AgentHosts, hosts))
     }),

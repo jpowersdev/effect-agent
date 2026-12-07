@@ -7,14 +7,14 @@
 import { NodeServices } from "@effect/platform-node"
 import { afterAll, describe, expect, it } from "@effect/vitest"
 import { Cause, DateTime, Duration, Effect, Exit, Fiber, Layer, Option, Stream } from "effect"
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { Agent, ConnectionLost, MessageId, SessionClosed, SessionId, SessionNotFound, type TurnId, UsageLimited } from "../src/index.ts"
 import { AgentHosts, EventsTrimmed, HostSpec, DetachedAgent } from "../src/host/index.ts"
 import { host } from "./support/hostCommand.ts"
+import { liveHosts, tmpRoot } from "./support/node.ts"
 
-const dir = mkdtempSync(join(tmpdir(), "ea-host-"))
+const dir = mkdtempSync(join(tmpRoot, "ea-host-"))
 const started = new Set<number>()
 
 const isAlive = (pid: number) => {
@@ -26,13 +26,9 @@ const isAlive = (pid: number) => {
   }
 }
 
-afterAll(() => {
+afterAll(async () => {
   // Never leave a host behind, whatever a test did.
-  for (const name of existsSync(dir) ? readdirSync(dir) : []) {
-    if (!name.endsWith(".json")) continue
-    const manifest = DetachedAgent.listHosts(dir).find((m) => `${m.sessionId}.json` === name)
-    if (manifest !== undefined) started.add(manifest.pid)
-  }
+  for (const manifest of await liveHosts(dir)) started.add(manifest.pid)
   for (const pid of started) if (isAlive(pid)) process.kill(pid, "SIGKILL")
   rmSync(dir, { recursive: true, force: true })
 })
@@ -80,7 +76,7 @@ for (const p of providers) {
         )
         const event = Option.getOrThrow(landed)
         if (event._tag !== "MessageLanded") throw new Error("unreachable")
-        return { sessionId: session.sessionId, turnId: event.turnId as TurnId, messageId, hostPid: session.hostPid }
+        return { sessionId: session.sessionId, turnId: event.turnId, messageId, hostPid: session.hostPid }
       }),
     ).pipe(Effect.provide(layer(name, { onScopeClose: "detach", ...options })))
 

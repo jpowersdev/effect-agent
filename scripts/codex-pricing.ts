@@ -118,7 +118,7 @@ const textPrices = (all: ReadonlyArray<Island>) =>
     )
     const standard = tables.filter((t) => t.tier === "standard" && t.modelGroup === undefined)
     if (standard.length !== 1) return yield* changed(`${standard.length} standard flagship text-token tables, expected 1`)
-    return standard[0]!.rows.map((row): readonly [string, ModelPrice] => {
+    return standard[0].rows.map((row): readonly [string, ModelPrice] => {
       const id = modelId(nameOf(row[0]))
       const [input, cachedInput, output] = row.length === 5 ? [row[1], row[2], row[4]] : [row[1], row[2], row[3]]
       return [id, price(id, { input, cachedInput, output })]

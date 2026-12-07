@@ -379,8 +379,10 @@ if (args[0] === "--process-a") {
     (e) => {
       console.error("\nFAILED:", e)
       // Leave nothing running: stop any host this script started.
-      for (const host of DetachedAgent.listHosts(dir)) process.kill(host.pid, "SIGTERM")
-      process.exit(1)
+      void Effect.runPromise(DetachedAgent.listHosts(dir).pipe(Effect.provide(NodeServices.layer))).then((hosts) => {
+        for (const host of hosts) process.kill(host.pid, "SIGTERM")
+        process.exit(1)
+      })
     },
   )
 }

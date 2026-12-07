@@ -13,13 +13,13 @@ import { RpcClient, RpcClientError, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type Hooks, refuseTool } from "../src/index.ts"
 import { AgentHosts, HostProtocol, HostSpec, DetachedAgent } from "../src/host/index.ts"
 import { host } from "./support/hostCommand.ts"
+import { liveHosts, tmpRoot } from "./support/node.ts"
 
-const dir = mkdtempSync(join(tmpdir(), "ea-hooks-"))
+const dir = mkdtempSync(join(tmpRoot, "ea-hooks-"))
 const started = new Set<number>()
 
 const isAlive = (pid: number) => {
@@ -31,8 +31,8 @@ const isAlive = (pid: number) => {
   }
 }
 
-afterAll(() => {
-  for (const m of DetachedAgent.listHosts(dir)) started.add(m.pid)
+afterAll(async () => {
+  for (const m of await liveHosts(dir)) started.add(m.pid)
   for (const pid of started) if (isAlive(pid)) process.kill(pid, "SIGKILL")
   rmSync(dir, { recursive: true, force: true })
 })

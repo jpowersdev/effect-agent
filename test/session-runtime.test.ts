@@ -8,6 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import * as EventHub from "../src/internal/eventHub.ts"
 import * as Recorder from "../src/internal/recorder.ts"
+import { liveNode } from "./support/node.ts"
 import * as TurnTracker from "../src/internal/turnTracker.ts"
 import { type AgentEvent, AgentError, MessageId, SessionId, TurnId } from "../src/index.ts"
 
@@ -123,19 +124,20 @@ describe("TurnTracker", () => {
 })
 
 describe("Recorder", () => {
-  it.live("a write in flight when the scope closes finishes before the last one", () =>
+  liveNode("a write in flight when the scope closes finishes before the last one", () =>
     Effect.gen(function* () {
       const path = join(mkdtempSync(join(tmpdir(), "ea-rec-")), "rec.jsonl")
       const writes: Array<string> = []
       let first = true
       // The first write is slow; a later one must still land after it.
-      const append = async (_path: string, data: string) => {
-        if (first) {
-          first = false
-          await new Promise((resolve) => setTimeout(resolve, 300))
-        }
-        writes.push(data)
-      }
+      const append = (_path: string, data: string) =>
+        Effect.gen(function* () {
+          if (first) {
+            first = false
+            yield* Effect.sleep("300 millis")
+          }
+          writes.push(data)
+        })
       yield* Effect.scoped(
         Effect.gen(function* () {
           const recorder = yield* Recorder.make(path, { truncate: true, append })
@@ -150,7 +152,7 @@ describe("Recorder", () => {
     }),
   )
 
-  it.live("writes lines in order, truncating first, and flushes when its scope closes", () =>
+  liveNode("writes lines in order, truncating first, and flushes when its scope closes", () =>
     Effect.gen(function* () {
       const path = join(mkdtempSync(join(tmpdir(), "ea-rec-")), "nested", "rec.jsonl")
       yield* Effect.scoped(

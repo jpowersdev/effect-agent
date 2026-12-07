@@ -7,7 +7,7 @@
  * @internal
  */
 import { Duration, Effect, type Scope, type Stream } from "effect"
-import { randomUUID } from "node:crypto"
+import { SecureRandom } from "effect/crypto"
 import type { RunOptions } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import { SessionClosed } from "../AgentSession.ts"
@@ -50,7 +50,7 @@ export const sessionClosed =
  *
  * @internal
  */
-export const newMessageId = (): MessageId => MessageId.make(randomUUID())
+export const newMessageId = (): MessageId => MessageId.make(SecureRandom.uuidV4Unsafe())
 
 /**
  * How long a request to an agent process (an RPC, a status read) may take.

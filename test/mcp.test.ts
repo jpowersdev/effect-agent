@@ -117,7 +117,7 @@ describe("Claude", () => {
   })
 
   it("refuses MCP calls mcp doesn't allow, in a PreToolUse hook", async () => {
-    const [hook] = ClaudeAgent.mcpHooks({ allow: ["fixture/read_*"], deny: ["*/*send*"] })[0]!.hooks
+    const [hook] = ClaudeAgent.mcpHooks({ allow: ["fixture/read_*"], deny: ["*/*send*"] })[0].hooks
     expect(await call(hook, pre("mcp__fixture__read_note"))).toEqual({})
     expect(await call(hook, pre("Bash"))).toEqual({})
     const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `This MCP tool call was refused: ${reason}` } })
@@ -136,8 +136,8 @@ describe("Claude", () => {
     )
     expect(Object.keys(options.hooks!).sort()).toEqual(["PreToolUse", "Stop"])
     const [check, before] = options.hooks!.PreToolUse!
-    expect(await call(check!.hooks[0], pre("mcp__fixture__read_note"))).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } })
-    expect(await call(before!.hooks[0], pre("mcp__fixture__read_note"))).toEqual({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: "ctx" } })
+    expect(await call(check.hooks[0], pre("mcp__fixture__read_note"))).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } })
+    expect(await call(before.hooks[0], pre("mcp__fixture__read_note"))).toEqual({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: "ctx" } })
     expect(seen).toEqual(["mcp__fixture__read_note"])
   })
 })
@@ -193,8 +193,8 @@ describe("Codex", () => {
     // Refusals first, then the check, then the session's beforeTool.
     const both = CodexHooks.plan({ beforeTool: () => Effect.succeedNone }, ["read_mcp_resource"], true, "/bin/node")!
     expect(both).toMatchObject({ relay: true, hookCount: 3 })
-    expect(both.flags[1]!.indexOf("^(collaboration)?")).toBeLessThan(both.flags[1]!.indexOf("^mcp__"))
-    expect(both.flags[1]!.indexOf("^mcp__")).toBeLessThan(both.flags[1]!.indexOf(`matcher="*"`))
+    expect(both.flags[1].indexOf("^(collaboration)?")).toBeLessThan(both.flags[1].indexOf("^mcp__"))
+    expect(both.flags[1].indexOf("^mcp__")).toBeLessThan(both.flags[1].indexOf(`matcher="*"`))
   })
 
   it("answers an MCP check with allow or the refusal, failing closed", () =>

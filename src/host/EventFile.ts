@@ -14,30 +14,17 @@
  * A line without its trailing newline (being written, or cut off by a crash)
  * is not part of the log.
  */
-import { Data, Effect, Exit, Schema, Stream } from "effect"
-import {
-  closeSync,
-  fchmodSync,
-  fstatSync,
-  ftruncateSync,
-  futimesSync,
-  openSync,
-  readdirSync,
-  readSync,
-  rmSync,
-  statSync,
-  writeSync,
-} from "node:fs"
-import { join } from "node:path"
+import { Clock, Effect, Exit, FileSystem, Option, Path, Schema, Stream } from "effect"
 import { AgentError } from "../AgentError.ts"
+import { closeSync, fchmodSync, fstatSync, ftruncateSync, futimesSync, openSync, readSync, writeSync } from "../internal/node.ts"
 import { SeqEvent } from "./protocol.ts"
 
 export const suffix = ".events.jsonl"
 
-export class EventFileError extends Data.TaggedError("EventFileError")<{ readonly message: string }> {}
+export class EventFileError extends Schema.TaggedError<EventFileError>()("EventFileError", { message: Schema.String }) {}
 
 const SeqEventJson = Schema.fromJsonString(SeqEvent)
-const encodeLine = Schema.encodeSync(SeqEventJson)
+const encodeLine = Schema.encodeExit(SeqEventJson)
 const decodeLine = Schema.decodeUnknownExit(SeqEventJson)
 /** Lines are encoded with `seq` first, so it can be read without decoding the event. */
 const seqPrefix = /^\{"seq":(\d+),/
@@ -45,9 +32,15 @@ const seqPrefix = /^\{"seq":(\d+),/
 /** The last line: how the session ended (null: cleanly). */
 const Ending = Schema.Struct({ ended: Schema.NullOr(AgentError) })
 const EndingJson = Schema.fromJsonString(Ending)
-const encodeEnding = Schema.encodeSync(EndingJson)
+const encodeEnding = Schema.encodeExit(EndingJson)
 const decodeEnding = Schema.decodeUnknownExit(EndingJson)
 const isEnding = (text: string) => text.startsWith('{"ended":')
+
+/** The line `exit` encoded; throws if it could not be encoded, as a failed write does. */
+const encoded = (exit: Exit.Exit<string, unknown>): string => {
+  if (Exit.isFailure(exit)) throw new Error("cannot encode an events file line", { cause: exit.cause })
+  return exit.value
+}
 
 /** Every 1 024th seq's byte offset is remembered, so a catch-up seeks instead of scanning from 0. */
 const checkpointEvery = 1024
@@ -205,9 +198,9 @@ export const openWriter = (path: string, existing: ((entry: SeqEvent) => void) |
       next,
       append: (entry) => {
         if (entry.seq % checkpointEvery === 0) checkpoints[entry.seq / checkpointEvery] = size
-        write(encodeLine(entry))
+        write(encoded(encodeLine(entry)))
       },
-      end: (error) => write(encodeEnding({ ended: error })),
+      end: (error) => write(encoded(encodeEnding({ ended: error }))),
       offsetFor: (seq) => {
         const index = Math.min(Math.floor(seq / checkpointEvery), checkpoints.length - 1)
         return index < 0 ? 0 : (checkpoints[index] ?? 0)
@@ -234,23 +227,28 @@ export const openWriter = (path: string, existing: ((entry: SeqEvent) => void) |
  * Remove events files in `dir` whose session has no live host (`hosted`) and
  * that were last written more than `retainMs` ago.
  */
-export const prune = (dir: string, retainMs: number, hosted: (sessionId: string) => boolean): void => {
-  let names: Array<string>
-  try {
-    names = readdirSync(dir)
-  } catch {
-    return
-  }
-  const now = Date.now()
-  for (const name of names) {
-    if (!name.endsWith(suffix)) continue
-    const sessionId = name.slice(0, -suffix.length)
-    if (hosted(sessionId)) continue
-    const path = join(dir, name)
-    try {
-      if (now - statSync(path).mtimeMs >= retainMs) rmSync(path, { force: true })
-    } catch {
-      // Gone already.
+export const prune = <R>(
+  dir: string,
+  retainMs: number,
+  hosted: (sessionId: string) => Effect.Effect<boolean, never, R>,
+): Effect.Effect<void, never, FileSystem.FileSystem | Path.Path | R> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
+    const names = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed((): Array<string> => []))
+    const now = yield* Clock.currentTimeMillis
+    for (const name of names) {
+      if (!name.endsWith(suffix)) continue
+      const isHosted = yield* hosted(name.slice(0, -suffix.length))
+      if (isHosted) continue
+      const path = paths.join(dir, name)
+      // A file that is gone already has no mtime: nothing to remove.
+      const mtime = yield* fs.stat(path).pipe(
+        Effect.map((info) => info.mtime),
+        Effect.orElseSucceed(() => Option.none<Date>()),
+      )
+      if (Option.isSome(mtime) && now - mtime.value.getTime() >= retainMs) {
+        yield* fs.remove(path, { force: true }).pipe(Effect.ignore)
+      }
     }
-  }
-}
+  })

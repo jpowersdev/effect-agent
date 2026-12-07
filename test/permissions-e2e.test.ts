@@ -11,7 +11,6 @@ import { afterAll, describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Agent } from "../src/Agent.ts"
 import { ClaudeAgent, ClaudeSdk } from "../src/claude/index.ts"
@@ -21,6 +20,7 @@ import { host } from "./support/hostCommand.ts"
 import * as MockMessages from "./support/mockMessages.ts"
 import * as MockResponses from "./support/mockResponses.ts"
 import * as McpHttpServer from "./support/mcpHttpServer.ts"
+import { tmpRoot } from "./support/node.ts"
 
 const hasCodex = spawnSync("codex", ["--version"]).status === 0
 const timeout = 60_000
@@ -31,7 +31,7 @@ afterAll(() => {
 })
 
 const dirs = (prefix: string) => {
-  const root = mkdtempSync(join(tmpdir(), prefix))
+  const root = mkdtempSync(join(tmpRoot, prefix))
   roots.push(root)
   const cwd = join(root, "work")
   const home = join(root, "home")
@@ -74,7 +74,7 @@ describe("claude", () => {
         allowed,
         denied,
         run: { cwd, env, model: "claude-haiku-5-5" },
-        local: ClaudeAgent.layer(options).pipe(Layer.provide(ClaudeSdk.layer())),
+        local: ClaudeAgent.layer(options).pipe(Layer.provide(ClaudeSdk.layer()), Layer.provide(NodeServices.layer)),
         detached: DetachedAgent.layer({ host, provider: "claude", claude: options, dir: join(root, "hosts"), onScopeClose: "detach" }).pipe(
           Layer.provide(NodeServices.layer),
         ),

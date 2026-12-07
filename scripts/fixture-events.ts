@@ -134,7 +134,7 @@ const collapse = (lines: ReadonlyArray<string>): Array<string> => {
   while (i < lines.length) {
     let j = i
     while (j < lines.length && lines[j] === lines[i]) j++
-    out.push(j - i > 1 ? `${lines[i]} x${j - i}` : lines[i]!)
+    out.push(j - i > 1 ? `${lines[i]} x${j - i}` : lines[i])
     i = j
   }
   return out
@@ -268,7 +268,7 @@ const codexEvents = (frames: ReadonlyArray<CodexFrame>): Array<string> => {
   const nextRateLimits = (i: number): P.GetAccountRateLimitsResponse | null => {
     let requestId: P.RequestId | undefined
     for (let j = i + 1; j < frames.length; j++) {
-      const f = frames[j]!
+      const f = frames[j]
       if (f.dir === "exit") return null
       if (requestId === undefined) {
         if (f.dir === "out" && f.msg.method === "account/rateLimits/read") requestId = f.msg.id

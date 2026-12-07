@@ -6,13 +6,13 @@ import { NodeServices } from "@effect/platform-node"
 import { afterAll, describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber, Layer, Option, Schema, Stream } from "effect"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ClaudeAgent, ClaudeReplay } from "../src/claude/index.ts"
 import { CodexAgent, CodexReplay } from "../src/codex/index.ts"
 import { DetachedAgent } from "../src/host/index.ts"
 import { AccountStatus, Agent, AgentEvent, type AgentSession, type RunOptions, SessionId } from "../src/index.ts"
 import { host } from "./support/hostCommand.ts"
+import { liveHosts, tmpRoot } from "./support/node.ts"
 
 type Scenario =
   | "simple"
@@ -92,7 +92,7 @@ const claude: Provider = {
   missingId: "33333333-3333-4333-8333-333333333333",
   spendCapUsd: 0.0001,
   get stored() {
-    const line = ClaudeReplay.load(fixture("claude", "history")).find((l) => l.dir === "history" && l.history !== null)
+    const line = ClaudeReplay.parse(readFileSync(fixture("claude", "history"), "utf8")).find((l) => l.dir === "history" && l.history !== null)
     if (line?.dir !== "history") throw new Error("no stored session in claude/history")
     return { sessionId: line.sessionId, cwd: line.cwd }
   },
@@ -100,7 +100,7 @@ const claude: Provider = {
     const name = claudeFixtures[scenario]
     // Skip the transcript precheck so the CLI's own "not found" path is exercised.
     const options = scenario === "resumeMissing" ? { knownSessions: "all" as const } : undefined
-    return ClaudeAgent.layer().pipe(Layer.provide(ClaudeReplay.layerFile(fixture("claude", name), options)))
+    return ClaudeAgent.layer().pipe(Layer.provide(ClaudeReplay.layerFile(fixture("claude", name), options)), Layer.provide(NodeServices.layer))
   },
 }
 
@@ -115,7 +115,7 @@ const codex: Provider = {
     const name = codexFixtures[scenario]
     return withPricing(
       scenario,
-      CodexAgent.layer().pipe(Layer.provide(CodexReplay.layer(readFileSync(fixture("codex", name), "utf8")))),
+      CodexAgent.layer().pipe(Layer.provide(CodexReplay.layer(readFileSync(fixture("codex", name), "utf8"))), Layer.provide(NodeServices.layer)),
     )
   },
 }
@@ -124,9 +124,9 @@ const codex: Provider = {
  * The same recordings, each session in its own host process (src/host/main.ts)
  * behind a unix socket. `status` and `history` delegate to a local provider.
  */
-const hostDir = mkdtempSync(join(tmpdir(), "ea-conf-"))
-afterAll(() => {
-  for (const host of DetachedAgent.listHosts(hostDir)) process.kill(host.pid, "SIGKILL")
+const hostDir = mkdtempSync(join(tmpRoot, "ea-conf-"))
+afterAll(async () => {
+  for (const host of await liveHosts(hostDir)) process.kill(host.pid, "SIGKILL")
   rmSync(hostDir, { recursive: true, force: true })
 })
 

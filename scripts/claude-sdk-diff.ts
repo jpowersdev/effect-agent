@@ -85,8 +85,8 @@ const roots = (): Map<string, Array<string>> => {
   for (const file of ["src", "test", "scripts"].flatMap((d) => sourceFiles(join(repo, d)))) {
     const text = readFileSync(file, "utf8")
     for (const m of [...text.matchAll(staticImport), ...text.matchAll(dynamicImport)]) {
-      for (const part of m[1]!.split(",")) {
-        const name = part.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0]!.trim()
+      for (const part of m[1].split(",")) {
+        const name = part.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0].trim()
         if (name === "") continue
         out.set(name, [...(out.get(name) ?? []), file.slice(repo.length + 1)])
       }
@@ -131,7 +131,7 @@ const declarations = (dts: string): Map<string, string> => {
     const start = declStart.exec(line)
     if (start !== null) {
       flush()
-      current = { name: start[1]!, lines: [...doc, line] }
+      current = { name: start[1], lines: [...doc, line] }
       doc = []
     } else if (/^\S/.test(line) && !line.startsWith("}")) {
       flush() // imports, `export { ... }`

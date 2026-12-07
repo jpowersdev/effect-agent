@@ -24,11 +24,10 @@
  *
  * @since 0.1.0
  */
-import { Cause, Deferred, Effect, Exit, Logger, Schema, Stdio, Stream } from "effect"
+import { Cause, Deferred, Effect, Exit, type FileSystem, Logger, Path, Schema, Stdio, Stream } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
-import { closeSync, openSync, renameSync, writeSync } from "node:fs"
-import { join } from "node:path"
 import { AgentError } from "../AgentError.ts"
+import { closeSync, openSync, renameSync, writeSync } from "../internal/node.ts"
 import { run as runHost } from "./Host.ts"
 import { ensureDir, HostSpec, logPath, ReadyLine } from "./HostSpec.ts"
 
@@ -51,9 +50,14 @@ type Reason = "ended" | "stop" | "sigterm" | "orphan"
  * @since 0.1.0
  * @category running
  */
-export const run: Effect.Effect<void, HostFailed, Stdio.Stdio | ChildProcessSpawner.ChildProcessSpawner> = Effect.scoped(
+export const run: Effect.Effect<
+  void,
+  HostFailed,
+  Stdio.Stdio | ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+> = Effect.scoped(
   Effect.gen(function* () {
     const stdio = yield* Stdio.Stdio
+    const paths = yield* Path.Path
     // ---- log file: host-<pid>.log until the session id is known ----
     let logFd: number | null = null
     let logFile: string | null = null
@@ -83,8 +87,8 @@ export const run: Effect.Effect<void, HostFailed, Stdio.Stdio | ChildProcessSpaw
               write(typeof chunk === "string" ? chunk : String(chunk))
               return true
             }
-            process.stdout.write = toLog as typeof process.stdout.write
-            process.stderr.write = toLog as typeof process.stderr.write
+            process.stdout.write = toLog
+            process.stderr.write = toLog
           }),
         ),
       )
@@ -110,21 +114,24 @@ export const run: Effect.Effect<void, HostFailed, Stdio.Stdio | ChildProcessSpaw
       Effect.catch((e) => failed(`invalid host spec: ${describe(e)}`)),
     )
 
-    yield* Effect.acquireRelease(
+    const openLog = Effect.acquireRelease(
       Effect.try({
         try: () => {
-          ensureDir(spec.dir)
-          logFile = join(spec.dir, `host-${process.pid}.log`)
+          logFile = paths.join(spec.dir, `host-${process.pid}.log`)
           logFd = openSync(logFile, "a", 0o600)
         },
-        catch: (e) => e,
+        catch: (error) => new HostFailed({ message: describe(error) }),
       }),
       () =>
         Effect.sync(() => {
           if (logFd !== null) closeSync(logFd)
           logFd = null
         }),
-    ).pipe(Effect.catch((e) => failed(`cannot use host directory ${spec.dir}: ${describe(e)}`)))
+    )
+    yield* ensureDir(spec.dir).pipe(
+      Effect.andThen(openLog),
+      Effect.catch((error) => failed(`cannot use host directory ${spec.dir}: ${error.message}`)),
+    )
 
     yield* listen(process, "uncaughtException", (e: unknown) =>
       write(`uncaught exception: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`),

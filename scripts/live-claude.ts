@@ -8,6 +8,7 @@
  * Uses claude-haiku-5-5 in /tmp/effect-agent-live/claude/<scenario>; each
  * scenario costs a fraction of a cent (`status*` scenarios run no turn).
  */
+import { NodeServices } from "@effect/platform-node"
 import { Cause, Effect, Exit, Fiber, Layer, Option, Ref, Stream } from "effect"
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -88,7 +89,7 @@ const pretty = <A, E>(exit: Exit.Exit<A, E>) => (Exit.isFailure(exit) ? Cause.pr
 const layerFor = (name: string, options: ClaudeAgent.ClaudeAgentOptions = {}) => {
   const path = join(recordings, `${name}.jsonl`)
   rmSync(path, { force: true })
-  return ClaudeAgent.layer({ model, ...options }).pipe(Layer.provide(ClaudeSdk.layer({ record: path })))
+  return ClaudeAgent.layer({ model, ...options }).pipe(Layer.provide(ClaudeSdk.layer({ record: path })), Layer.provide(NodeServices.layer))
 }
 
 const cwdFor = (name: string) => {
@@ -347,7 +348,7 @@ const scenarios: Record<string, { readonly run: Scenario; readonly options?: Cla
           check(result?._tag === "ToolResult" && result.output.includes("launched=1"), `wrapped env not seen: ${result?._tag === "ToolResult" ? result.output : "no result"}`)
           const sleepers = pgrep(`sleep ${marker}`)
           check(sleepers.length > 0, "background sleep is running before close")
-          const pgid = execFileSync("ps", ["-o", "pgid=", "-p", sleepers[0]!], { encoding: "utf8" }).trim()
+          const pgid = execFileSync("ps", ["-o", "pgid=", "-p", sleepers[0]], { encoding: "utf8" }).trim()
           console.log(`  pid ${Option.getOrThrow(pid)}, background sleep pid ${sleepers[0]} in group ${pgid}`)
           return Option.getOrThrow(pid)
         }),

@@ -73,7 +73,7 @@ describe.skipIf(!hasUserManager)("SystemdLauncher example", () => {
         }),
       )
       expect(alive(leftover)).toBe(false)
-      expect(loadState((yield* systemd.units)[0]!)).toBe("not-found")
+      expect(loadState((yield* systemd.units)[0])).toBe("not-found")
       expect(oomKilledAfterSession).toBe(false)
     }),
   )
@@ -92,7 +92,7 @@ describe.skipIf(!hasUserManager)("SystemdLauncher example", () => {
         )
         expect(oomKilledAfterSession).toBe(true)
         // Failed (OOM-killed) scopes are reset, not left behind.
-        expect(loadState((yield* systemd.units)[0]!)).toBe("not-found")
+        expect(loadState((yield* systemd.units)[0])).toBe("not-found")
       }),
     )
   }

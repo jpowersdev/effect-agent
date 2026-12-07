@@ -10,7 +10,6 @@ import { afterAll, describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Option, type Scope } from "effect"
 import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Agent, type RunOptions } from "../src/Agent.ts"
 import { ClaudeAgent, ClaudeSdk } from "../src/claude/index.ts"
@@ -19,6 +18,7 @@ import { AgentHosts, DetachedAgent } from "../src/host/index.ts"
 import { host } from "./support/hostCommand.ts"
 import * as MockMessages from "./support/mockMessages.ts"
 import * as MockResponses from "./support/mockResponses.ts"
+import { tmpRoot } from "./support/node.ts"
 
 const hasCodex = spawnSync("codex", ["--version"]).status === 0
 const timeout = 60_000
@@ -47,7 +47,7 @@ interface World {
 }
 
 const dirs = () => {
-  const root = mkdtempSync(join(tmpdir(), "ea-off-"))
+  const root = mkdtempSync(join(tmpRoot, "ea-off-"))
   roots.push(root)
   const cwd = join(root, "work")
   const home = join(root, "home")
@@ -80,7 +80,7 @@ const claude = (hooksOff: boolean): Effect.Effect<World, never, Scope.Scope> =>
       cwd,
       userFired,
       run: (options = {}) => ({ cwd, env, model: "claude-haiku-5-5", ...options }),
-      local: ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer())),
+      local: ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()), Layer.provide(NodeServices.layer)),
       detached: DetachedAgent.layer({ host, provider: "claude", dir: join(root, "hosts"), onScopeClose: "detach" }).pipe(Layer.provide(NodeServices.layer)),
       callShell: (command) => void mock.script.push({ name: "Bash", input: { command, description: "x" } }),
       callWrite: (path) => void mock.script.push({ name: "Write", input: { file_path: path, content: "x" } }),
@@ -103,7 +103,7 @@ const codex = (hooksOff: boolean): Effect.Effect<World, unknown, Scope.Scope> =>
         return yield* conn.request("hooks/list", { cwds: [cwd] })
       }),
     ).pipe(Effect.provide(CodexAppServer.layer({ args: mock.args })), Effect.provide(NodeServices.layer))
-    const user = listed.data.flatMap((e) => e.hooks)[0]!
+    const user = listed.data.flatMap((e) => e.hooks)[0]
     writeFileSync(join(home, "config.toml"), `${toml}\n[hooks.state.${JSON.stringify(user.key)}]\ntrusted_hash = ${JSON.stringify(user.currentHash)}\n`)
     return {
       root,

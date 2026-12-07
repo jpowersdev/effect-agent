@@ -50,7 +50,7 @@ describe("Watchdog", () => {
       yield* TestClock.adjust("30 seconds")
       expect(fired).toHaveLength(1)
       expect(fired[0]).toMatchObject({ turnId, inTool: false })
-      expect(fired[0]!.idleMs).toBeGreaterThanOrEqual(10_000)
+      expect(fired[0].idleMs).toBeGreaterThanOrEqual(10_000)
     }),
   )
 

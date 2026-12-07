@@ -33,7 +33,6 @@ import type {
   HookEvent,
   McpServerConfig,
   Options,
-  SDKAssistantMessage,
   SDKRateLimitInfo,
   SDKResultMessage,
   SDKUserMessage,
@@ -41,9 +40,9 @@ import type {
   SettingSource,
   SyncHookJSONOutput,
 } from "@anthropic-ai/claude-agent-sdk"
-import { Cause, Clock, Context, DateTime, type Duration, Effect, Fiber, Layer, Option, Stream, Tracer } from "effect"
-import { randomUUID } from "node:crypto"
-import { tmpdir } from "node:os"
+import { Cause, Clock, Context, DateTime, type Duration, Effect, Fiber, FileSystem, Layer, Option, Path, Stream, Tracer } from "effect"
+import { SecureRandom } from "effect/crypto"
+import { tmpdir } from "../internal/node.ts"
 import {
   type AccountStatus,
   Agent,
@@ -244,7 +243,7 @@ export const toolResponseText = (response: unknown): string => {
 type ContextEvent = "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "Stop"
 
 const addContext = (hookEventName: ContextEvent, text: string | undefined): SyncHookJSONOutput =>
-  text === undefined ? {} : ({ hookSpecificOutput: { hookEventName, additionalContext: text } } as SyncHookJSONOutput)
+  text === undefined ? {} : ({ hookSpecificOutput: { hookEventName, additionalContext: text } })
 
 const matcher = <E extends HookEvent>(
   event: E,
@@ -430,10 +429,14 @@ export const buildStatusOptions = (
  *
  * @internal
  */
-export const location = (run: RunOptions, sessionId: SessionId, config: ClaudeAgentOptions = {}): string => {
+export const location = (
+  run: RunOptions,
+  sessionId: SessionId,
+  config: ClaudeAgentOptions = {},
+): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path> => {
   const env = { ...config.env, ...run.env }
-  const configDir = "CLAUDE_CONFIG_DIR" in env ? env.CLAUDE_CONFIG_DIR : process.env.CLAUDE_CONFIG_DIR
-  return ClaudeSdk.transcriptPath(run.cwd, sessionId, configDir)
+  // Without an override, `transcriptPath` reads the variable itself.
+  return ClaudeSdk.transcriptPath(run.cwd, sessionId, "CLAUDE_CONFIG_DIR" in env ? env.CLAUDE_CONFIG_DIR : undefined)
 }
 
 /**
@@ -524,7 +527,7 @@ const secondsToDateTime = (seconds: unknown): DateTime.Utc | null =>
   typeof seconds === "number" && Number.isFinite(seconds) ? DateTime.makeUnsafe(seconds * 1000) : null
 
 /** A display name's family, e.g. `Fable` → `fable`, `Opus 5` → `opus`. */
-const modelFamily = (displayName: string): string => displayName.trim().split(/\s+/)[0]!.toLowerCase()
+const modelFamily = (displayName: string): string => displayName.trim().split(/\s+/)[0].toLowerCase()
 
 /**
  * The model a window label caps: `seven_day_opus` → `opus`, `model_scoped:Fable` → `fable`; none for account-wide windows.
@@ -534,7 +537,7 @@ const modelFamily = (displayName: string): string => displayName.trim().split(/\
 export const modelOfLabel = (label: string): Option.Option<string> => {
   if (label.startsWith("model_scoped:")) return Option.some(modelFamily(label.slice("model_scoped:".length)))
   const perModel = /^seven_day_(opus|sonnet|haiku|fable)$/.exec(label)
-  return perModel !== null ? Option.some(perModel[1]!) : Option.none()
+  return perModel !== null ? Option.some(perModel[1]) : Option.none()
 }
 
 /**
@@ -990,7 +993,7 @@ const stepFrame = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame): Step
     }
     case "assistant": {
       const turn = state.turn
-      const error = (frame as SDKAssistantMessage).error
+      const error = (frame).error
       if (turn !== null && error !== undefined && (frame.parent_tool_use_id ?? null) === null) {
         const params = (frame as { readonly api_error_params?: { readonly rate_limit_info?: SDKRateLimitInfo } })
           .api_error_params
@@ -1084,11 +1087,11 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
   config: ClaudeAgentOptions,
   run: RunOptions,
 ) {
-  const sessionId = run.resume ?? SessionId.make(randomUUID())
+  const sessionId = run.resume ?? SessionId.make(SecureRandom.uuidV4Unsafe())
   yield* Effect.annotateCurrentSpan({ provider, sessionId, resume: run.resume !== undefined })
   const renamed = Mcp.serverNameProblem(run.mcpServers, "claude")
   if (renamed !== null) return yield* agentError(renamed)
-  const transcript = location(run, sessionId, config)
+  const transcript = yield* location(run, sessionId, config)
 
   if (run.resume !== undefined && config.checkResume !== false) {
     const exists = yield* sdk.sessionExists({ sessionId: run.resume, cwd: run.cwd, transcript })
@@ -1100,7 +1103,7 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
   const wrap = yield* Launcher.prepare({ provider, cwd: run.cwd })
   // Hooks run on the SDK's promises, but in this session's context (logger, tracer, services);
   // not as children of this `open` span, which is long over by the time a hook runs.
-  const runHookEffect: RunHook = Effect.runPromiseWith(Context.omit(Tracer.ParentSpan)(yield* Effect.context<never>()))
+  const runHookEffect: RunHook = Effect.runPromiseWith(Context.omit(Tracer.ParentSpan)(yield* Effect.context()))
   const query = yield* sdk
     .open(buildOptions(run, config, sessionId, Env.host(), runHookEffect), { wrap })
     .pipe(Effect.mapError((e) => sessionNotFound(e.message, sessionId) ?? fromSdkError(e)))
@@ -1199,7 +1202,8 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
 
   const submit = (input: Input, priority: "next" | "later") =>
     Effect.gen(function* () {
-      const uuid = randomUUID()
+      // The SDK types a uuid by its shape; a UUIDv4 has it.
+      const uuid = SecureRandom.uuidV4Unsafe() as `${string}-${string}-${string}-${string}-${string}`
       const id = MessageId.make(uuid)
       // Check and register in one step, so `finish` either fails this message or we see `closed`.
       yield* Effect.suspend(() => {
@@ -1364,7 +1368,7 @@ export const usageWindows = (rateLimits: unknown): Array<LimitWindowStatus> => {
  * @internal
  */
 export const accountStatus = (snapshot: ClaudeSdk.StatusSnapshot, checkedAt: DateTime.Utc): AccountStatus => {
-  const usage = snapshot.usage as (ClaudeSdk.StatusSnapshot["usage"] & { readonly rate_limits?: unknown }) | null
+  const usage = snapshot.usage
   const windows = usageWindows(usage?.rate_limits)
   const extra = (usage?.rate_limits as { readonly extra_usage?: Record<string, unknown> | null } | null | undefined)
     ?.extra_usage
@@ -1463,7 +1467,7 @@ export const historyEvents = (messages: ReadonlyArray<SessionMessage>): Array<Ag
     }
     if (m.type === "assistant" && m.parent_tool_use_id === null) lastStop = message.stop_reason ?? null
     for (const event of frameEvents(m as unknown as ClaudeSdk.Frame, turnId)) {
-      if (historyTags.has(event._tag)) events.push({ ...event, raw } as AgentEvent)
+      if (historyTags.has(event._tag)) events.push({ ...event, raw })
     }
   }
   return events
@@ -1491,22 +1495,31 @@ export const capabilities = (version: string | null): Capabilities => ({
 })
 
 /**
- * `Agent` backed by Claude Code; requires `ClaudeSdk`.
+ * `Agent` backed by Claude Code; requires `ClaudeSdk`, and a `FileSystem`
+ * and `Path` (`NodeServices.layer`, `BunServices.layer`) to find a session's
+ * transcript.
  *
  * @since 0.1.0
  * @category layers
  */
-export const layer = (options: ClaudeAgentOptions = {}): Layer.Layer<Agent, never, ClaudeSdk.ClaudeSdk> =>
+export const layer = (
+  options: ClaudeAgentOptions = {},
+): Layer.Layer<Agent, never, ClaudeSdk.ClaudeSdk | FileSystem.FileSystem | Path.Path> =>
   Layer.effect(
     Agent,
     Effect.gen(function* () {
       const sdk = yield* ClaudeSdk.ClaudeSdk
+      const fs = yield* FileSystem.FileSystem
+      const paths = yield* Path.Path
+      /** Run with the layer's file services, so sessions need none of their own. */
+      const files = Context.make(FileSystem.FileSystem, fs).pipe(Context.add(Path.Path, paths))
+      const withFiles = Effect.provideContext(files)
       return Agent.of({
         provider,
         capabilities: (options.pathToClaudeCodeExecutable !== undefined ? Effect.succeed(null) : sdk.version).pipe(
           Effect.map(capabilities),
         ),
-        open: (run) => openSession(sdk, options, run),
+        open: (run) => withFiles(openSession(sdk, options, run)),
         status: Effect.fn("ClaudeAgent.status")(
           function* (statusOptions = {}) {
             const cwd = tmpdir()
@@ -1518,10 +1531,8 @@ export const layer = (options: ClaudeAgentOptions = {}): Layer.Layer<Agent, neve
           Effect.scoped,
         ),
         history: Effect.fn("ClaudeAgent.history")(function* (sessionId, { cwd }) {
-          const history = yield* timed(
-            "history",
-            sdk.history({ sessionId, cwd, transcript: location({ cwd }, sessionId, options) }).pipe(Effect.mapError(fromSdkError)),
-          )
+          const transcript = yield* withFiles(location({ cwd }, sessionId, options))
+          const history = yield* timed("history", sdk.history({ sessionId, cwd, transcript }).pipe(Effect.mapError(fromSdkError)))
           if (history === null) {
             return yield* new SessionNotFound({ message: `No Claude Code session ${sessionId} for ${cwd}`, sessionId })
           }

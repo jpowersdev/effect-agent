@@ -21,14 +21,14 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { AgentError, type AgentEvent, ConnectionLost, MessageId, SessionId, SessionNotFound, TurnId } from "../src/index.ts"
 import { AgentHosts, HostSpec, DetachedAgent, type SeqEvent } from "../src/host/index.ts"
 import * as Host from "../src/host/Host.ts"
 import { host } from "./support/hostCommand.ts"
+import { liveHosts, liveNode, tmpRoot } from "./support/node.ts"
 
-const root = mkdtempSync(join(tmpdir(), "ea-hostd-"))
+const root = mkdtempSync(join(tmpRoot, "ea-hostd-"))
 const dir = join(root, "hosts")
 mkdirSync(dir, { mode: 0o700 })
 const started = new Set<number>()
@@ -42,9 +42,9 @@ const isAlive = (pid: number) => {
   }
 }
 
-afterAll(() => {
+afterAll(async () => {
   // Never leave a host behind, whatever a test did.
-  for (const sub of readdirSync(root)) for (const m of DetachedAgent.listHosts(join(root, sub))) started.add(m.pid)
+  for (const sub of readdirSync(root)) for (const m of await liveHosts(join(root, sub))) started.add(m.pid)
   for (const pid of started) if (isAlive(pid)) process.kill(pid, "SIGKILL")
   rmSync(root, { recursive: true, force: true })
 })
@@ -350,7 +350,7 @@ for (const p of providers) {
           // `subscribe`: SessionStarted, then everything after the moment it subscribed.
           const sinceSubscribe = all.items.slice(all.items.length - (live.items.length - 1))
           expect(live.items.length).toBeGreaterThan(all.items.length / 2)
-          expect(tags(live.items)).toEqual(tags([all.items[0]!, ...sinceSubscribe].map((e) => e.event)))
+          expect(tags(live.items)).toEqual(tags([all.items[0], ...sinceSubscribe].map((e) => e.event)))
         }).pipe(Effect.scoped, Effect.provide(layer(p.interrupt))),
       timeout,
     )
@@ -552,7 +552,7 @@ describe("host events file: resumed sessions", () => {
     raw: null,
   })
 
-  it.live("AwaitTurn and AwaitMessage answer for turns past the 10 000 kept in memory, from the events file", () =>
+  liveNode("AwaitTurn and AwaitMessage answer for turns past the 10 000 kept in memory, from the events file", () =>
     Effect.gen(function* () {
       const path = HostSpec.eventsPath(root, "long-session")
       const log = yield* Host.makeLog(2, "test", { path, resumed: false })
@@ -569,7 +569,7 @@ describe("host events file: resumed sessions", () => {
     }),
   )
 
-  it.live("without an events file, AwaitTurn on a turn too old to remember fails at once instead of waiting", () =>
+  liveNode("without an events file, AwaitTurn on a turn too old to remember fails at once instead of waiting", () =>
     Effect.gen(function* () {
       // In memory only, with a ring of 2: the host keeps 10 000 turn endings either way.
       const log = yield* Host.makeLog(2, "test")
@@ -582,7 +582,7 @@ describe("host events file: resumed sessions", () => {
     }),
   )
 
-  it.live("a resumed session's host numbers on from the file an earlier host left; a new one starts it afresh", () =>
+  liveNode("a resumed session's host numbers on from the file an earlier host left; a new one starts it afresh", () =>
     Effect.gen(function* () {
       const path = HostSpec.eventsPath(root, "resumed")
       const first = yield* Host.makeLog(2, "test", { path, resumed: false })

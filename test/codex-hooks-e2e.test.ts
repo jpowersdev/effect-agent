@@ -9,7 +9,6 @@ import { afterAll, describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Option, type Scope, Stream } from "effect"
 import { spawnSync } from "node:child_process"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Agent, refuseTool, type RunOptions } from "../src/Agent.ts"
 import type { AgentSession } from "../src/AgentSession.ts"
@@ -18,6 +17,7 @@ import type * as P from "../src/codex/protocol.ts"
 import { AgentHosts, DetachedAgent } from "../src/host/index.ts"
 import { host } from "./support/hostCommand.ts"
 import * as Mock from "./support/mockResponses.ts"
+import { tmpRoot } from "./support/node.ts"
 
 const hasCodex = spawnSync("codex", ["--version"]).status === 0
 const timeout = 60_000
@@ -36,7 +36,7 @@ afterAll(() => {
 })
 
 const sandbox = (): Sandbox => {
-  const root = mkdtempSync(join(tmpdir(), "ea-e2e-"))
+  const root = mkdtempSync(join(tmpRoot, "ea-e2e-"))
   roots.push(root)
   const cwd = join(root, "work")
   const home = join(root, "home")
@@ -90,7 +90,7 @@ const userHook = (box: Sandbox, mock: Mock.MockResponses, config = "") =>
         return yield* conn.request("hooks/list", { cwds: [box.cwd] })
       }),
     ).pipe(Effect.provide(CodexAppServer.layer({ args: mock.args })), Effect.provide(NodeServices.layer))
-    const user = listed.data.flatMap((e) => e.hooks)[0]!
+    const user = listed.data.flatMap((e) => e.hooks)[0]
     writeFileSync(join(box.home, "config.toml"), `${toml}\n[hooks.state.${JSON.stringify(user.key)}]\ntrusted_hash = ${JSON.stringify(user.currentHash)}\n`)
     return fired
   })
@@ -696,7 +696,7 @@ describe.skipIf(!hasCodex)("disable on a real app-server", () => {
         )
         expect(existsSync(box.marker)).toBe(false)
         expect(existsSync(other)).toBe(true)
-        expect(JSON.stringify(mock.requests[1]!.input)).toContain("disabled for this session")
+        expect(JSON.stringify(mock.requests[1].input)).toContain("disabled for this session")
       }).pipe(Effect.scoped),
     timeout,
   )
@@ -929,7 +929,7 @@ describe.skipIf(!hasCodex)("disable.askUser on a real app-server", () => {
         const box = sandbox()
         mock.script.push(ask)
         const text = yield* withAgent(mock, Effect.flatMap(opened({}, box), turnIn), catalog(box))
-        expect(mock.requests[0]!.tools).toContain(askTool)
+        expect(mock.requests[0].tools).toContain(askTool)
         expect(Mock.toolOutputs(mock)).toEqual([`{"accepted":true}`])
         expect(text.join("\n")).toContain(question)
       }).pipe(Effect.scoped),
@@ -944,7 +944,7 @@ describe.skipIf(!hasCodex)("disable.askUser on a real app-server", () => {
         const box = sandbox()
         mock.script.push(ask, execCommand(`echo x > ${box.marker}`))
         const text = yield* withAgent(mock, Effect.flatMap(opened({ disable: { askUser: true } }, box), turnIn), catalog(box))
-        expect(mock.requests[0]!.tools).toContain(askTool)
+        expect(mock.requests[0].tools).toContain(askTool)
         expect(inputOf(mock)).toContain("Do not ask the user")
         const outputs = Mock.toolOutputs(mock)
         expect(outputs[0]).toContain("disabled for this session")
@@ -991,7 +991,7 @@ describe.skipIf(!hasCodex)("disable.askUser on a real app-server", () => {
           Effect.provide(DetachedAgent.layer({ host, provider: "codex", codex: { args: [...mock.args, ...catalog(box)] }, dir: join(box.root, "hosts") })),
           Effect.provide(NodeServices.layer),
         )
-        expect(mock.requests[0]!.tools).toContain(askTool)
+        expect(mock.requests[0].tools).toContain(askTool)
         expect(Mock.toolOutputs(mock).join()).toContain("disabled for this session")
         expect(text.join("\n")).not.toContain(question)
       }).pipe(Effect.scoped),

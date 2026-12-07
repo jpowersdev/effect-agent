@@ -5,6 +5,7 @@
  *
  * @internal
  */
+import { Config, Effect, Option } from "effect"
 
 /**
  * Variables a parent Claude Code or Codex session sets. Credentials such as
@@ -83,3 +84,15 @@ export const resolve = (host: Env, extra: Env = {}): Record<string, string> => {
  * @internal
  */
 export const host = (): Env => (globalThis as { process?: { env?: Env } }).process?.env ?? {}
+
+/**
+ * One environment variable, read through `Config` (so a `ConfigProvider` can
+ * supply it); undefined if it is unset.
+ *
+ * @internal
+ */
+export const variable = (name: string): Effect.Effect<string | undefined> =>
+  Effect.gen(function* () {
+    const value = yield* Config.option(Config.String(name))
+    return Option.getOrUndefined(value)
+  }).pipe(Effect.orElseSucceed(() => undefined))

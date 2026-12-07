@@ -94,7 +94,7 @@ const preflight = Effect.promise(async () => {
 }).pipe(
   Effect.tap((servers) => Effect.sync(() => console.log(`preflight: MCP servers loaded: ${servers.join(", ")}`))),
   Effect.flatMap((servers) =>
-    servers.length === 1 && servers[0]!.startsWith("fixture ") ? Effect.void : Effect.die(new Check(`expected only the fixture server, got: ${servers.join(", ")}; stopping before any prompt`)),
+    servers.length === 1 && servers[0].startsWith("fixture ") ? Effect.void : Effect.die(new Check(`expected only the fixture server, got: ${servers.join(", ")}; stopping before any prompt`)),
   ),
 )
 
@@ -124,7 +124,7 @@ const scenario = (name: string, layer: Layer.Layer<Agent | AgentHosts> | Layer.L
 
 const program = Effect.gen(function* () {
   yield* preflight
-  yield* scenario("local", ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer())))
+  yield* scenario("local", ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()), Layer.provide(NodeServices.layer)))
   yield* scenario("detached", DetachedAgent.layer({ host, provider: "claude", dir: join(root, "hosts") }).pipe(Layer.provide(NodeServices.layer)))
 })
 

@@ -17,11 +17,29 @@
 // The unix-socket server Effect's Node and Bun platforms both use.
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket"
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer"
-import { Cause, Clock, Context, DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Schedule, Schema, Scope, Stream } from "effect"
+import {
+  Cause,
+  Clock,
+  Context,
+  DateTime,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  FileSystem,
+  Layer,
+  Option,
+  type Path,
+  PubSub,
+  Schedule,
+  Schema,
+  Scope,
+  Stream,
+} from "effect"
 import { RpcSerialization, RpcServer } from "effect/rpc"
 import { SocketServer } from "effect/socket"
-import type { Socket as NetSocket } from "node:net"
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { maxSocketPathBytes, readFileSync, rmSync } from "../internal/node.ts"
 import { Agent, type BeforeToolResult, type Hooks, isToolRefusal, type RunOptions } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
@@ -66,11 +84,13 @@ export const defaults = {
  * @since 0.1.0
  * @category utils
  */
-export const pruneEvents = (dir: string, retainEvents: Duration.Duration): void =>
-  EventFile.prune(dir, Duration.toMillis(retainEvents), (sessionId) => {
-    const manifest = readManifest(manifestPath(dir, sessionId))
-    return manifest !== undefined && isLive(manifest)
-  })
+export const pruneEvents = (
+  dir: string,
+  retainEvents: Duration.Duration,
+): Effect.Effect<void, never, FileSystem.FileSystem | Path.Path> =>
+  EventFile.prune(dir, Duration.toMillis(retainEvents), (sessionId) =>
+    Effect.map(readManifest(manifestPath(dir, sessionId)), (manifest) => manifest !== undefined && isLive(manifest)),
+  )
 
 /**
  * Run `effect` once per `requestId` of an RPC: a repeated id (a client
@@ -122,17 +142,25 @@ type Reason = "ended" | "stop" | "sigterm" | "orphan"
  * @since 0.1.0
  * @category utils
  */
-export const readManifest = (path: string): Manifest | undefined => {
-  let text: string
+export const readManifest = (path: string): Effect.Effect<Manifest | undefined, never, FileSystem.FileSystem> =>
+  Effect.flatMap(FileSystem.FileSystem, (fs) =>
+    fs.readFileString(path).pipe(
+      Effect.map((text) => Option.getOrUndefined(decodeManifest(text))),
+      Effect.orElseSucceed(() => undefined),
+    ),
+  )
+
+const ManifestJson = Schema.fromJsonString(Manifest)
+const decodeManifest = Schema.decodeUnknownOption(ManifestJson)
+
+/** `readManifest` for the host's `exit` handler, which cannot wait for an Effect. */
+const readManifestSync = (path: string): Manifest | undefined => {
   try {
-    text = readFileSync(path, "utf8")
+    return Option.getOrUndefined(decodeManifest(readFileSync(path, "utf8")))
   } catch {
     return undefined
   }
-  return Option.getOrUndefined(decodeManifest(text))
 }
-
-const decodeManifest = Schema.decodeUnknownOption(Schema.fromJsonString(Manifest))
 
 /**
  * Whether the manifest's host process is still running.
@@ -164,6 +192,7 @@ export const makeLog = (
   persist: { readonly path: string; readonly resumed: boolean } | null = null,
 ) =>
   Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
     const buffer: Array<SeqEvent | undefined> = []
     let next = 0
     let sessionStarted: SeqEvent | null = null
@@ -196,10 +225,12 @@ export const makeLog = (
         } catch {
           // Already broken.
         }
-        // A file with a hole in it would pass for the whole log after the host exits.
-        rmSync(path, { force: true })
         file = null
-        return Effect.logError(`cannot write ${path}; events are no longer persisted`, error)
+        // A file with a hole in it would pass for the whole log after the host exits.
+        return fs.remove(path, { force: true }).pipe(
+          Effect.ignore,
+          Effect.andThen(Effect.logError(`cannot write ${path}; events are no longer persisted`, error)),
+        )
       })
 
     const append = (event: AgentEvent) =>
@@ -396,7 +427,8 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       const orphanTimeout = Duration.toMillis(spec.orphanTimeout !== undefined ? toDuration(spec.orphanTimeout) : defaults.orphanTimeout)
       const linger = Duration.toMillis(spec.linger !== undefined ? toDuration(spec.linger) : defaults.linger)
       const persist = spec.persistEvents ?? true
-      pruneEvents(spec.dir, spec.retainEvents !== undefined ? toDuration(spec.retainEvents) : defaults.retainEvents)
+      const fs = yield* FileSystem.FileSystem
+      yield* pruneEvents(spec.dir, spec.retainEvents !== undefined ? toDuration(spec.retainEvents) : defaults.retainEvents)
       const agentError = Session.agentError(provider)
 
       const built = Context.get(yield* Layer.build(providerLayer(spec)), Agent)
@@ -453,7 +485,7 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       // ---- files ----
       const socket = socketPath(spec.dir, sessionId)
       const manifestFile = manifestPath(spec.dir, sessionId)
-      const existing = readManifest(manifestFile)
+      const existing = yield* readManifest(manifestFile)
       if (existing !== undefined && existing.pid !== process.pid && isLive(existing)) {
         const error = agentError(`session ${sessionId} is already hosted by pid ${existing.pid}; attach to it instead`)
         yield* io.ready({ _tag: "Failed", error })
@@ -497,17 +529,17 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
         Effect.forkScoped,
       )
 
-      if (Buffer.byteLength(socket) > 107) {
+      if (Buffer.byteLength(socket) > maxSocketPathBytes) {
         const error = agentError(`socket path ${socket} is too long for a unix socket; use a shorter dir`)
         yield* io.ready({ _tag: "Failed", error })
         yield* Scope.close(sessionScope, Exit.void)
         return 1
       }
-      rmSync(socket, { force: true })
+      yield* fs.remove(socket, { force: true }).pipe(Effect.ignore)
       const cleanup = () => {
         // The events file stays, for `retainEvents`.
         log.closeFile()
-        const current = readManifest(manifestFile)
+        const current = readManifestSync(manifestFile)
         if (current === undefined || current.pid === process.pid) {
           rmSync(manifestFile, { force: true })
           rmSync(socket, { force: true })
@@ -517,8 +549,8 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       yield* Effect.addFinalizer(() => Effect.sync(cleanup))
 
       // ---- connections ----
-      const connections = new Set<NetSocket>()
-      const services = yield* Effect.context<never>()
+      const connections = new Set<(typeof NodeSocket.NetSocket)["Service"]>()
+      const services = yield* Effect.context()
       const dropConnections = () => {
         Effect.runForkWith(services)(Effect.logInfo(`dropping ${connections.size} client connection(s)`))
         for (const connection of connections) connection.destroy()
@@ -636,8 +668,10 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
         cwd: spec.run.cwd,
         startedAt: yield* DateTime.now,
       }
-      writeFileSync(`${manifestFile}.tmp`, Schema.encodeSync(Schema.fromJsonString(Manifest))(manifest), { mode: 0o600 })
-      renameSync(`${manifestFile}.tmp`, manifestFile)
+      // A manifest that can't be written is a host nobody can find: fail, as the synchronous write did.
+      const manifestText = yield* Schema.encodeEffect(ManifestJson)(manifest).pipe(Effect.orDie)
+      yield* fs.writeFileString(`${manifestFile}.tmp`, manifestText, { mode: 0o600 }).pipe(Effect.orDie)
+      yield* fs.rename(`${manifestFile}.tmp`, manifestFile).pipe(Effect.orDie)
 
       yield* io.ready({ _tag: "Ready", sessionId, socket, pid: process.pid })
       yield* Effect.logInfo(`serving on ${socket}`)

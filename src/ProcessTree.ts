@@ -11,11 +11,13 @@
  * own process group is reached. A cgroup `Launcher` (`systemd-run --scope`)
  * closes that gap.
  *
+ * The sweep reads /proc through `FileSystem`, so `markedProcesses`, `kill`
+ * and `killNow` need one (`NodeServices.layer`, `BunServices.layer`).
+ *
  * @since 0.1.0
  */
-import { randomUUID } from "node:crypto"
-import { readdirSync, readFileSync } from "node:fs"
-import { Duration, Effect, Schedule } from "effect"
+import { Array as Arr, Duration, Effect, FileSystem, Option, Schedule, String as Str } from "effect"
+import { SecureRandom } from "effect/crypto"
 
 /**
  * The environment variable that marks an agent process and everything it starts.
@@ -31,7 +33,11 @@ export const markerVariable = "EFFECT_AGENT_PROCESS"
  * @since 0.1.0
  * @category constructors
  */
-export const newMarker = (): string => randomUUID()
+export const newMarker = (): string => SecureRandom.uuidV4Unsafe()
+
+/** What `process.kill` throws: `code` says why. */
+const errorCode = (error: unknown): unknown =>
+  typeof error === "object" && error !== null && "code" in error ? error.code : undefined
 
 /**
  * Send a signal to a process (or, with a negative id, a process group). False when it is gone.
@@ -43,9 +49,9 @@ export const signal = (pid: number, sig: NodeJS.Signals | 0): boolean => {
   try {
     process.kill(pid, sig)
     return true
-  } catch (e) {
+  } catch (error) {
     // EPERM: it exists but isn't ours to signal.
-    return (e as NodeJS.ErrnoException).code === "EPERM"
+    return errorCode(error) === "EPERM"
   }
 }
 
@@ -57,44 +63,48 @@ export const signal = (pid: number, sig: NodeJS.Signals | 0): boolean => {
  */
 export const isAlive = (pid: number): boolean => signal(pid, 0)
 
+/** /proc files are bytes, not text: one character per byte. */
+const latin1 = new TextDecoder("latin1")
+
+/** A /proc file's bytes as text; none if the process is gone or not ours. */
+const readProc = (fs: FileSystem.FileSystem, path: string): Effect.Effect<Option.Option<string>> =>
+  fs.readFile(path).pipe(
+    Effect.map((bytes) => latin1.decode(bytes)),
+    Effect.option,
+  )
+
 /**
  * Live processes whose environment carries `EFFECT_AGENT_PROCESS=<marker>` (Linux; elsewhere none).
  *
  * @since 0.1.0
  * @category utils
  */
-export const markedProcesses = (marker: string): Array<number> => {
-  if (process.platform !== "linux") return []
-  const needle = `\0${markerVariable}=${marker}\0`
-  const found: Array<number> = []
-  let entries: Array<string>
-  try {
-    entries = readdirSync("/proc")
-  } catch {
-    return []
-  }
-  for (const entry of entries) {
-    if (!/^\d+$/.test(entry) || Number(entry) === process.pid) continue
-    try {
-      if (`\0${readFileSync(`/proc/${entry}/environ`, "latin1")}`.includes(needle)) found.push(Number(entry))
-    } catch {
-      // Gone, or not ours.
+export const markedProcesses = (marker: string): Effect.Effect<Array<number>, never, FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    if (process.platform !== "linux") return []
+    const fs = yield* FileSystem.FileSystem
+    const needle = `\0${markerVariable}=${marker}\0`
+    const entries = yield* fs.readDirectory("/proc").pipe(Effect.orElseSucceed((): Array<string> => []))
+    const found: Array<number> = []
+    for (const entry of entries) {
+      if (!/^\d+$/.test(entry) || Number(entry) === process.pid) continue
+      const environ = yield* readProc(fs, `/proc/${entry}/environ`)
+      if (Option.isSome(environ) && Str.includes(needle)(`\0${environ.value}`)) found.push(Number(entry))
     }
-  }
-  return found
-}
+    return found
+  })
 
 /** A process's group id (Linux, from /proc); undefined if it is gone or unknown. */
-const processGroupOf = (pid: number): number | undefined => {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "latin1")
+const processGroupOf = (pid: number): Effect.Effect<number | undefined, never, FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const stat = yield* readProc(fs, `/proc/${pid}/stat`)
+    if (Option.isNone(stat)) return undefined
     // `pid (comm) state ppid pgrp ...`; comm may hold spaces and parentheses.
-    const pgrp = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2])
+    const afterComm = stat.value.slice(stat.value.lastIndexOf(")") + 2)
+    const pgrp = Number(Str.split(" ")(afterComm)[2])
     return Number.isInteger(pgrp) ? pgrp : undefined
-  } catch {
-    return undefined
-  }
-}
+  })
 
 /**
  * SIGTERM the process group of `pid` (when given) and every process carrying
@@ -108,7 +118,7 @@ const processGroupOf = (pid: number): number | undefined => {
 export const kill = (
   marker: string,
   options: { readonly pid?: number | undefined; readonly grace?: Duration.Input } = {},
-): Effect.Effect<void> =>
+): Effect.Effect<void, never, FileSystem.FileSystem> =>
   Effect.gen(function* () {
     const group = options.pid !== undefined ? -options.pid : undefined
     /** Marked processes found so far; each is sent SIGTERM once, when found. */
@@ -119,32 +129,47 @@ export const kill = (
       return alive
     }
     /** Sweep /proc for marked processes not seen yet, and SIGTERM them (but not `skip`). Whether any is alive. */
-    const terminateNew = (skip: ReadonlySet<number> = new Set()) => {
-      const found = markedProcesses(marker).filter((p) => !known.has(p))
+    const terminateNew = Effect.fnUntraced(function* (skip: ReadonlySet<number> = new Set()) {
+      const marked = yield* markedProcesses(marker)
+      const found = Arr.filter(marked, (p) => !known.has(p))
       for (const p of found) known.add(p)
-      return signalAll(found.filter((p) => !skip.has(p)), "SIGTERM") || found.some(isAlive)
-    }
+      const signalled = signalAll(
+        Arr.filter(found, (p) => !skip.has(p)),
+        "SIGTERM",
+      )
+      return signalled || Arr.some(found, isAlive)
+    })
     // Sweep before signalling the group, so the members found now are exactly those the
     // group signal reaches: they aren't signalled twice. Anything found later is.
-    const before = markedProcesses(marker)
-    const inGroup = new Set(options.pid !== undefined ? before.filter((p) => processGroupOf(p) === options.pid) : [])
+    const before = yield* markedProcesses(marker)
+    const inGroup = new Set<number>()
+    if (options.pid !== undefined) {
+      for (const p of before) {
+        const pgrp = yield* processGroupOf(p)
+        if (pgrp === options.pid) inGroup.add(p)
+      }
+    }
     const groupAlive = group !== undefined && signal(group, "SIGTERM")
-    if (!terminateNew(inGroup) && !groupAlive) return
+    const anyNew = yield* terminateNew(inGroup)
+    if (!anyNew && !groupAlive) return
     // Until all are gone, sweeping /proc again for any they start (with the marker) while
     // stopping: every fourth check while some are alive (a sweep reads every process's
     // environ), and every time the known ones have gone (the group may live on through one).
     let checks = 0
-    const done = yield* Effect.sync(() => {
+    const allGone = Effect.gen(function* () {
       const knownAlive = signalAll(known, 0)
-      const swept = (!knownAlive || ++checks % 4 === 0) && terminateNew()
+      const sweep = !knownAlive || ++checks % 4 === 0
+      const swept = sweep ? yield* terminateNew() : false
       if (knownAlive || swept) return false
       return !(group !== undefined && signal(group, 0))
-    }).pipe(
+    })
+    const done = yield* allGone.pipe(
       Effect.repeat({ schedule: Schedule.spaced("50 millis"), until: (gone) => gone }),
       Effect.timeoutOption(options.grace ?? Duration.seconds(3)),
     )
-    if (done._tag === "Some") return
-    for (const p of markedProcesses(marker)) known.add(p)
+    if (Option.isSome(done)) return
+    const left = yield* markedProcesses(marker)
+    for (const p of left) known.add(p)
     if (group !== undefined) signal(group, "SIGKILL")
     signalAll(known, "SIGKILL")
   })
@@ -155,7 +180,9 @@ export const kill = (
  * @since 0.1.0
  * @category utils
  */
-export const killNow = (marker: string, pid?: number): void => {
-  if (pid !== undefined) signal(-pid, "SIGKILL")
-  for (const p of markedProcesses(marker)) signal(p, "SIGKILL")
-}
+export const killNow = (marker: string, pid?: number): Effect.Effect<void, never, FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    if (pid !== undefined) signal(-pid, "SIGKILL")
+    const marked = yield* markedProcesses(marker)
+    for (const p of marked) signal(p, "SIGKILL")
+  })

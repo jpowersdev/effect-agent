@@ -5,13 +5,15 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Cause, DateTime, Effect, Exit, Fiber, Layer, Option, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
+import { NodeServices } from "@effect/platform-node"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { ClaudeAgent, ClaudeReplay } from "../src/claude/index.ts"
 import { AccountStatus, Agent, AgentEvent, type AgentSession, SessionId } from "../src/index.ts"
 
 const fixture = (name: string) => join(import.meta.dirname, "fixtures", "claude", `${name}.jsonl`)
 const replay = (name: string, options?: ClaudeReplay.ReplayOptions) =>
-  ClaudeAgent.layer().pipe(Layer.provide(ClaudeReplay.layerFile(fixture(name), options)))
+  ClaudeAgent.layer().pipe(Layer.provide(ClaudeReplay.layerFile(fixture(name), options)), Layer.provide(NodeServices.layer))
 
 const cwd = "/tmp/effect-agent-replay"
 const observed: Array<ClaudeReplay.ReplayedHook> = []
@@ -102,7 +104,7 @@ describe("ClaudeAgent over recordings", () => {
       expect(context("PostToolUse")).toEqual(["replayed: checked"])
       expect(context("Stop")).toEqual(["replayed: keep going", null])
       expect(observed.map((h) => (h.input as { session_id?: string }).session_id)).toEqual(Array(4).fill(session.sessionId))
-    }).pipe(Effect.scoped, Effect.provide(replay("hooks", { onHook: (h) => observed.push(h) }))),
+    }).pipe(Effect.scoped, Effect.provide(replay("hooks", { onHook: (h) => void observed.push(h) }))),
   )
 
   it.effect("recorded hook calls with no hooks set call nothing", () =>
@@ -110,7 +112,7 @@ describe("ClaudeAgent over recordings", () => {
       const session = yield* (yield* Agent).open({ cwd })
       yield* session.turn("Use the Bash tool once to run `echo hello`, then reply with the secret word.")
       expect(observedNone.map((h) => h.outputs)).toEqual([[], [], [], []])
-    }).pipe(Effect.scoped, Effect.provide(replay("hooks", { onHook: (h) => observedNone.push(h) }))),
+    }).pipe(Effect.scoped, Effect.provide(replay("hooks", { onHook: (h) => void observedNone.push(h) }))),
   )
 
   it.effect("simple turn", () =>
@@ -124,7 +126,7 @@ describe("ClaudeAgent over recordings", () => {
       yield* session.end
       yield* Fiber.join(fiber)
       expect(visible(events)).toEqual(["SessionStarted", "TurnStarted", "MessageLanded", "Text", "TurnEnded"])
-      const started = events[0]!
+      const started = events[0]
       expect(started).toMatchObject({ _tag: "SessionStarted", sessionId: session.sessionId, version: "2.1.312", model: "claude-haiku-5-5", resumed: false })
       expect((started.raw as { session_id: string }).session_id).toBe(session.sessionId)
       const ended = events.find((e) => e._tag === "TurnEnded")!
@@ -310,7 +312,7 @@ describe("ClaudeAgent over recordings", () => {
   )
 
   const recordedHistory = (name: string) => {
-    const line = ClaudeReplay.load(fixture(name)).find((l) => l.dir === "history" && l.history !== null)
+    const line = ClaudeReplay.parse(readFileSync(fixture(name), "utf8")).find((l) => l.dir === "history" && l.history !== null)
     if (line?.dir !== "history") throw new Error(`no history in ${name}`)
     return { sessionId: SessionId.make(line.sessionId), cwd: line.cwd }
   }
@@ -331,7 +333,7 @@ describe("ClaudeAgent over recordings", () => {
       expect(events.find((e) => e._tag === "ToolCall")).toMatchObject({ name: "Bash", summary: "echo history-marker" })
       expect(events.find((e) => e._tag === "Compacted")).toMatchObject({ trigger: "manual" })
       // Every event belongs to the turn its prompt started.
-      const first = events[0]!
+      const first = events[0]
       expect(events.slice(0, 5).every((e) => "turnId" in e && first._tag === "TurnStarted" && e.turnId === first.turnId)).toBe(true)
     }).pipe(Effect.provide(replay("history"))),
   )
@@ -344,17 +346,17 @@ describe("ClaudeAgent over recordings", () => {
       expect(turns).toHaveLength(3)
       const messages = events.flatMap((e) => (e._tag === "UserMessage" ? [[e.turnId, e.text] as const] : []))
       expect(messages.map(([t]) => turns.indexOf(t!))).toEqual([0, 0, 1, 2])
-      expect(messages[1]![1]).toContain("BANANA")
+      expect(messages[1][1]).toContain("BANANA")
       expect(events.filter((e) => e._tag === "TurnEnded")).toMatchObject([{ turnId: turns[1], outcome: { _tag: "Interrupted" } }])
       // TurnIds are the MessageIds the live session sent (the recorded `out` uuids).
-      const sent = ClaudeReplay.load(fixture("history-steer-interrupt")).flatMap((l) => (l.dir === "out" ? [l.frame.uuid] : []))
+      const sent = ClaudeReplay.parse(readFileSync(fixture("history-steer-interrupt"), "utf8")).flatMap((l) => (l.dir === "out" ? [l.frame.uuid] : []))
       expect(turns).toEqual([sent[0], sent[2], sent[3]])
     }).pipe(Effect.provide(replay("history-steer-interrupt"))),
   )
 
   it.effect("history of an unknown session fails SessionNotFound", () =>
     Effect.gen(function* () {
-      const recorded = ClaudeReplay.load(fixture("history")).find((l) => l.dir === "history" && l.history === null)
+      const recorded = ClaudeReplay.parse(readFileSync(fixture("history"), "utf8")).find((l) => l.dir === "history" && l.history === null)
       if (recorded?.dir !== "history") throw new Error("no missing-session line")
       for (const id of [recorded.sessionId, "44444444-4444-4444-8444-444444444444"]) {
         const error = failureOf(yield* (yield* Agent).history(SessionId.make(id), { cwd }).pipe(Effect.exit))
@@ -399,7 +401,7 @@ describe("ClaudeAgent over recordings", () => {
 
   it.effect("watchdog: if the interrupt doesn't end the turn, the process is killed; the turn is still Stalled", () => {
     // The recording, cut right after the interrupt: the CLI never answers it.
-    const lines = ClaudeReplay.load(fixture("watchdog"))
+    const lines = ClaudeReplay.parse(readFileSync(fixture("watchdog"), "utf8"))
     const cut = lines.findIndex((l) => l.dir === "ctl" && l.call === "interrupt")
     const next = lines.slice(cut).find((l) => l.dir === "out")!
     const recording = [...lines.slice(0, cut + 1), next]
@@ -420,7 +422,7 @@ describe("ClaudeAgent over recordings", () => {
       expect(failureOf(yield* session.send("hello?").pipe(Effect.exit))?._tag).toBe("SessionClosed")
       expect(failureOf(yield* Fiber.join(fiber).pipe(Effect.exit))?._tag).toBe("AgentError")
     }).pipe(
-      Effect.provide(ClaudeAgent.layer({ stallGrace: "5 seconds" }).pipe(Layer.provide(ClaudeReplay.layer(recording)))),
+      Effect.provide(ClaudeAgent.layer({ stallGrace: "5 seconds" }).pipe(Layer.provide(ClaudeReplay.layer(recording)), Layer.provide(NodeServices.layer))),
     )
   })
 })

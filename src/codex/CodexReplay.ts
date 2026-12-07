@@ -92,7 +92,7 @@ const connect = (frames: ReadonlyArray<Frame>) =>
         if (msg.method === undefined || msg.id === undefined) return // notifications and responses to server requests
         if (exited) return
         let i = cursor
-        while (i < frames.length && !(isOutRequest(frames[i]!) && (frames[i] as { msg: P.Message }).msg.method === msg.method)) i++
+        while (i < frames.length && !(isOutRequest(frames[i]) && (frames[i] as { msg: P.Message }).msg.method === msg.method)) i++
         if (i >= frames.length) {
           return yield* deliver({
             id: msg.id,
@@ -105,8 +105,8 @@ const connect = (frames: ReadonlyArray<Frame>) =>
         const clientId = (msg.params as { clientUserMessageId?: unknown } | undefined)?.clientUserMessageId
         if (typeof recordedClientId === "string" && typeof clientId === "string") strings.set(recordedClientId, clientId)
         cursor = i + 1
-        while (cursor < frames.length && !isOutRequest(frames[cursor]!)) {
-          const frame = frames[cursor++]!
+        while (cursor < frames.length && !isOutRequest(frames[cursor])) {
+          const frame = frames[cursor++]
           if (frame.dir === "exit") {
             exited = true
             return yield* onExit({ exitCode: frame.exitCode, signal: frame.signal })

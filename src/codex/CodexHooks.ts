@@ -42,11 +42,9 @@
  *
  * @internal
  */
-import { Context, Effect, Fiber, Option, Schema, type Scope, Tracer } from "effect"
-import { mkdtempSync, rmSync } from "node:fs"
-import { createServer, type Socket } from "node:net"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { Context, Effect, Fiber, FileSystem, Option, Path, Schema, type Scope, Tracer } from "effect"
+import * as Json from "../internal/json.ts"
+import { createServer, maxSocketPathBytes, type Socket } from "../internal/node.ts"
 import { type Hooks, isToolRefusal } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import * as Mcp from "../internal/mcp.ts"
@@ -156,7 +154,7 @@ export interface Plan {
   readonly relay: boolean
 }
 
-const toml = (s: string) => JSON.stringify(s)
+const toml = (s: string) => Json.stringify(s)
 
 /**
  * What in `CodexAgent.layer`'s `config` would stop hooks; null if nothing would.
@@ -275,7 +273,7 @@ const decodeCall = Schema.decodeUnknownOption(Schema.fromJsonString(HookCall))
 
 const toolResponseText = (response: unknown): string => {
   if (typeof response === "string") return response
-  return response === undefined ? "" : JSON.stringify(response)
+  return response === undefined ? "" : Json.stringify(response)
 }
 
 const addContext = (hookEventName: string, additionalContext: string) => ({ hookSpecificOutput: { hookEventName, additionalContext } })
@@ -316,16 +314,16 @@ export const answer = (hooks: Hooks, line: string, consumeFailed: (callId: strin
     const call = decoded.value
     const tool = { callId: call.tool_use_id ?? "", name: call.tool_name ?? "", input: call.tool_input }
     const respond = (hook: Effect.Effect<Option.Option<string>>, output: (text: string) => unknown) =>
-      Effect.map(hook, (text) => (Option.isSome(text) && text.value !== "" ? JSON.stringify(output(text.value)) : ""))
+      Effect.map(hook, (text) => (Option.isSome(text) && text.value !== "" ? Json.stringify(output(text.value)) : ""))
     switch (call.hook_event_name) {
       case "PreToolUse":
         return hooks.beforeTool === undefined
           ? Effect.succeed("")
           : Effect.map(hooks.beforeTool(tool), (result) =>
               isToolRefusal(result)
-                ? JSON.stringify(refusal(result.reason))
+                ? Json.stringify(refusal(result.reason))
                 : Option.isSome(result) && result.value !== ""
-                  ? JSON.stringify(addContext("PreToolUse", result.value))
+                  ? Json.stringify(addContext("PreToolUse", result.value))
                   : "",
             )
       case "PostToolUse":
@@ -350,15 +348,29 @@ export const answer = (hooks: Hooks, line: string, consumeFailed: (callId: strin
  *
  * @internal
  */
-export const serve = (hooks: Hooks, consumeFailed: (callId: string) => boolean, mcp?: Mcp.Policy): Effect.Effect<string, AgentError, Scope.Scope> =>
+export const serve = (
+  hooks: Hooks,
+  consumeFailed: (callId: string) => boolean,
+  mcp?: Mcp.Policy,
+): Effect.Effect<string, AgentError, Scope.Scope | FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
-    const run = Effect.runForkWith(Context.omit(Tracer.ParentSpan)(yield* Effect.context<never>()))
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
+    const run = Effect.runForkWith(Context.omit(Tracer.ParentSpan)(yield* Effect.context()))
+    // Removed when the scope closes, after the server has stopped (finalizers run in reverse).
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "ea-hooks-" }).pipe(
+      Effect.mapError((cause) => new AgentError({ message: "cannot make a directory for the hooks socket", provider: "codex", cause })),
+    )
+    const path = paths.join(dir, "s")
+    if (Buffer.byteLength(path) > maxSocketPathBytes) {
+      return yield* new AgentError({ message: `cannot serve hooks on ${path}: too long for a unix socket`, provider: "codex" })
+    }
     return yield* Effect.acquireRelease(
       Effect.callback<{ readonly path: string; readonly stop: () => void; readonly running: Set<Fiber.Fiber<void>> }, AgentError>((resume) => {
-        const dir = mkdtempSync(join(tmpdir(), "ea-hooks-"))
-        const path = join(dir, "s")
         const sockets = new Set<Socket>()
         const running = new Set<Fiber.Fiber<void>>()
+        // Set by `stop`: from then on the release interrupts the calls, sparing the one that is closing the scope.
+        let stopping = false
         const server = createServer((socket) => {
           sockets.add(socket)
           let input = ""
@@ -367,7 +379,7 @@ export const serve = (hooks: Hooks, consumeFailed: (callId: string) => boolean, 
           socket.on("error", () => {})
           socket.on("close", () => {
             sockets.delete(socket)
-            if (fiber !== null) run(Fiber.interrupt(fiber))
+            if (fiber !== null && !stopping) run(Fiber.interrupt(fiber))
           })
           socket.on("data", (data: string) => {
             input += data
@@ -381,9 +393,9 @@ export const serve = (hooks: Hooks, consumeFailed: (callId: string) => boolean, 
           })
         })
         const stop = () => {
+          stopping = true
           server.close()
           for (const socket of sockets) socket.destroy()
-          rmSync(dir, { recursive: true, force: true })
         }
         server.once("error", (cause) => {
           stop()

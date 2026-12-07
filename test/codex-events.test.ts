@@ -175,7 +175,7 @@ describe("mapNotification", () => {
       ["weekly", "primary", 17],
       ["five_hour", "secondary", 3],
     ])
-    expect(DateTime.toEpochMillis(first.windows[0]!.resetsAt!)).toBe(1793803680_000)
+    expect(DateTime.toEpochMillis(first.windows[0].resetsAt!)).toBe(1793803680_000)
     const sparse = CodexEvents.mapNotification(
       n("account/rateLimits/updated", {
         rateLimits: { limitId: "codex", primary: { usedPercent: 18, windowDurationMins: 10080, resetsAt: 1793803680 }, secondary: null, credits: null, rateLimitReachedType: null },
@@ -358,7 +358,7 @@ describe("accountStatus", () => {
     expect(s).toMatchObject({ provider: "codex", usable: true, reason: null, plan: "pro" })
     expect(s.windows).toHaveLength(1)
     expect(s.windows[0]).toMatchObject({ window: "weekly", label: "primary", usedPercent: 17 })
-    expect(DateTime.toEpochMillis(s.windows[0]!.resetsAt!)).toBe(1793803680_000)
+    expect(DateTime.toEpochMillis(s.windows[0].resetsAt!)).toBe(1793803680_000)
     expect(DateTime.toEpochMillis(s.checkedAt)).toBe(1_793_300_000_000)
   })
 
@@ -472,12 +472,12 @@ describe("historyEvents", () => {
     const ends = events.filter((e): e is Extract<AgentEvent, { _tag: "TurnEnded" }> => e._tag === "TurnEnded")
     expect(ends.map((e) => e.outcome._tag)).toEqual(["Succeeded", "Interrupted", "UsageLimited"])
     expect(ends[0]).toMatchObject({ usage: null, cost: null, outcome: { finalText: "done" } })
-    expect(ends[1]!.outcome).toMatchObject({ message: "interrupted" })
+    expect(ends[1].outcome).toMatchObject({ message: "interrupted" })
     expect(events[11]).toMatchObject({ _tag: "ToolResult", isError: true })
     expect(events[9]).toMatchObject({ messageId: null })
     // raw keeps the stored turn, without duplicating its items
-    expect(events[0]!.raw).toMatchObject({ id: "t1", status: "completed" })
-    expect((events[0]!.raw as any).items).toBeUndefined()
+    expect(events[0].raw).toMatchObject({ id: "t1", status: "completed" })
+    expect((events[0].raw as any).items).toBeUndefined()
   })
 })
 

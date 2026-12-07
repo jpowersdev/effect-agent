@@ -5,6 +5,7 @@
  * takes the client's requests one by one and decides when, and how, they are
  * answered.
  */
+import { NodeServices } from "@effect/platform-node"
 import { describe, expect, it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
@@ -93,6 +94,7 @@ const scripted = (options: { readonly holdStop?: boolean; readonly holdCleanup?:
     Layer.provide(
       Layer.succeed(CodexAppServer.CodexAppServer, CodexAppServer.CodexAppServer.of({ connect: () => Effect.succeed(connection), version: Effect.succeed("0.162.1") })),
     ),
+    Layer.provide(NodeServices.layer),
   )
   /** app-server dies on its own, in the real transport's order: pending requests fail, output ends, then the exit. */
   const die = (exitCode: number) =>

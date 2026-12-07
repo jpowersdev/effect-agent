@@ -33,8 +33,8 @@
  * @since 0.1.0
  */
 import type { HookEvent, HookInput } from "@anthropic-ai/claude-agent-sdk"
-import { Cause, Effect, Layer, Option, Queue, Schema, Semaphore, Stream } from "effect"
-import { readFileSync } from "node:fs"
+import { Cause, Effect, FileSystem, Layer, Option, type PlatformError, Queue, Schema, Semaphore, Stream } from "effect"
+import * as Json from "../internal/json.ts"
 import * as ClaudeSdk from "./ClaudeSdk.ts"
 
 /**
@@ -45,7 +45,6 @@ import * as ClaudeSdk from "./ClaudeSdk.ts"
  */
 export type Recording = ReadonlyArray<ClaudeSdk.RecordLine>
 
-const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
 const isRecordLine = Schema.is(Schema.Struct({ dir: Schema.Literals(["out", "in", "ctl", "hook", "status", "history", "error"]) }))
 
 /**
@@ -57,19 +56,20 @@ const isRecordLine = Schema.is(Schema.Struct({ dir: Schema.Literals(["out", "in"
 export const parse = (text: string): Recording =>
   text.split("\n").flatMap((line, i) => {
     if (line.trim() === "") return []
-    const value = Option.getOrUndefined(parseJson(line))
+    const value = Option.getOrUndefined(Json.parse(line))
     if (!isRecordLine(value)) throw new Error(`line ${i + 1} of the recording is not a recording line: ${line.slice(0, 200)}`)
     // The SDK frames inside are the SDK's types; only the line's own shape is checked.
     return [value as ClaudeSdk.RecordLine]
   })
 
 /**
- * Read and parse a JSONL recording file.
+ * Read and parse a JSONL recording file. Dies on a line that isn't a `RecordLine`, as `parse` throws.
  *
  * @since 0.1.0
  * @category parsing
  */
-export const load = (path: string): Recording => parse(readFileSync(path, "utf8"))
+export const load = (path: string): Effect.Effect<Recording, PlatformError.PlatformError, FileSystem.FileSystem> =>
+  Effect.flatMap(FileSystem.FileSystem, (fs) => Effect.map(fs.readFileString(path), parse))
 
 /**
  * @since 0.1.0
@@ -83,8 +83,8 @@ export interface ReplayOptions {
   readonly knownSessions?: ReadonlyArray<string> | "all"
   /** Reported CLI version; defaults to the first recorded `init` frame's. */
   readonly version?: string | null
-  /** Each replayed hook call: the session's callbacks' outputs for the recorded input. */
-  readonly onHook?: (call: ReplayedHook) => void
+  /** Each replayed hook call: the session's callbacks' outputs for the recorded input. A returned Effect is run before the replay goes on. */
+  readonly onHook?: (call: ReplayedHook) => void | Effect.Effect<void>
 }
 
 /**
@@ -146,15 +146,16 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
 
     const remap = <A>(value: A): A => {
       if (ids.size === 0) return value
-      let text = JSON.stringify(value)
+      let text = Json.stringify(value)
       for (const [recorded, actual] of ids) if (recorded !== actual) text = text.replaceAll(recorded, actual)
-      return JSON.parse(text) as A
+      // The same value with ids swapped: still an `A`.
+      return Option.getOrElse(Json.parse(text), () => value) as A
     }
 
     const open = (sdkOptions: Parameters<ClaudeSdk.ClaudeSdk["Service"]["open"]>[0]) =>
       Effect.gen(function* () {
         while (cursor < recording.length) {
-          const l = recording[cursor]!
+          const l = recording[cursor]
           if (l.dir === "ctl" && l.call === "open") break
           cursor++
         }
@@ -179,23 +180,28 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
         // This session's hook calls, by the `in` frame they come before.
         const hooksAt = new Map<number, Array<Extract<ClaudeSdk.RecordLine, { dir: "hook" }>>>()
         for (let i = cursor; i < recording.length; i++) {
-          const l = recording[i]!
+          const l = recording[i]
           if (l.dir === "ctl" && l.call === "open") break
           if (l.dir === "hook") hooksAt.set(l.position, [...(hooksAt.get(l.position) ?? []), l])
         }
         let received = 0
 
         const callHook = (line: Extract<ClaudeSdk.RecordLine, { dir: "hook" }>) =>
-          Effect.promise(async () => {
+          Effect.gen(function* () {
             const input = remap(line.input) as HookInput
             const toolUseId = (input as { tool_use_id?: string }).tool_use_id
             const outputs: Array<unknown> = []
             for (const matcher of sdkOptions.hooks?.[line.event] ?? []) {
               for (const callback of matcher.hooks) {
-                outputs.push(await callback(input, toolUseId, { signal: abort.signal }).catch((e: unknown) => ({ error: String(e) })))
+                const output: unknown = yield* Effect.tryPromise({
+                  try: () => callback(input, toolUseId, { signal: abort.signal }),
+                  catch: (error) => ({ error: String(error) }),
+                }).pipe(Effect.catch((failure) => Effect.succeed(failure)))
+                outputs.push(output)
               }
             }
-            options.onHook?.({ event: line.event, input, outputs, recorded: line.output })
+            const observed = options.onHook?.({ event: line.event, input, outputs, recorded: line.output })
+            if (Effect.isEffect(observed)) yield* observed
           })
 
         /** Hook calls recorded before the `in` frame at `position` (all that are left, with `rest`). */
@@ -211,7 +217,7 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
           Effect.gen(function* () {
             while (cursor < recording.length) {
               if (ended) return undefined
-              const l = recording[cursor]!
+              const l = recording[cursor]
               if (l.dir === "ctl" && l.call === "open") break
               if ((l.dir === "out" || l.dir === "ctl") && !untilEnd) return undefined
               cursor++
@@ -327,5 +333,9 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
  * @since 0.1.0
  * @category layers
  */
-export const layerFile = (path: string, options: ReplayOptions = {}): Layer.Layer<ClaudeSdk.ClaudeSdk> =>
-  Layer.suspend(() => layer(load(path), options))
+export const layerFile = (
+  path: string,
+  options: ReplayOptions = {},
+): Layer.Layer<ClaudeSdk.ClaudeSdk, never, FileSystem.FileSystem> =>
+  // A recording that can't be read is a bug in the caller's setup.
+  Layer.unwrap(Effect.map(Effect.orDie(load(path)), (recording) => layer(recording, options)))
