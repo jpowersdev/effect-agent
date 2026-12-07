@@ -93,8 +93,9 @@ describe("CodexAgent over replays", () => {
       const deltas = streamed.filter(is("TextDelta"))
       const texts = streamed.filter(is("Text"))
       expect(deltas.length).toBeGreaterThan(texts.length)
-      // One key for each message, in the order the messages came, and its deltas joined are the message.
+      // One key for each message, the message's own, and its deltas joined are the message.
       const keys = [...new Set(deltas.map((e) => e.key))]
+      expect(keys).toEqual(texts.map((e) => e.key))
       expect(keys.map((key) => deltas.filter((e) => e.key === key).map((e) => e.text).join(""))).toEqual(texts.map((e) => e.text))
       // A message's deltas all come before the message whole, and after the one before it.
       const order = streamed.flatMap((e) => (e._tag === "TextDelta" ? [e.key] : e._tag === "Text" ? ["Text"] : []))

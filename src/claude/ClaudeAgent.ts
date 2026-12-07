@@ -646,19 +646,50 @@ export const streamEvents = (
   return { events: [{ _tag: piece.tag, turnId, key, text: piece.text, raw: frame }], streams }
 }
 
+/** The API message an `assistant` frame is part of. */
+const messageIdOf = (frame: ClaudeSdk.Frame): string | undefined => {
+  const id = frame.type === "assistant" ? record(frame.message).id : undefined
+  return typeof id === "string" ? id : undefined
+}
+
 /**
- * Events for frames whose mapping does not depend on turn state. Lifecycle,
+ * Where an `assistant` frame's blocks sit in their API message. The CLI sends
+ * a message one block to a frame, each frame's `content` starting at 0, so
+ * the block's index (the one its stream events carry) is a count of the
+ * blocks before it. `blocks` is that count, by `parent_tool_use_id`.
+ *
+ * @internal
+ */
+export const blockBase = (
+  blocks: State["blocks"],
+  frame: ClaudeSdk.Frame,
+): { readonly base: number; readonly blocks: State["blocks"] } => {
+  const id = messageIdOf(frame)
+  if (frame.type !== "assistant" || id === undefined) return { base: 0, blocks }
+  const parent = frame.parent_tool_use_id ?? ""
+  const seen = blocks[parent]
+  const base = seen?.id === id ? seen.next : 0
+  const count = Arr.isArray(frame.message?.content) ? frame.message.content.length : 0
+  return { base, blocks: { ...blocks, [parent]: { id, next: base + count } } }
+}
+
+/**
+ * Events for frames whose mapping does not depend on turn state. `base` is
+ * the index of an `assistant` frame's first block in its message (`blockBase`). Lifecycle,
  * `init` and `result` frames are handled by `step`; heartbeats are throttled there.
  *
  * @internal
  */
-export const frameEvents = (frame: ClaudeSdk.Frame, turnId: TurnId | null): Array<AgentEvent> => {
+export const frameEvents = (frame: ClaudeSdk.Frame, turnId: TurnId | null, base = 0): Array<AgentEvent> => {
   const raw = frame
   switch (frame.type) {
     case "assistant": {
       const content = Arr.isArray(frame.message?.content) ? frame.message.content : []
-      const events = Arr.flatMap(content, (block): Array<AgentEvent> => {
-        if (block.type === "text") return [{ _tag: "Text", turnId, text: block.text, raw }]
+      const id = messageIdOf(frame)
+      const events = Arr.flatMap(content, (block, index): Array<AgentEvent> => {
+        if (block.type === "text") {
+          return [{ _tag: "Text", turnId, ...(id === undefined ? {} : { key: `${id}:${base + index}` }), text: block.text, raw }]
+        }
         if (block.type === "tool_use") {
           return [
             {
@@ -919,6 +950,8 @@ export interface State {
    * session's own): `message_start` names it, and its deltas don't.
    */
   readonly streams: Readonly<Record<string, string>>
+  /** How many blocks of the message each stream is on have arrived whole (`blockBase`). */
+  readonly blocks: Readonly<Record<string, { readonly id: string; readonly next: number }>>
 }
 
 /**
@@ -935,6 +968,7 @@ export const initialState: State = {
   lifecycle: false,
   landed: new Set(),
   streams: {},
+  blocks: {},
 }
 
 const withLanded = (state: State, id: string): State => ({ ...state, landed: new Set(state.landed).add(id) })
@@ -1009,7 +1043,9 @@ const endTurn = (ctx: StepContext, state: State, turn: TurnState, result: SDKRes
  * @internal
  */
 export const step = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame): Step => {
-  const next = stepFrame(ctx, state, frame)
+  const seen = blockBase(state.blocks, frame)
+  const stepped = stepFrame(ctx, state, frame, seen.base)
+  const next = seen.blocks === state.blocks ? stepped : { ...stepped, state: { ...stepped.state, blocks: seen.blocks } }
   if (state.started) return next
   if (next.state.started) {
     return { ...next, state: { ...next.state, held: [] }, events: [...next.events, ...state.held] }
@@ -1027,7 +1063,7 @@ const startEvents = (messageId: string, turnId: TurnId, raw: unknown): ReadonlyA
   { _tag: "MessageLanded", messageId: MessageId.make(messageId), turnId, raw },
 ]
 
-const stepFrame = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame): Step => {
+const stepFrame = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame, base: number): Step => {
   const raw = frame
   const lifecycle = ClaudeSdk.decodeLifecycle(frame)
   if (lifecycle !== undefined) {
@@ -1066,7 +1102,7 @@ const stepFrame = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame): Step
       const id =
         frame.user_message_uuid ?? (state.lifecycle ? undefined : ctx.nextPending) ?? frame.uuid ?? "unknown"
       const turn = newTurn(id)
-      const rest = stepFrame(ctx, withLanded({ ...state, turn }, id), frame)
+      const rest = stepFrame(ctx, withLanded({ ...state, turn }, id), frame, base)
       return { ...rest, events: [...startEvents(id, turn.turnId, raw), ...rest.events] }
     }
   }
@@ -1103,7 +1139,7 @@ const stepFrame = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame): Step
           ...state,
           turn: { ...turn, assistantError: error, rateLimit: info ?? turn.rateLimit },
         }
-        return { state: next, events: frameEvents(frame, turn.turnId) }
+        return { state: next, events: frameEvents(frame, turn.turnId, base) }
       }
       break
     }
@@ -1118,7 +1154,7 @@ const stepFrame = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame): Step
   if (frame.type === "stream_event") {
     const streamed = streamEvents(frame, state.streams, ctx.stream, turnId)
     if (streamed.events.length > 0) return { state, events: streamed.events }
-    if (streamed.streams !== state.streams) return step(ctx, { ...state, streams: streamed.streams }, frame)
+    if (streamed.streams !== state.streams) return stepFrame(ctx, { ...state, streams: streamed.streams }, frame, base)
   }
   if (isHeartbeat(frame)) {
     if (state.lastHeartbeatMs !== null && ctx.nowMs - state.lastHeartbeatMs < heartbeatIntervalMs) {
@@ -1126,7 +1162,7 @@ const stepFrame = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame): Step
     }
     return { state: { ...state, lastHeartbeatMs: ctx.nowMs }, events: [{ _tag: "Heartbeat", turnId, raw }] }
   }
-  return { state, events: frameEvents(frame, turnId) }
+  return { state, events: frameEvents(frame, turnId, base) }
 }
 
 /**
@@ -1559,6 +1595,7 @@ export const historyEvents = (messages: ReadonlyArray<SessionMessage>): Array<Ag
   const events: Array<AgentEvent> = []
   let turnId: TurnId | null = null
   let lastStop: unknown = null
+  let blocks: State["blocks"] = {}
   for (const m of messages) {
     const raw = m
     const flags = m as SessionMessage & {
@@ -1596,7 +1633,10 @@ export const historyEvents = (messages: ReadonlyArray<SessionMessage>): Array<Ag
     if (m.type === "assistant" && m.parent_tool_use_id === null) lastStop = message.stop_reason ?? null
     // A transcript message is a frame as the CLI stored it; the SDK types it loosely (`message: unknown`).
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    for (const event of frameEvents(m as ClaudeSdk.Frame, turnId)) {
+    const frame = m as ClaudeSdk.Frame
+    const seen = blockBase(blocks, frame)
+    blocks = seen.blocks
+    for (const event of frameEvents(frame, turnId, seen.base)) {
       if (historyTags.has(event._tag)) events.push({ ...event, raw })
     }
   }

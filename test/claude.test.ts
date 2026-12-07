@@ -389,6 +389,12 @@ const tagsOf = (events: ReadonlyArray<AgentEvent>) => events.filter((e) => e._ta
 const deltas = (events: ReadonlyArray<AgentEvent>) =>
   events.flatMap((e) => (e._tag === "TextDelta" || e._tag === "ThinkingDelta" ? [[e._tag, e.key, e.text, e.turnId]] : []))
 
+// The CLI sends a message one block to a frame, and each frame's content starts at 0.
+const whole = (id: string, block: unknown, parent: string | null = null) =>
+  frameOf({ type: "assistant", message: { id, content: [block] }, parent_tool_use_id: parent })
+
+const texts = (events: ReadonlyArray<AgentEvent>) => events.flatMap((e) => (e._tag === "Text" ? [[e.key, e.text]] : []))
+
 describe("ClaudeAgent.step", () => {
   const ctx = (nowMs = 0): ClaudeAgent.StepContext => ({ sessionId, resumed: false, capUsd: null, nowMs })
   const init = frameOf({ type: "system", subtype: "init", claude_code_version: "2.1.312", model: "m", session_id: sessionId })
@@ -470,6 +476,37 @@ describe("ClaudeAgent.step", () => {
 
   describe("stream_event frames", () => {
     const frames = [init, lifecycle("u1", "started"), start("msg_1"), thinking(0, "Hm. "), thinking(0, "Yes."), text(1, "Hel"), text(1, "lo"), start("msg_2"), text(0, "!")]
+
+    it("a Text has the key of the deltas that wrote it, with or without streaming", () => {
+      const told = [
+        init,
+        lifecycle("u1", "started"),
+        start("msg_1"),
+        thinking(0, "Hm."),
+        whole("msg_1", { type: "thinking", thinking: "Hm." }),
+        text(1, "Hello"),
+        start("msg_s", "tool_1"),
+        text(0, "sub", "tool_1"),
+        whole("msg_s", { type: "text", text: "sub" }, "tool_1"),
+        whole("msg_1", { type: "text", text: "Hello" }),
+        start("msg_2"),
+        text(0, "!"),
+        whole("msg_2", { type: "text", text: "!" }),
+      ]
+      const keys = [
+        ["msg_s:0", "sub"],
+        ["msg_1:1", "Hello"],
+        ["msg_2:0", "!"],
+      ]
+      const streamed = streaming({ text: true }, told)
+      expect(texts(streamed)).toEqual(keys)
+      expect(deltas(streamed).map(([, key, piece]) => [key, piece])).toEqual([
+        ["msg_1:1", "Hello"],
+        ["msg_s:0", "sub"],
+        ["msg_2:0", "!"],
+      ])
+      expect(texts(streaming(undefined, told))).toEqual(keys)
+    })
 
     it("text and thinking deltas, keyed by the API message and the block's place in it", () => {
       expect(deltas(streaming({ text: true, thinking: true }, frames))).toEqual([

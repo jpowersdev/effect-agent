@@ -72,12 +72,19 @@ export const UserMessage = Schema.TaggedStruct("UserMessage", {
 })
 
 /**
- * A complete block of assistant text.
+ * A complete block of assistant text. `key` names the block, and is the
+ * `key` of the `TextDelta` events that wrote it on a session that streams
+ * (since 0.11.0; absent from events stored before it).
  *
  * @since 0.1.0
  * @category events
  */
-export const Text = Schema.TaggedStruct("Text", { turnId: Schema.NullOr(TurnId), text: Schema.String, raw })
+export const Text = Schema.TaggedStruct("Text", {
+  turnId: Schema.NullOr(TurnId),
+  key: Schema.optionalKey(Schema.String),
+  text: Schema.String,
+  raw,
+})
 
 /**
  * A piece of assistant text as the model writes it, on a session opened with

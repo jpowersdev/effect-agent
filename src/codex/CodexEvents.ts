@@ -464,7 +464,7 @@ export const mapNotification = (msg: P.Incoming, state: MapState, nowMs: number)
       }
       case "item/completed": {
         const item = msg.params.item
-        if (P.isItem(item, "agentMessage")) return [{ _tag: "Text", turnId, text: item.text ?? "", raw }]
+        if (P.isItem(item, "agentMessage")) return [{ _tag: "Text", turnId, key: item.id, text: item.text ?? "", raw }]
         if (item.type === "contextCompaction") return [{ _tag: "Compacted", turnId, trigger: null, raw }]
         if (item.type === "reasoning") return heartbeat()
         const result = toolResultOf(item)
@@ -619,7 +619,7 @@ export const historyEvents = (turns: ReadonlyArray<P.Turn>): Array<AgentEvent> =
       }
       if (P.isItem(item, "agentMessage")) {
         messages.push({ text: item.text ?? "", phase: item.phase ?? null })
-        out.push({ _tag: "Text", turnId, text: item.text ?? "", raw: item })
+        out.push({ _tag: "Text", turnId, key: item.id, text: item.text ?? "", raw: item })
         continue
       }
       if (P.isItem(item, "contextCompaction")) {

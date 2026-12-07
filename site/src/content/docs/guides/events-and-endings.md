@@ -55,8 +55,8 @@ yield* events.pipe(
         // The new piece only. `key` names the block it belongs to.
         return ui.append(event.key, event.text)
       case "Text":
-        // The same block, whole: the last word on what it says.
-        return ui.finish(event.text)
+        // The same block, whole, under the same `key`: the last word on what it says.
+        return ui.finish(event.key, event.text)
       case "ThinkingDelta":
         return ui.thinking(event.key, event.text)
       default:
@@ -68,7 +68,7 @@ yield* events.pipe(
 ```
 
 The deltas with one `key`, joined in order, are one block, and that block's `Text`
-follows its last delta. `Text` events are the same with or without `stream`, so code
+follows its last delta with the same `key`, so replace what the deltas built with it. `Text` events are the same with or without `stream`, so code
 that only wants whole messages doesn't change. Reasoning has no whole-block event, and a
 model that keeps its reasoning to itself sends no `ThinkingDelta`. On Codex the
 reasoning is a summary, one key for each part of it.

@@ -159,7 +159,7 @@ describe("mapNotification", () => {
     const s = mapState()
     expect(
       CodexEvents.mapNotification(n("item/completed", { turnId: "t", item: { type: "agentMessage", id: "a", text: "hi", phase: "final_answer" } }), s, 0)[0],
-    ).toMatchObject({ _tag: "Text", text: "hi", turnId: "t" })
+    ).toMatchObject({ _tag: "Text", key: "a", text: "hi", turnId: "t" })
     expect(CodexEvents.mapNotification(n("item/completed", { turnId: "t", item: { type: "contextCompaction", id: "c" } }), s, 0)[0]?._tag).toBe("Compacted")
     const retry = CodexEvents.mapNotification(
       n("error", { threadId: "th", turnId: "t", willRetry: true, error: err("responseStreamDisconnected", "Reconnecting... 2/5 (stream disconnected)") }),

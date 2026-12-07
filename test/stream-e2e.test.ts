@@ -104,8 +104,10 @@ describe.each(providers)("$name", (provider) => {
           ["TextDelta", "ne"],
           ["Text", "done"],
         ])
-        const keys = new Set(text.flatMap((event) => (event._tag === "TextDelta" ? [event.key] : [])))
+        // The deltas and the whole Text they wrote share one key.
+        const keys = new Set(text.map((event) => event.key))
         expect(keys.size).toBe(1)
+        expect(keys.has(undefined)).toBe(false)
         expect(text.every((event) => event.turnId === outcome.turnId)).toBe(true)
         expect(outcome.finalText).toBe("done")
       }).pipe(Effect.scoped),
