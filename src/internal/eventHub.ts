@@ -46,12 +46,12 @@ export const make: Effect.Effect<EventHub> = Effect.gen(function* () {
     Effect.suspend(() => {
       if (ending !== null) return Effect.void
       ending = new Ending(error)
-      return Effect.asVoid(PubSub.end(pubsub, ending))
+      return PubSub.end(pubsub, ending).pipe(Effect.asVoid)
     })
 
   const subscribe = Effect.gen(function* () {
     const subscription = yield* PubSub.subscribe(pubsub)
-    const tail = Stream.suspend(() => (ending?.error ? Stream.fail(ending.error) : Stream.empty))
+    const tail = Stream.suspend(() => (ending !== null && ending.error !== null ? Stream.fail(ending.error) : Stream.empty))
     if (ending !== null) return tail
     const prefix = sessionStarted
     const live = Stream.fromSubscription(subscription).pipe(

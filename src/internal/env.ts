@@ -5,7 +5,7 @@
  *
  * @internal
  */
-import { Config, Effect, Option } from "effect"
+import { Config, Effect, Option, Record } from "effect"
 
 /**
  * Variables a parent Claude Code or Codex session sets. Credentials such as
@@ -40,19 +40,19 @@ export type Env = Readonly<Record<string, string | undefined>>
 
 /**
  * Overrides to apply over `host` (for spawners that extend the host env):
- * each nesting marker `host` has, removed (`undefined`), then `overrides`.
+ * each nesting marker `host` has, removed (`undefined`), then `extra`.
  *
  * @internal
  */
 export const overrides = (
   host: Env,
-  overrides: Env = {},
-  /** Also removed (unless `overrides` sets them), e.g. another provider's credentials. */
+  extra: Env = {},
+  /** Also removed (unless `extra` sets them), e.g. another provider's credentials. */
   remove: ReadonlyArray<string> = [],
 ): Record<string, string | undefined> => {
   const env: Record<string, string | undefined> = {}
-  for (const name of Object.keys(host)) if (isNestingMarker(name) || remove.includes(name)) env[name] = undefined
-  return { ...env, ...overrides }
+  for (const name of Record.keys(host)) if (isNestingMarker(name) || remove.includes(name)) env[name] = undefined
+  return { ...env, ...extra }
 }
 
 /**
@@ -72,7 +72,7 @@ export const claudeCredentials: ReadonlyArray<string> = ["CLAUDE_CODE_OAUTH_TOKE
  */
 export const resolve = (host: Env, extra: Env = {}): Record<string, string> => {
   const out: Record<string, string> = {}
-  for (const [name, value] of Object.entries({ ...host, ...overrides(host, extra) })) {
+  for (const [name, value] of Record.toEntries({ ...host, ...overrides(host, extra) })) {
     if (value !== undefined) out[name] = value
   }
   return out

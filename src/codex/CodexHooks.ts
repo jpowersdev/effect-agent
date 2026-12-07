@@ -42,7 +42,7 @@
  *
  * @internal
  */
-import { Context, Effect, Fiber, FileSystem, Option, Path, Schema, type Scope, Tracer } from "effect"
+import { Array as Arr, Context, Effect, Fiber, FileSystem, Option, Path, pipe, Record, Schema, type Scope, String as Str, Tracer } from "effect"
 import * as Json from "../internal/json.ts"
 import { createServer, maxSocketPathBytes, type Socket } from "../internal/node.ts"
 import { type Hooks, isToolRefusal } from "../Agent.ts"
@@ -63,7 +63,7 @@ export const socketVariable = "EFFECT_AGENT_CODEX_HOOKS"
  * (see `relayCommand`), and raw newlines can only be JSON whitespace, so one
  * line is one call.
  */
-const relayScript = [
+const relayScript = Arr.join("")([
   `process.on("uncaughtException",()=>process.exit(0));`,
   `const c=require("node:net").connect(process.env.${socketVariable});`,
   `let i="",o="";`,
@@ -74,14 +74,14 @@ const relayScript = [
   `process.stdin.setEncoding("utf8");`,
   `process.stdin.on("data",(d)=>{i+=d});`,
   `process.stdin.on("end",()=>{c.write(i.replace(/\\n/g," ")+"\\n")});`,
-].join("")
+])
 
 /**
  * Sends stdin to the socket as an MCP check, and exits 0 only if the answer is
  * `allow`; otherwise it prints the answer (the refusal) and fails, which
  * `mcpCommand` turns into a refusal. No single quotes (see `relayCommand`).
  */
-const mcpScript = [
+const mcpScript = Arr.join("")([
   `process.on("uncaughtException",()=>process.exit(1));`,
   `const c=require("node:net").connect(process.env.${socketVariable});`,
   `let i="",o="";`,
@@ -92,9 +92,9 @@ const mcpScript = [
   `process.stdin.setEncoding("utf8");`,
   `process.stdin.on("data",(d)=>{i+=d});`,
   `process.stdin.on("end",()=>{c.write("mcp "+i.replace(/\\n/g," ")+"\\n")});`,
-].join("")
+])
 
-const shellQuote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
+const shellQuote = (s: string) => `'${Str.replaceAll("'", `'\\''`)(s)}'`
 
 /**
  * The hook command that relays to the session.
@@ -129,7 +129,7 @@ export const mcpMatcher = "^mcp__"
  */
 export const refuseCommand = `echo 'This tool is disabled for this session.' >&2; exit 2`
 
-const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+const escapeRegex = (s: string) => Str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")(s)
 
 /**
  * Matches the tools by the name a hook sees. Tools in Codex's `collaboration`
@@ -138,7 +138,7 @@ const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
  * @internal
  */
 export const refuseMatcher = (tools: ReadonlyArray<string>): string =>
-  `^(collaboration)?(${tools.map(escapeRegex).join("|")})$`
+  `^(collaboration)?(${pipe(tools, Arr.map(escapeRegex), Arr.join("|"))})$`
 
 /**
  * The app-server flags for a session's hooks.
@@ -169,8 +169,14 @@ export const stoppedByConfig = (config: Readonly<Record<string, P.JsonValue>> | 
   const features = config["features"]
   const nested = typeof features === "object" && features !== null ? (features as Readonly<Record<string, P.JsonValue>>) : {}
   if (config["features.hooks"] === false || nested["hooks"] === false) return "features.hooks"
-  return Object.keys(config).find((key) => key === "hooks" || key.startsWith("hooks.")) ?? null
+  return pipe(
+    Record.keys(config),
+    Arr.findFirst((key) => key === "hooks" || Str.startsWith("hooks.")(key)),
+    Option.getOrNull,
+  )
 }
+
+const flag = (event: string, groups: ReadonlyArray<string>) => (groups.length > 0 ? ["-c", `hooks.${event}=[${Arr.join(groups, ",")}]`] : [])
 
 const group = (matcher: string | null, command: string) =>
   `{${matcher !== null ? `matcher=${toml(matcher)},` : ""}hooks=[{type="command",command=${toml(command)}}]}`
@@ -191,7 +197,6 @@ export const plan = (hooks: Hooks | undefined, refused: ReadonlyArray<string>, m
   const stop = hooks?.beforeStop !== undefined ? [group(null, command)] : []
   const relayed = before.length + after.length + stop.length
   if (relayed + refuse.length + checks.length === 0) return null
-  const flag = (event: string, groups: ReadonlyArray<string>) => (groups.length > 0 ? ["-c", `hooks.${event}=[${groups.join(",")}]`] : [])
   return {
     flags: [...flag("PreToolUse", [...refuse, ...checks, ...before]), ...flag("PostToolUse", after), ...flag("Stop", stop)],
     hookCount: relayed + refuse.length + checks.length,
@@ -205,8 +210,12 @@ export const plan = (hooks: Hooks | undefined, refused: ReadonlyArray<string>, m
  *
  * @internal
  */
-export const ownHooks = (plan: Plan, listed: P.HooksListResponse): ReadonlyArray<P.HookMetadata> =>
-  listed.data.flatMap((entry) => entry.hooks).filter((h) => h.source === "sessionFlags" && h.command !== undefined && plan.commands.has(h.command))
+export const ownHooks = (hookPlan: Plan, listed: P.HooksListResponse): ReadonlyArray<P.HookMetadata> =>
+  pipe(
+    listed.data,
+    Arr.flatMap((entry) => entry.hooks),
+    Arr.filter((h) => h.source === "sessionFlags" && h.command !== undefined && hookPlan.commands.has(h.command)),
+  )
 
 /**
  * The hooks in a `hooks/list` answer that stay off when hooks are off in config:
@@ -214,9 +223,13 @@ export const ownHooks = (plan: Plan, listed: P.HooksListResponse): ReadonlyArray
  *
  * @internal
  */
-export const otherHooks = (plan: Plan, listed: P.HooksListResponse): ReadonlyArray<P.HookMetadata> => {
-  const own = new Set(ownHooks(plan, listed).map((h) => h.key))
-  return listed.data.flatMap((entry) => entry.hooks).filter((h) => !own.has(h.key) && !h.isManaged)
+export const otherHooks = (hookPlan: Plan, listed: P.HooksListResponse): ReadonlyArray<P.HookMetadata> => {
+  const own = new Set(Arr.map(ownHooks(hookPlan, listed), (h) => h.key))
+  return pipe(
+    listed.data,
+    Arr.flatMap((entry) => entry.hooks),
+    Arr.filter((h) => !own.has(h.key) && !h.isManaged),
+  )
 }
 
 /**
@@ -234,7 +247,7 @@ export const hooksOn: ReadonlyArray<string> = ["-c", "features.hooks=true"]
 export const stateFlags = (own: ReadonlyArray<P.HookMetadata>, others: ReadonlyArray<P.HookMetadata> = []): ReadonlyArray<string> =>
   own.length + others.length === 0
     ? []
-    : ["-c", `hooks.state={${[...own.map((h) => `${toml(h.key)}={trusted_hash=${toml(h.currentHash)}}`), ...others.map((h) => `${toml(h.key)}={enabled=false}`)].join(",")}}`]
+    : ["-c", `hooks.state={${Arr.join([...Arr.map(own, (h) => `${toml(h.key)}={trusted_hash=${toml(h.currentHash)}}`), ...Arr.map(others, (h) => `${toml(h.key)}={enabled=false}`)], ",")}}`]
 
 /**
  * Why Codex wouldn't run the plan's hooks; null if it will. A session whose
@@ -242,11 +255,11 @@ export const stateFlags = (own: ReadonlyArray<P.HookMetadata>, others: ReadonlyA
  *
  * @internal
  */
-export const notRunnable = (plan: Plan, listed: P.HooksListResponse): string | null => {
-  const own = ownHooks(plan, listed)
-  if (own.length !== plan.hookCount) return `Codex found ${own.length} of effect-agent's ${plan.hookCount} hooks (is a managed policy turning hooks off, or restricting them to managed ones?)`
-  const stopped = own.filter((h) => !h.enabled || (h.trustStatus !== "trusted" && h.trustStatus !== "managed"))
-  return stopped.length === 0 ? null : `Codex won't run ${stopped.map((h) => `${h.eventName} (${h.enabled ? h.trustStatus : "disabled"})`).join(", ")}`
+export const notRunnable = (hookPlan: Plan, listed: P.HooksListResponse): string | null => {
+  const own = ownHooks(hookPlan, listed)
+  if (own.length !== hookPlan.hookCount) return `Codex found ${own.length} of effect-agent's ${hookPlan.hookCount} hooks (is a managed policy turning hooks off, or restricting them to managed ones?)`
+  const stopped = Arr.filter(own, (h) => !h.enabled || (h.trustStatus !== "trusted" && h.trustStatus !== "managed"))
+  return stopped.length === 0 ? null : `Codex won't run ${pipe(stopped, Arr.map((h) => `${h.eventName} (${h.enabled ? h.trustStatus : "disabled"})`), Arr.join(", "))}`
 }
 
 /**
@@ -298,6 +311,9 @@ export const checkMcp = (policy: Mcp.Policy | undefined, line: string): string =
   return reason === null ? "allow" : Mcp.refusalMessage(reason)
 }
 
+const respond = (hook: Effect.Effect<Option.Option<string>>, output: (text: string) => unknown) =>
+  Effect.map(hook, (text) => (Option.isSome(text) && text.value !== "" ? Json.stringify(output(text.value)) : ""))
+
 /**
  * The JSON to print for one hook call, or "" to add nothing (for an MCP
  * check against `mcp`, see `checkMcp`). `beforeTool`'s refusal is a deny. A
@@ -308,13 +324,11 @@ export const checkMcp = (policy: Mcp.Policy | undefined, line: string): string =
  */
 export const answer = (hooks: Hooks, line: string, consumeFailed: (callId: string) => boolean, mcp?: Mcp.Policy): Effect.Effect<string> =>
   Effect.suspend(() => {
-    if (line.startsWith("mcp ")) return Effect.succeed(checkMcp(mcp, line.slice("mcp ".length)))
+    if (Str.startsWith("mcp ")(line)) return Effect.succeed(checkMcp(mcp, Str.slice("mcp ".length)(line)))
     const decoded = decodeCall(line)
     if (Option.isNone(decoded)) return Effect.succeed("")
     const call = decoded.value
     const tool = { callId: call.tool_use_id ?? "", name: call.tool_name ?? "", input: call.tool_input }
-    const respond = (hook: Effect.Effect<Option.Option<string>>, output: (text: string) => unknown) =>
-      Effect.map(hook, (text) => (Option.isSome(text) && text.value !== "" ? Json.stringify(output(text.value)) : ""))
     switch (call.hook_event_name) {
       case "PreToolUse":
         return hooks.beforeTool === undefined
@@ -337,7 +351,7 @@ export const answer = (hooks: Hooks, line: string, consumeFailed: (callId: strin
       default:
         return Effect.succeed("")
     }
-  }).pipe(Effect.catchCause(() => Effect.succeed(line.startsWith("mcp ") ? Mcp.refusalMessage("effect-agent could not check it") : "")))
+  }).pipe(Effect.catchCause(() => Effect.succeed(Str.startsWith("mcp ")(line) ? Mcp.refusalMessage("effect-agent could not check it") : "")))
 
 /**
  * Serves the relay (hooks, and MCP checks against `mcp`) for the session's
@@ -356,14 +370,15 @@ export const serve = (
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const paths = yield* Path.Path
-    const run = Effect.runForkWith(Context.omit(Tracer.ParentSpan)(yield* Effect.context()))
+    const context = yield* Effect.context()
+    const run = Effect.runForkWith(Context.omit(Tracer.ParentSpan)(context))
     // Removed when the scope closes, after the server has stopped (finalizers run in reverse).
     const dir = yield* fs.makeTempDirectoryScoped({ prefix: "ea-hooks-" }).pipe(
-      Effect.mapError((cause) => new AgentError({ message: "cannot make a directory for the hooks socket", provider: "codex", cause })),
+      Effect.mapError((cause) => AgentError.make({ message: "cannot make a directory for the hooks socket", provider: "codex", cause })),
     )
     const path = paths.join(dir, "s")
     if (Buffer.byteLength(path) > maxSocketPathBytes) {
-      return yield* new AgentError({ message: `cannot serve hooks on ${path}: too long for a unix socket`, provider: "codex" })
+      return yield* AgentError.make({ message: `cannot serve hooks on ${path}: too long for a unix socket`, provider: "codex" })
     }
     return yield* Effect.acquireRelease(
       Effect.callback<{ readonly path: string; readonly stop: () => void; readonly running: Set<Fiber.Fiber<void>> }, AgentError>((resume) => {
@@ -379,14 +394,18 @@ export const serve = (
           socket.on("error", () => {})
           socket.on("close", () => {
             sockets.delete(socket)
-            if (fiber !== null && !stopping) run(Fiber.interrupt(fiber))
+            if (fiber !== null && !stopping) fiber.pipe(Fiber.interrupt, run)
           })
           socket.on("data", (data: string) => {
             input += data
-            const end = input.indexOf("\n")
-            if (end < 0 || fiber !== null) return
+            const end = Str.indexOf("\n")(input)
+            if (Option.isNone(end) || fiber !== null) return
             // Not started until it's in `running`: a hook's first step could end up closing this scope.
-            const call = run(Effect.andThen(Effect.yieldNow, Effect.map(answer(hooks, input.slice(0, end), consumeFailed, mcp), (output) => void socket.end(output))))
+            const call = Effect.yieldNow.pipe(
+              Effect.andThen(answer(hooks, Str.slice(0, end.value)(input), consumeFailed, mcp)),
+              Effect.map((output) => void socket.end(output)),
+              run,
+            )
             fiber = call
             running.add(call)
             call.addObserver(() => running.delete(call))
@@ -399,14 +418,14 @@ export const serve = (
         }
         server.once("error", (cause) => {
           stop()
-          resume(Effect.fail(new AgentError({ message: `cannot serve hooks on ${path}`, provider: "codex", cause })))
+          resume(Effect.fail(AgentError.make({ message: `cannot serve hooks on ${path}`, provider: "codex", cause })))
         })
         server.listen(path, () => resume(Effect.succeed({ path, stop, running })))
       }),
       ({ stop, running }) =>
         Effect.andThen(
           Effect.sync(stop),
-          Effect.withFiber((self) => Fiber.interruptAll([...running].filter((call) => call.id !== self.id))),
+          Effect.withFiber((self) => Fiber.interruptAll(Arr.filter(running, (call) => call.id !== self.id))),
         ),
-    ).pipe(Effect.map(({ path }) => path))
+    ).pipe(Effect.map((served) => served.path))
   })

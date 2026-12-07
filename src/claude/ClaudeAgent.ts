@@ -40,7 +40,7 @@ import type {
   SettingSource,
   SyncHookJSONOutput,
 } from "@anthropic-ai/claude-agent-sdk"
-import { Cause, Clock, Context, DateTime, type Duration, Effect, Fiber, FileSystem, Layer, Option, Path, Stream, Tracer } from "effect"
+import { Array as Arr, Cause, Clock, Context, DateTime, type Duration, Effect, Fiber, FileSystem, Layer, Option, Path, pipe, Record, Stream, String as Str, Tracer } from "effect"
 import { SecureRandom } from "effect/crypto"
 import { tmpdir } from "../internal/node.ts"
 import {
@@ -170,13 +170,13 @@ export const toEffortLevel = (effort: Effort): EffortLevel => (effort === "minim
  *
  * @internal
  */
-export const disallowedTools = (disable: RunOptions["disable"], mcp: RunOptions["mcp"] = undefined): Array<string> => {
+export const disallowedTools = (disable: RunOptions["disable"], mcp?: RunOptions["mcp"]): Array<string> => {
   const tools = new Set<string>()
   // MCP resources bypass `mcp.allow`; `mcpHooks` refuses them too, should this list go stale.
   if (mcp !== undefined) for (const t of mcpResourceTools) tools.add(t)
-  if (disable?.askUser) tools.add("AskUserQuestion")
+  if (disable?.askUser === true) tools.add("AskUserQuestion")
   // `Task` is the legacy name of `Agent`; `Workflow` runs multi-agent scripts.
-  if (disable?.subagents) for (const t of ["Agent", "Task", "Workflow"]) tools.add(t)
+  if (disable?.subagents === true) for (const t of ["Agent", "Task", "Workflow"]) tools.add(t)
   for (const t of disable?.tools ?? []) tools.add(t)
   return [...tools]
 }
@@ -198,7 +198,7 @@ const runHook = (run: RunHook, hook: () => Effect.Effect<Option.Option<string>>,
   run(
     Effect.suspend(hook).pipe(
       Effect.map((text) => (Option.isSome(text) && text.value !== "" ? text.value : undefined)),
-      Effect.catchCause(() => Effect.succeed(undefined)),
+      Effect.catchCause(() => Effect.undefined),
     ),
     { signal },
   ).catch(() => undefined)
@@ -233,7 +233,11 @@ export const toolResponseText = (response: unknown): string => {
   if (typeof response === "object" && response !== null) {
     const r = response as Record<string, unknown>
     if (typeof r.stdout === "string" || typeof r.stderr === "string") {
-      return [r.stdout, r.stderr].filter((x): x is string => typeof x === "string" && x !== "").join("\n")
+      return pipe(
+        [r.stdout, r.stderr],
+        Arr.filter((x): x is string => typeof x === "string" && x !== ""),
+        Arr.join("\n"),
+      )
     }
     if ("content" in r) return flattenToolContent(r.content)
   }
@@ -363,7 +367,7 @@ export const buildOptions = (
     env: buildEnv(hostEnv, { ...config.env, ...run.env }, run.mcp === undefined),
     ...(run.mcp !== undefined
       ? { hooks: { ...hooks, PreToolUse: [...mcpHooks(run.mcp), ...(hooks?.PreToolUse ?? [])] } }
-      : hooks !== undefined && { hooks }),
+      : hooks !== undefined ? { hooks } : {}),
     ...(run.resume !== undefined ? { resume: run.resume } : { sessionId }),
     ...(model !== undefined && { model }),
     ...(run.effort !== undefined && { effort: toEffortLevel(run.effort) }),
@@ -393,13 +397,16 @@ export const buildOptions = (
 
 /** `RunSettings.mcpServers` in the SDK's shape (the same fields, as mutable arrays). */
 const toSdkServers = (servers: NonNullable<RunOptions["mcpServers"]>): Record<string, McpServerConfig> =>
-  Object.fromEntries(
-    Object.entries(servers).map(([name, s]): [string, McpServerConfig] => [
+  pipe(
+    servers,
+    Record.toEntries,
+    Arr.map(([name, s]): [string, McpServerConfig] => [
       name,
       s.type === "http"
         ? { type: "http", url: s.url, ...(s.headers !== undefined && { headers: { ...s.headers } }) }
         : { type: "stdio", command: s.command, ...(s.args !== undefined && { args: [...s.args] }), ...(s.env !== undefined && { env: { ...s.env } }) },
     ]),
+    Record.fromEntries,
   )
 
 /**
@@ -445,8 +452,8 @@ export const location = (
  * @internal
  */
 export const sessionNotFound = (text: string, sessionId: SessionId): SessionNotFound | undefined =>
-  text.includes("No conversation found with session ID")
-    ? new SessionNotFound({ message: text, sessionId })
+  Str.includes("No conversation found with session ID")(text)
+    ? SessionNotFound.make({ message: text, sessionId })
     : undefined
 
 // ---------------------------------------------------------------------------
@@ -454,8 +461,8 @@ export const sessionNotFound = (text: string, sessionId: SessionId): SessionNotF
 // ---------------------------------------------------------------------------
 
 const firstLine = (text: string, max = 200): string => {
-  const line = text.trim().split("\n")[0] ?? ""
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line
+  const line = pipe(text, Str.trim, Str.split("\n"))[0] ?? ""
+  return line.length > max ? `${Str.slice(0, max - 1)(line)}…` : line
 }
 
 /**
@@ -505,14 +512,16 @@ export const toolSummary = (name: string, input: unknown): string => {
  */
 export const flattenToolContent = (content: unknown): string => {
   if (typeof content === "string") return content
-  if (!Array.isArray(content)) return content === undefined || content === null ? "" : JSON.stringify(content)
-  return content
-    .map((block: unknown) => {
+  if (!Arr.isArray(content)) return content === undefined || content === null ? "" : JSON.stringify(content)
+  return pipe(
+    content,
+    Arr.map((block) => {
       const b = (typeof block === "object" && block !== null ? block : {}) as Record<string, unknown>
       if (b.type === "text" && typeof b.text === "string") return b.text
       return `[${typeof b.type === "string" ? b.type : "content"}]`
-    })
-    .join("\n")
+    }),
+    Arr.join("\n"),
+  )
 }
 
 /**
@@ -527,7 +536,7 @@ const secondsToDateTime = (seconds: unknown): DateTime.Utc | null =>
   typeof seconds === "number" && Number.isFinite(seconds) ? DateTime.makeUnsafe(seconds * 1000) : null
 
 /** A display name's family, e.g. `Fable` → `fable`, `Opus 5` → `opus`. */
-const modelFamily = (displayName: string): string => displayName.trim().split(/\s+/)[0].toLowerCase()
+const modelFamily = (displayName: string): string => pipe(displayName, Str.trim, Str.split(/\s+/), Arr.headNonEmpty, Str.toLowerCase)
 
 /**
  * The model a window label caps: `seven_day_opus` → `opus`, `model_scoped:Fable` → `fable`; none for account-wide windows.
@@ -535,10 +544,18 @@ const modelFamily = (displayName: string): string => displayName.trim().split(/\
  * @internal
  */
 export const modelOfLabel = (label: string): Option.Option<string> => {
-  if (label.startsWith("model_scoped:")) return Option.some(modelFamily(label.slice("model_scoped:".length)))
+  if (Str.startsWith("model_scoped:")(label)) return Option.some(modelFamily(Str.slice("model_scoped:".length)(label)))
   const perModel = /^seven_day_(opus|sonnet|haiku|fable)$/.exec(label)
   return perModel !== null ? Option.some(perModel[1]) : Option.none()
 }
+
+const limitWindow = (label: string, w: { readonly utilization?: unknown; readonly resetsAt?: unknown }) => ({
+  window: normalizeWindow(label),
+  label,
+  usedPercent: typeof w.utilization === "number" ? Math.round(w.utilization * 10000) / 100 : null,
+  resetsAt: secondsToDateTime(w.resetsAt),
+  model: modelOfLabel(label),
+})
 
 /**
  * Windows from a `rate_limit_info`. Prefers the undocumented `unifiedWindows`
@@ -549,19 +566,14 @@ export const modelOfLabel = (label: string): Option.Option<string> => {
  */
 export const limitWindows = (info: SDKRateLimitInfo): Array<LimitWindowStatus> => {
   const unified = (info as { readonly unifiedWindows?: unknown }).unifiedWindows
-  const window = (label: string, w: { readonly utilization?: unknown; readonly resetsAt?: unknown }) => ({
-    window: normalizeWindow(label),
-    label,
-    usedPercent: typeof w.utilization === "number" ? Math.round(w.utilization * 10000) / 100 : null,
-    resetsAt: secondsToDateTime(w.resetsAt),
-    model: modelOfLabel(label),
-  })
   if (typeof unified === "object" && unified !== null) {
-    return Object.entries(unified as Record<string, unknown>).flatMap(([label, w]) =>
-      typeof w === "object" && w !== null ? [window(label, w)] : [],
+    return pipe(
+      unified as Record<string, unknown>,
+      Record.toEntries,
+      Arr.flatMap(([label, w]) => (typeof w === "object" && w !== null ? [limitWindow(label, w)] : [])),
     )
   }
-  return info.rateLimitType !== undefined ? [window(info.rateLimitType, info)] : []
+  return info.rateLimitType !== undefined ? [limitWindow(info.rateLimitType, info)] : []
 }
 
 const isHeartbeat = (frame: { readonly type: string; readonly subtype?: unknown }) =>
@@ -579,8 +591,8 @@ export const frameEvents = (frame: ClaudeSdk.Frame, turnId: TurnId | null): Arra
   const raw = frame
   switch (frame.type) {
     case "assistant": {
-      const content = Array.isArray(frame.message?.content) ? frame.message.content : []
-      const events = content.flatMap((block): Array<AgentEvent> => {
+      const content = Arr.isArray(frame.message?.content) ? frame.message.content : []
+      const events = Arr.flatMap(content, (block): Array<AgentEvent> => {
         if (block.type === "text") return [{ _tag: "Text", turnId, text: block.text, raw }]
         if (block.type === "tool_use") {
           return [
@@ -601,8 +613,8 @@ export const frameEvents = (frame: ClaudeSdk.Frame, turnId: TurnId | null): Arra
     }
     case "user": {
       const content = frame.message?.content
-      const events = Array.isArray(content)
-        ? content.flatMap((block): Array<AgentEvent> =>
+      const events = Arr.isArray(content)
+        ? Arr.flatMap(content, (block): Array<AgentEvent> =>
             block.type === "tool_result"
               ? [
                   {
@@ -692,7 +704,7 @@ export interface OutcomeInput {
 }
 
 const stalledError = (stall: Stall, killed: boolean) =>
-  new Stalled({
+  Stalled.make({
     message: `no events for ${(stall.idleMs / 1000).toFixed(1)}s${stall.inTool ? " while a tool was running" : ""}; ${
       killed ? "Claude Code did not stop after an interrupt and was killed" : "the turn was interrupted"
     }`,
@@ -714,7 +726,7 @@ export const overageAvailable = (info: SDKRateLimitInfo): boolean | null => {
 
 const resultMessage = (result: SDKResultMessage): string => {
   if (result.subtype === "success") return result.result ?? ""
-  return Array.isArray(result.errors) && result.errors.length > 0 ? result.errors.join("; ") : result.subtype
+  return Arr.isArray(result.errors) && result.errors.length > 0 ? Arr.join(result.errors, "; ") : result.subtype
 }
 
 /**
@@ -729,18 +741,18 @@ export const classifyOutcome = (input: OutcomeInput): TurnOutcome => {
     // We killed it ourselves after a stall: that is the turn's story, not the kill.
     if (stall !== null) return stalledError(stall, true)
     const p = input.processError ?? { message: "Claude Code exited mid-turn", signal: null, exitCode: null }
-    return new ProcessKilled({ message: p.message, signal: p.signal, exitCode: p.exitCode })
+    return ProcessKilled.make({ message: p.message, signal: p.signal, exitCode: p.exitCode })
   }
   const ok = result.subtype === "success" && !result.is_error
   if (stall !== null && !ok) return stalledError(stall, false)
   // An interrupted turn ends `error_during_execution` / `aborted_streaming` with diagnostics in
   // `errors`: classify by the fact that we asked for it, not by the text.
-  if (input.interruptRequested && !ok) return new Interrupted({ message: "interrupted" })
+  if (input.interruptRequested && !ok) return Interrupted.make({ message: "interrupted" })
   if (ok) return { _tag: "Succeeded", turnId, finalText: result.result ?? "" }
 
   const message = resultMessage(result)
   if (result.subtype === "error_max_budget_usd") {
-    return new SpendCapReached({
+    return SpendCapReached.make({
       message,
       capUsd: input.capUsd,
       spentUsd: result.total_cost_usd,
@@ -749,19 +761,19 @@ export const classifyOutcome = (input: OutcomeInput): TurnOutcome => {
   }
   const rl = input.rateLimit
   if (rl !== null && rl.status === "rejected") {
-    return new UsageLimited({
+    return UsageLimited.make({
       message,
       window: normalizeWindow(rl.rateLimitType ?? "other"),
       resetsAt: secondsToDateTime(rl.resetsAt),
       overageAvailable: overageAvailable(rl),
     })
   }
-  if (input.assistantError === "authentication_failed") return new AuthFailed({ message })
-  if (result.terminal_reason === "prompt_too_long") return new ContextExhausted({ message })
+  if (input.assistantError === "authentication_failed") return AuthFailed.make({ message })
+  if (result.terminal_reason === "prompt_too_long") return ContextExhausted.make({ message })
   if (input.assistantError === "overloaded" || input.assistantError === "rate_limit") {
-    return new Throttled({ message, retriesLeft: 0 })
+    return Throttled.make({ message, retriesLeft: 0 })
   }
-  return new AgentFailed({
+  return AgentFailed.make({
     message,
     kind: result.terminal_reason ?? (result.subtype === "success" ? input.assistantError : null) ?? result.subtype,
   })
@@ -914,7 +926,7 @@ export const step = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame): St
     return { ...next, state: { ...next.state, held: [] }, events: [...next.events, ...state.held] }
   }
   // Not started yet: hold, unless the turn just ended without an init (a startup failure).
-  if (next.events.some((e) => e._tag === "TurnEnded")) {
+  if (Arr.some(next.events, (e) => e._tag === "TurnEnded")) {
     return { ...next, state: { ...next.state, held: [] }, events: [...state.held, ...next.events] }
   }
   return { ...next, state: { ...next.state, held: [...state.held, ...next.events] }, events: [] }
@@ -1096,14 +1108,15 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
   if (run.resume !== undefined && config.checkResume !== false) {
     const exists = yield* sdk.sessionExists({ sessionId: run.resume, cwd: run.cwd, transcript })
     if (!exists) {
-      return yield* new SessionNotFound({ message: `No Claude Code session ${run.resume} for ${run.cwd}`, sessionId: run.resume })
+      return yield* SessionNotFound.make({ message: `No Claude Code session ${run.resume} for ${run.cwd}`, sessionId: run.resume })
     }
   }
 
   const wrap = yield* Launcher.prepare({ provider, cwd: run.cwd })
   // Hooks run on the SDK's promises, but in this session's context (logger, tracer, services);
   // not as children of this `open` span, which is long over by the time a hook runs.
-  const runHookEffect: RunHook = Effect.runPromiseWith(Context.omit(Tracer.ParentSpan)(yield* Effect.context()))
+  const context = yield* Effect.context()
+  const runHookEffect: RunHook = Effect.runPromiseWith(Context.omit(Tracer.ParentSpan)(context))
   const query = yield* sdk
     .open(buildOptions(run, config, sessionId, Env.host(), runHookEffect), { wrap })
     .pipe(Effect.mapError((e) => sessionNotFound(e.message, sessionId) ?? fromSdkError(e)))
@@ -1172,8 +1185,8 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
       onFailure: (cause) => {
         const failed = Cause.findErrorOption(cause)
         if (Option.isSome(failed)) return finish({ _tag: "Died", error: failed.value })
-        const defect = cause.reasons.find(Cause.isDieReason)
-        return finish(defect !== undefined ? { _tag: "Defect", cause: defect.defect } : { _tag: "Closed" })
+        const defect = Arr.findFirst(cause.reasons, Cause.isDieReason)
+        return finish(Option.isSome(defect) ? { _tag: "Defect", cause: defect.value.defect } : { _tag: "Closed" })
       },
     }),
     Effect.onInterrupt(() => finish({ _tag: "Closed" })),
@@ -1234,7 +1247,7 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
     const id = yield* Effect.suspend(() => submit(input, priority()))
     const outcome = yield* turns.landing(id).pipe(Effect.flatMap(turns.outcome))
     if (outcome._tag === "Succeeded") return outcome satisfies TurnSucceeded
-    return yield* Effect.fail(outcome)
+    return yield* outcome
   })
 
   const steer = Effect.fn("ClaudeAgent.steer")(function* (input: Input) {
@@ -1258,7 +1271,7 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
   }).pipe(
     Effect.andThen(query.endInput),
     Effect.andThen(Fiber.await(consumer)),
-    Effect.andThen(Effect.suspend(() => (closed?.error ? Effect.fail(closed.error) : Effect.void))),
+    Effect.andThen(Effect.suspend(() => (closed !== null && closed.error !== null ? Effect.fail(closed.error) : Effect.void))),
     Effect.withSpan("ClaudeAgent.end"),
   )
 
@@ -1299,7 +1312,7 @@ export const signedIn = (account: AccountInfo): boolean =>
   isSet(account.tokenSource)
 
 const isoToDateTime = (iso: unknown): DateTime.Utc | null =>
-  typeof iso === "string" ? Option.getOrNull(Option.map(DateTime.make(iso), DateTime.toUtc)) : null
+  typeof iso === "string" ? DateTime.make(iso).pipe(Option.map(DateTime.toUtc), Option.getOrNull) : null
 
 const percent = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null)
 
@@ -1317,8 +1330,8 @@ export const usageWindows = (rateLimits: unknown): Array<LimitWindowStatus> => {
   if (typeof rateLimits !== "object" || rateLimits === null) return []
   const r = rateLimits as Record<string, unknown>
   const windows: Array<LimitWindowStatus> = []
-  for (const [label, value] of Object.entries(r)) {
-    if (label === "extra_usage" || typeof value !== "object" || value === null || Array.isArray(value)) continue
+  for (const [label, value] of Record.toEntries(r)) {
+    if (label === "extra_usage" || typeof value !== "object" || value === null || Arr.isArray(value)) continue
     const w = value as Record<string, unknown>
     if (!("utilization" in w) || !("resets_at" in w)) continue
     windows.push({
@@ -1329,7 +1342,7 @@ export const usageWindows = (rateLimits: unknown): Array<LimitWindowStatus> => {
       model: modelOfLabel(label),
     })
   }
-  if (Array.isArray(r.model_scoped)) {
+  if (Arr.isArray(r.model_scoped)) {
     for (const value of r.model_scoped as ReadonlyArray<Record<string, unknown>>) {
       if (typeof value?.display_name !== "string") continue
       windows.push({
@@ -1341,7 +1354,7 @@ export const usageWindows = (rateLimits: unknown): Array<LimitWindowStatus> => {
       })
     }
   }
-  if (windows.length === 0 && Array.isArray(r.limits)) {
+  if (windows.length === 0 && Arr.isArray(r.limits)) {
     for (const value of r.limits as ReadonlyArray<Record<string, unknown>>) {
       if (typeof value?.kind !== "string") continue
       const model = (value.scope as { model?: { display_name?: unknown } } | null | undefined)?.model?.display_name
@@ -1375,12 +1388,12 @@ export const accountStatus = (snapshot: ClaudeSdk.StatusSnapshot, checkedAt: Dat
   const spendReached = extra?.spend_limit_reached === true
   const overage = extra?.is_enabled === true && !spendReached
   // A full per-model window stops only that model, so it doesn't make the account unusable.
-  const accountWide = windows.filter((w) => Option.isNone(w.model))
+  const accountWide = Arr.filter(windows, (w) => Option.isNone(w.model))
   const reason: AccountStatus["reason"] = !signedIn(snapshot.account)
     ? "unauthenticated"
-    : accountWide.some((w) => (w.usedPercent ?? 0) >= 100) && !overage
+    : Arr.some(accountWide, (w) => (w.usedPercent ?? 0) >= 100) && !overage
       ? "usage_limited"
-      : spendReached && !accountWide.some((w) => w.usedPercent !== null)
+      : spendReached && !Arr.some(accountWide, (w) => w.usedPercent !== null)
         ? "spend_limited"
         : null
   const plan = usage?.subscription_type ?? snapshot.account.subscriptionType ?? null
@@ -1397,10 +1410,14 @@ const interruptMarker = /^\[Request interrupted by user/
 /** A real prompt's text: string content, or blocks with no `tool_result` (images count, as no text). */
 const promptText = (content: unknown): string | null => {
   if (typeof content === "string") return content
-  if (!Array.isArray(content) || content.length === 0) return null
+  if (!Arr.isArray(content) || content.length === 0) return null
   const blocks = content as ReadonlyArray<{ readonly type?: unknown; readonly text?: unknown }>
-  if (blocks.some((b) => b?.type === "tool_result")) return null
-  return blocks.flatMap((b) => (b?.type === "text" && typeof b.text === "string" ? [b.text] : [])).join("\n")
+  if (Arr.some(blocks, (b) => b?.type === "tool_result")) return null
+  return pipe(
+    blocks,
+    Arr.flatMap((b) => (b?.type === "text" && typeof b.text === "string" ? [b.text] : [])),
+    Arr.join("\n"),
+  )
 }
 
 /** Output the CLI records for a local command (`/compact`, ...); not a prompt. */
@@ -1411,7 +1428,7 @@ const localCommand = (text: string): string => {
   const name = /<command-name>([^<]*)<\/command-name>/.exec(text)?.[1]
   if (name === undefined) return text
   const args = /<command-args>([^<]*)<\/command-args>/.exec(text)?.[1] ?? ""
-  return `${name} ${args}`.trim()
+  return Str.trim(`${name} ${args}`)
 }
 
 const historyTags: ReadonlySet<AgentEvent["_tag"]> = new Set(["Text", "ToolCall", "ToolResult", "Compacted"])
@@ -1446,12 +1463,12 @@ export const historyEvents = (messages: ReadonlyArray<SessionMessage>): Array<Ag
     }
     if (m.type === "user" && m.parent_tool_use_id === null && !meta) {
       const content = promptText(message.content)
-      if (content !== null && localCommandOutput.test(content.trim())) continue
+      if (content !== null && localCommandOutput.test(Str.trim(content))) continue
       const text = content === null ? null : localCommand(content)
       if (text !== null) {
-        if (interruptMarker.test(text.trim())) {
+        if (interruptMarker.test(Str.trim(text))) {
           if (turnId !== null) {
-            events.push({ _tag: "TurnEnded", turnId, outcome: new Interrupted({ message: text.trim() }), usage: null, cost: null, raw })
+            events.push({ _tag: "TurnEnded", turnId, outcome: Interrupted.make({ message: Str.trim(text) }), usage: null, cost: null, raw })
             turnId = null
           }
           continue
@@ -1526,7 +1543,8 @@ export const layer = (
             const wrap = yield* Launcher.prepare({ provider, cwd })
             const config = { ...options, env: { ...options.env, ...statusOptions.env } }
             const snapshot = yield* timed("status", sdk.status(buildStatusOptions(config, cwd), { wrap }).pipe(Effect.mapError(fromSdkError)))
-            return accountStatus(snapshot, yield* DateTime.now)
+            const now = yield* DateTime.now
+            return accountStatus(snapshot, now)
           },
           Effect.scoped,
         ),
@@ -1534,7 +1552,7 @@ export const layer = (
           const transcript = yield* withFiles(location({ cwd }, sessionId, options))
           const history = yield* timed("history", sdk.history({ sessionId, cwd, transcript }).pipe(Effect.mapError(fromSdkError)))
           if (history === null) {
-            return yield* new SessionNotFound({ message: `No Claude Code session ${sessionId} for ${cwd}`, sessionId })
+            return yield* SessionNotFound.make({ message: `No Claude Code session ${sessionId} for ${cwd}`, sessionId })
           }
           return historyEvents(history.messages)
         }),

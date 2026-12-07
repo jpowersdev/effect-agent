@@ -6,7 +6,7 @@
  *
  * @since 0.1.0
  */
-import { DateTime, Option } from "effect"
+import { Array as Arr, DateTime, Option, Order, pipe, Record } from "effect"
 import type { AccountStatus } from "../Agent.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import { MessageId } from "../Message.ts"
@@ -40,7 +40,7 @@ import * as P from "./protocol.ts"
 export const errorKind = (info: P.CodexErrorInfo | null | undefined): string | null => {
   if (info === null || info === undefined) return null
   if (typeof info === "string") return info
-  const keys = Object.keys(info)
+  const keys = Record.keys(info)
   return keys.length > 0 ? keys[0] : null
 }
 
@@ -98,7 +98,7 @@ const resetsAtOf = (seconds: number | null | undefined) =>
  */
 export const parseRetry = (message: string): { attempt: number | null; maxAttempts: number | null } => {
   const m = /(\d+)\s*\/\s*(\d+)/.exec(message)
-  return m ? { attempt: Number(m[1]), maxAttempts: Number(m[2]) } : { attempt: null, maxAttempts: null }
+  return m !== null ? { attempt: Number(m[1]), maxAttempts: Number(m[2]) } : { attempt: null, maxAttempts: null }
 }
 
 // ---------------------------------------------------------------------------
@@ -151,6 +151,8 @@ export const limitWindows = (snapshot: P.RateLimitSnapshot): Array<LimitWindowSt
   return out
 }
 
+const mostUsedFirst: Order.Order<P.RateLimitWindow> = Order.mapInput(Order.flip(Order.Number), (w) => w.usedPercent)
+
 /**
  * The exhausted window for a `usageLimitExceeded` turn, from
  * `account/rateLimits/read`: the window at >= 100%, else the most used one.
@@ -169,13 +171,15 @@ export const usageLimitDetails = (
 ): Pick<UsageLimited, "window" | "resetsAt" | "overageAvailable"> => {
   if (limits === null) return { window: "other", resetsAt: null, overageAvailable: null }
   const snapshot = limits.rateLimitsByLimitId?.["codex"] ?? limits.rateLimits
-  const windows = [snapshot.primary, snapshot.secondary].filter((w): w is P.RateLimitWindow => w !== null && w !== undefined)
-  const exhausted =
-    windows.find((w) => w.usedPercent >= 100) ?? [...windows].sort((a, b) => b.usedPercent - a.usedPercent)[0]
+  const windows = Arr.filter([snapshot.primary, snapshot.secondary], (w): w is P.RateLimitWindow => w !== null && w !== undefined)
+  const exhausted = pipe(
+    Arr.findFirst(windows, (w) => w.usedPercent >= 100),
+    Option.orElse(() => Arr.head(Arr.sort(windows, mostUsedFirst))),
+  )
   const credits = snapshot.credits
   return {
-    window: exhausted ? limitWindowOf(exhausted.windowDurationMins) : "other",
-    resetsAt: exhausted ? resetsAtOf(exhausted.resetsAt) : null,
+    window: Option.isSome(exhausted) ? limitWindowOf(exhausted.value.windowDurationMins) : "other",
+    resetsAt: Option.isSome(exhausted) ? resetsAtOf(exhausted.value.resetsAt) : null,
     overageAvailable: credits === null || credits === undefined ? null : credits.unlimited || credits.hasCredits,
   }
 }
@@ -214,7 +218,7 @@ export interface OutcomeContext {
  * @category outcomes
  */
 export const stalledFailure = (stall: { readonly idleMs: number; readonly inTool: boolean }): Stalled =>
-  new Stalled({
+  Stalled.make({
     message: `no events for ${(stall.idleMs / 1000).toFixed(1)}s${stall.inTool ? " while a tool call was running" : ""}; the watchdog stopped the turn`,
     idleMs: stall.idleMs,
     inTool: stall.inTool,
@@ -240,7 +244,7 @@ export const classifyOutcome = (turn: P.Turn, ctx: OutcomeContext): TurnOutcome 
   if (ctx.stalled != null && turn.status !== "completed") return stalledFailure(ctx.stalled)
   if (ctx.processExit !== null) {
     const { exitCode, signal } = ctx.processExit
-    return new ProcessKilled({
+    return ProcessKilled.make({
       message: `codex app-server exited (${signal ?? `code ${exitCode}`})`,
       signal,
       exitCode,
@@ -249,14 +253,14 @@ export const classifyOutcome = (turn: P.Turn, ctx: OutcomeContext): TurnOutcome 
   if (turn.status === "completed") return { _tag: "Succeeded", turnId, finalText: ctx.finalText }
   if (turn.status === "interrupted") {
     if (ctx.spendCap !== null) {
-      return new SpendCapReached({
+      return SpendCapReached.make({
         message: `estimated spend $${ctx.spendCap.spentUsd.toFixed(4)} reached the cap of $${ctx.spendCap.capUsd}`,
         capUsd: ctx.spendCap.capUsd,
         spentUsd: ctx.spendCap.spentUsd,
         estimated: true,
       })
     }
-    return new Interrupted({ message: ctx.interruptRequested ? "interrupted" : "interrupted by codex app-server" })
+    return Interrupted.make({ message: ctx.interruptRequested ? "interrupted" : "interrupted by codex app-server" })
   }
   const error = turn.error
   const message = error?.message ?? `turn ${turn.status}`
@@ -264,16 +268,16 @@ export const classifyOutcome = (turn: P.Turn, ctx: OutcomeContext): TurnOutcome 
   // Typed so each case must be a kind protocol.ts names.
   switch (kind as P.CodexErrorKind | null) {
     case "usageLimitExceeded":
-      return new UsageLimited({ message, ...usageLimitDetails(ctx.rateLimits) })
+      return UsageLimited.make({ message, ...usageLimitDetails(ctx.rateLimits) })
     case "unauthorized":
-      return new AuthFailed({ message })
+      return AuthFailed.make({ message })
     case "contextWindowExceeded":
-      return new ContextExhausted({ message })
+      return ContextExhausted.make({ message })
     case "sessionBudgetExceeded":
-      return new SpendCapReached({ message, capUsd: ctx.capUsd ?? 0, spentUsd: null, estimated: false })
+      return SpendCapReached.make({ message, capUsd: ctx.capUsd ?? 0, spentUsd: null, estimated: false })
   }
-  if (kind !== null && throttleKinds.has(kind)) return new Throttled({ message, retriesLeft: 0 })
-  return new AgentFailed({ message, kind })
+  if (kind !== null && throttleKinds.has(kind)) return Throttled.make({ message, retriesLeft: 0 })
+  return AgentFailed.make({ message, kind })
 }
 
 // ---------------------------------------------------------------------------
@@ -303,17 +307,17 @@ export const toolCallOf = (item: P.ThreadItem): ToolCallInfo | null => {
   if (P.isItem(item, "commandExecution")) {
     const actions = item.commandActions ?? []
     // `command` is wrapped in the login shell (`zsh -lc '...'`); the parsed actions are what the model wrote.
-    const summary = actions.length > 0 ? actions.map((a) => a.command).join(" | ") : item.command
+    const summary = actions.length > 0 ? pipe(actions, Arr.map((a) => a.command), Arr.join(" | ")) : item.command
     return { name: "shell", summary, input: { command: item.command, cwd: item.cwd } }
   }
   if (P.isItem(item, "fileChange")) {
-    return { name: "apply_patch", summary: (item.changes ?? []).map((c) => c.path).join(", "), input: { changes: item.changes } }
+    return { name: "apply_patch", summary: pipe(item.changes ?? [], Arr.map((c) => c.path), Arr.join(", ")), input: { changes: item.changes } }
   }
   if (P.isItem(item, "mcpToolCall")) {
     return { name: `mcp__${item.server}__${item.tool}`, summary: `${item.server}.${item.tool}`, input: item.arguments }
   }
   if (P.isItem(item, "dynamicToolCall")) {
-    const name = item.namespace ? `${item.namespace}.${item.tool}` : item.tool
+    const name = item.namespace != null && item.namespace !== "" ? `${item.namespace}.${item.tool}` : item.tool
     return { name, summary: name, input: item.arguments }
   }
   if (P.isItem(item, "webSearch")) return { name: "web_search", summary: item.query ?? "", input: { query: item.query, action: item.action } }
@@ -327,7 +331,7 @@ const textOf = (c: unknown): string | undefined =>
   typeof c === "object" && c !== null && typeof (c as { text?: unknown }).text === "string" ? (c as { text: string }).text : undefined
 
 const textOfContent = (content: ReadonlyArray<unknown> | null | undefined): string =>
-  (content ?? []).map((c) => textOf(c) ?? JSON.stringify(c)).join("\n")
+  pipe(content ?? [], Arr.map((c) => textOf(c) ?? JSON.stringify(c)), Arr.join("\n"))
 
 /**
  * The result of a tool-call item, or null if it isn't a tool call.
@@ -345,7 +349,7 @@ export const toolResultOf = (item: P.ThreadItem): { readonly isError: boolean; r
   if (P.isItem(item, "fileChange")) {
     return {
       isError: item.status === "failed" || item.status === "declined",
-      output: (item.changes ?? []).map((c) => c.diff ?? c.path).join("\n"),
+      output: pipe(item.changes ?? [], Arr.map((c) => c.diff ?? c.path), Arr.join("\n")),
     }
   }
   if (P.isItem(item, "mcpToolCall")) {
@@ -357,7 +361,7 @@ export const toolResultOf = (item: P.ThreadItem): { readonly isError: boolean; r
   if (P.isItem(item, "dynamicToolCall")) {
     return { isError: item.status === "failed" || item.success === false, output: textOfContent(item.contentItems) }
   }
-  if (P.isItem(item, "webSearch")) return { isError: false, output: item.results ? JSON.stringify(item.results) : "" }
+  if (P.isItem(item, "webSearch")) return { isError: false, output: item.results != null ? JSON.stringify(item.results) : "" }
   if (P.isItem(item, "collabAgentToolCall")) return { isError: item.status === "failed", output: item.status ?? "" }
   return null
 }
@@ -506,16 +510,18 @@ export const accountStatus = (
   const others =
     limits === null
       ? []
-      : Object.entries(limits.rateLimitsByLimitId ?? {}).flatMap(([id, snapshot]) =>
-          snapshot === undefined || id === "codex" || id === main?.limitId ? [] : [snapshot],
+      : pipe(
+          limits.rateLimitsByLimitId ?? {},
+          Record.toEntries,
+          Arr.flatMap(([id, snapshot]) => (snapshot === undefined || id === "codex" || id === main?.limitId ? [] : [snapshot])),
         )
-  const windows = [...(main === null ? [] : limitWindows(main)), ...others.flatMap(limitWindows)]
-  const mainWindows = [main?.primary, main?.secondary].filter((w): w is P.RateLimitWindow => w != null)
+  const windows = [...(main === null ? [] : limitWindows(main)), ...Arr.flatMap(others, limitWindows)]
+  const mainWindows = Arr.filter([main?.primary, main?.secondary], (w): w is P.RateLimitWindow => w != null)
   const signedIn = account.account !== null || !account.requiresOpenaiAuth
   const usageLimited =
     main !== null &&
     ((main.rateLimitReachedType ?? null) !== null ||
-      mainWindows.some((w) => w.usedPercent >= 100) ||
+      Arr.some(mainWindows, (w) => w.usedPercent >= 100) ||
       limits?.ordinaryUsageAllowed === false)
   const spendLimited = main?.spendControlReached === true
   const reason: AccountStatus["reason"] = !signedIn
@@ -541,12 +547,14 @@ export const accountStatus = (
 // ---------------------------------------------------------------------------
 
 const userText = (content: ReadonlyArray<unknown>): string =>
-  content
-    .flatMap((c) => {
+  pipe(
+    content,
+    Arr.flatMap((c) => {
       const text = textOf(c)
       return typeof c === "object" && c !== null && (c as { type?: unknown }).type === "text" && text !== undefined ? [text] : []
-    })
-    .join("\n")
+    }),
+    Arr.join("\n"),
+  )
 
 /**
  * Stored turns -> `TurnStarted`, then each turn's user messages, assistant

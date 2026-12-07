@@ -25,7 +25,7 @@ import * as TurnTracker from "./turnTracker.ts"
 export const agentError =
   (provider: string) =>
   (message: string, cause?: unknown): AgentError =>
-    new AgentError({ message, provider, ...(cause !== undefined && { cause }) })
+    AgentError.make({ message, provider, ...(cause !== undefined && { cause }) })
 
 /**
  * The `cause` of the `AgentError` from an `open` that failed, before starting
@@ -43,7 +43,7 @@ export class HooksNotRun extends Error {}
 export const sessionClosed =
   (provider: string) =>
   (message: string): SessionClosed =>
-    new SessionClosed({ message, provider })
+    SessionClosed.make({ message, provider })
 
 /**
  * A fresh client-side `MessageId`.

@@ -25,7 +25,7 @@
  *
  * @since 0.1.0
  */
-import { Cause, Clock, type Context, Deferred, Duration, Effect, Exit, FileSystem, Layer, Option, Path, Queue, Scope, Stream } from "effect"
+import { Array as Arr, Cause, Clock, type Context, Deferred, Duration, Effect, Exit, FileSystem, Layer, Option, Path, pipe, Queue, Record, Scope, Stream } from "effect"
 import { type AccountStatus, Agent, type Capabilities, type Effort, type RunOptions } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
@@ -245,9 +245,9 @@ export const mcpResourceTools: ReadonlyArray<string> = ["list_mcp_resources", "l
  */
 export const refusedTools = (options: RunOptions): ReadonlyArray<string> => [
   ...new Set([
-    ...(options.disable?.tools ?? []).filter((name) => toolSwitches[name] === undefined),
-    ...(options.disable?.askUser ? askUserTools : []),
-    ...(options.disable?.subagents ? subagentTools : []),
+    ...Arr.filter(options.disable?.tools ?? [], (name) => toolSwitches[name] === undefined),
+    ...(options.disable?.askUser === true ? askUserTools : []),
+    ...(options.disable?.subagents === true ? subagentTools : []),
     ...(options.mcp !== undefined ? mcpResourceTools : []),
   ]),
 ]
@@ -257,8 +257,10 @@ export const refusedTools = (options: RunOptions): ReadonlyArray<string> => [
  * approved where the sandbox says so (`CodexSandbox`).
  */
 const codexServers = (servers: NonNullable<RunOptions["mcpServers"]>, approve: boolean): Record<string, P.JsonValue> =>
-  Object.fromEntries(
-    Object.entries(servers).map(([name, s]): [string, P.JsonValue] => [
+  pipe(
+    servers,
+    Record.toEntries,
+    Arr.map(([name, s]): [string, P.JsonValue] => [
       name,
       {
         ...(s.type === "http"
@@ -267,6 +269,7 @@ const codexServers = (servers: NonNullable<RunOptions["mcpServers"]>, approve: b
         ...(approve && { default_tools_approval_mode: "approve" }),
       },
     ]),
+    Record.fromEntries,
   )
 
 /**
@@ -293,12 +296,13 @@ export const threadOverrides = (
     "features.apps": false,
     ...(options.effort !== undefined ? { model_reasoning_effort: codexEffort(options.effort) } : {}),
     // `request_user_input` is already refused in Default mode; this keeps it off if the default changes.
-    ...(options.disable?.askUser ? { "features.default_mode_request_user_input": false, "features.send_message_to_user_async": false } : {}),
+    ...(options.disable?.askUser === true ? { "features.default_mode_request_user_input": false, "features.send_message_to_user_async": false } : {}),
     // Removes the tools where Codex honors these. Where it doesn't (see `refusedTools`), the refusal hook enforces it.
-    ...(options.disable?.subagents ? { "features.multi_agent": false, "features.multi_agent_v2": false } : {}),
+    ...(options.disable?.subagents === true ? { "features.multi_agent": false, "features.multi_agent_v2": false } : {}),
     ...tools,
   }
-  const instructions = [options.appendSystemPrompt, options.disable?.askUser ? askUserNote : undefined, options.disable?.subagents ? subagentNote : undefined].filter(
+  const instructions = Arr.filter(
+    [options.appendSystemPrompt, options.disable?.askUser === true ? askUserNote : undefined, options.disable?.subagents === true ? subagentNote : undefined],
     (s): s is string => s !== undefined && s !== "",
   )
   return {
@@ -308,7 +312,7 @@ export const threadOverrides = (
     sandbox: sandbox.mode,
     config,
     // Appends to Codex's instructions; `baseInstructions` would replace them.
-    ...(instructions.length > 0 ? { developerInstructions: instructions.join("\n\n") } : {}),
+    ...(instructions.length > 0 ? { developerInstructions: Arr.join(instructions, "\n\n") } : {}),
   }
 }
 
@@ -514,7 +518,7 @@ export const addSteer = (state: State, seq: number, messageId: MessageId): State
  * @internal
  */
 export const removeSteer = (state: State, seq: number, messageId: MessageId): State =>
-  updateRun(state, seq, (run) => ({ ...run, unlanded: run.unlanded.filter((id) => id !== messageId) }))
+  updateRun(state, seq, (run) => ({ ...run, unlanded: Arr.filter(run.unlanded, (id) => id !== messageId) }))
 
 /**
  * The caller interrupted the run.
@@ -618,7 +622,7 @@ export const step = (ctx: StepContext, state: State, msg: P.Incoming): Step => {
                 : run.unlanded[0]
           if (run === null || messageId === undefined || run.turnId === null) return other(state, msg)
           return {
-            state: { ...state, run: { ...run, unlanded: run.unlanded.filter((id) => id !== messageId) } },
+            state: { ...state, run: { ...run, unlanded: Arr.filter(run.unlanded, (id) => id !== messageId) } },
             events: [{ _tag: "MessageLanded", messageId, turnId: run.turnId, raw: msg }],
             commands: [],
           }
@@ -685,7 +689,7 @@ export const completeTurn = (
   const messages =
     run.agentMessages.length > 0
       ? run.agentMessages
-      : turn.items.flatMap((i) => (P.isItem(i, "agentMessage") ? [{ text: i.text ?? "", phase: i.phase ?? null }] : []))
+      : Arr.flatMap(turn.items, (i) => (P.isItem(i, "agentMessage") ? [{ text: i.text ?? "", phase: i.phase ?? null }] : []))
   const outcome = Events.classifyOutcome(turn, {
     interruptRequested: run.interruptRequested,
     spendCap: run.spendCap,
@@ -819,7 +823,7 @@ type Input =
 
 /** A request failed because the connection is gone (the transport's own error), not with app-server's answer. */
 const lostIn = (exit: Exit.Exit<unknown, CodexRpcError | AgentError>): boolean =>
-  Exit.isFailure(exit) && Option.exists(Cause.findErrorOption(exit.cause), (e) => e._tag === "AgentError")
+  Exit.isFailure(exit) && exit.cause.pipe(Cause.findErrorOption, Option.exists((e) => e._tag === "AgentError"))
 
 /**
  * The flags that make each set of hook flags run, kept for the layer where
@@ -836,15 +840,15 @@ const listHooks = (conn: Connection, cwd: string) =>
  * app-server, on a process of its own so that a recording holds just the
  * session's. A replayed connection runs no commands: nothing to trust.
  */
-const findHookFlags = (connect: (args: ReadonlyArray<string>) => Effect.Effect<Connection, AgentError, Scope.Scope>, cwd: string, plan: Hooks.Plan) =>
-  Effect.gen(function* () {
-    const list = (args: ReadonlyArray<string>) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const conn = yield* connect(args)
-          return conn.pid === null ? null : yield* listHooks(conn, cwd)
-        }),
-      )
+const findHookFlags = (connect: (args: ReadonlyArray<string>) => Effect.Effect<Connection, AgentError, Scope.Scope>, cwd: string, plan: Hooks.Plan) => {
+  const list = (args: ReadonlyArray<string>) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const conn = yield* connect(args)
+        return conn.pid === null ? null : yield* listHooks(conn, cwd)
+      }),
+    )
+  return Effect.gen(function* () {
     const listed = yield* list(plan.flags)
     if (listed === null) return { flags: [], lasting: true }
     const own = Hooks.ownHooks(plan, listed)
@@ -853,6 +857,7 @@ const findHookFlags = (connect: (args: ReadonlyArray<string>) => Effect.Effect<C
     if (all === null) return { flags: [], lasting: false }
     return { flags: [...Hooks.hooksOn, ...Hooks.stateFlags(Hooks.ownHooks(plan, all), Hooks.otherHooks(plan, all))], lasting: false }
   })
+}
 
 /** A connection that will run `plan`'s hooks. Skipped hooks would let refused tools run, so it fails without them. */
 const connectWithHooks = (connect: (args: ReadonlyArray<string>) => Effect.Effect<Connection, AgentError, Scope.Scope>, cwd: string, plan: Hooks.Plan, cache: TrustCache) =>
@@ -864,7 +869,7 @@ const connectWithHooks = (connect: (args: ReadonlyArray<string>) => Effect.Effec
             Effect.map((listed) => Hooks.notRunnable(plan, listed)),
             Effect.tapError(() => conn.close),
           )
-    const key = plan.flags.join("\0")
+    const key = Arr.join(plan.flags, "\0")
     const known = cache.get(key)
     if (known !== undefined) {
       const conn = yield* connect([...plan.flags, ...known])
@@ -882,6 +887,13 @@ const connectWithHooks = (connect: (args: ReadonlyArray<string>) => Effect.Effec
     }
     if (found.lasting) cache.set(key, found.flags)
     return conn
+  })
+
+const deathOf = (exit: ProcessExit) =>
+  ProcessKilled.make({
+    message: `codex app-server exited (${exit.signal ?? `code ${exit.exitCode}`})`,
+    signal: exit.signal,
+    exitCode: exit.exitCode,
   })
 
 const openSession = Effect.fn("CodexAgent.open")(function* (
@@ -926,7 +938,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
         Effect.catchTag("CodexRpcError", (e) =>
           Effect.fail(
             isSessionNotFoundError(e)
-              ? new SessionNotFound({ message: e.message, sessionId: options.resume! })
+              ? SessionNotFound.make({ message: e.message, sessionId: options.resume! })
               : agentError(`thread/resume failed: ${e.message}`, e),
           ),
         ),
@@ -1001,25 +1013,18 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
     })
   /** Run `self` in the session's scope, sending its result back to the actor. */
   const launch = <A>(self: Effect.Effect<A>, back?: (a: A) => Input) =>
-    Effect.asVoid(Effect.forkIn(back === undefined ? self : Effect.flatMap(self, (a) => tell(back(a))), scope))
+    (back === undefined ? self : Effect.flatMap(self, (a) => tell(back(a)))).pipe(Effect.forkIn(scope), Effect.asVoid)
 
   /** A request to app-server, under the request timeout: none if it timed out, else how it ended. */
   const send = <M extends P.ClientMethod>(method: M, params: P.ClientRequests[M]["params"]) =>
     conn.request(method, params).pipe(Effect.exit, Effect.timeoutOption(Session.requestTimeout))
 
   const capFailure = (spent: number) =>
-    new SpendCapReached({
+    SpendCapReached.make({
       message: `estimated spend $${spent.toFixed(4)} reached the cap of $${capUsd}`,
       capUsd: capUsd ?? null,
       spentUsd: spent,
       estimated: true,
-    })
-
-  const deathOf = (exit: ProcessExit) =>
-    new ProcessKilled({
-      message: `codex app-server exited (${exit.signal ?? `code ${exit.exitCode}`})`,
-      signal: exit.signal,
-      exitCode: exit.exitCode,
     })
 
   /** Why a call can't go in now; null if it can. `interrupt` still can while `end` waits. */
@@ -1034,6 +1039,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
       case "Open":
         return endRequested && !forInterrupt ? sessionClosed("session has ended") : null
     }
+    return life satisfies never
   }
 
   /** Settle the start of run `seq`'s message (the answer, or the turn's announcement, whichever is first). */
@@ -1048,7 +1054,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
   /** Every message still waiting to start (queued, or with its turn/start in flight) fails with `error`. */
   const failWaiting = (error: AgentError | SessionClosed | TurnFailure) => {
     for (const q of queue.splice(0)) Deferred.doneUnsafe(q.started, Exit.fail(error))
-    for (const seq of [...claimed.keys()]) settleStart(seq, Exit.fail(error))
+    for (const seq of Arr.fromIterable(claimed.keys())) settleStart(seq, Exit.fail(error))
   }
 
   /** The session gave up on app-server, or lost it: nothing more is started, and the transport's end finishes it. */
@@ -1090,7 +1096,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
           else lost = lostIn(read.value)
         }
       }
-      const processExit = needs.processExit ? Option.getOrNull(yield* conn.exit.pipe(Effect.timeoutOption(Duration.seconds(1)))) : null
+      const processExit = needs.processExit ? yield* conn.exit.pipe(Effect.timeoutOption(Duration.seconds(1)), Effect.map(Option.getOrNull)) : null
       return { _tag: "Completed", seq: run.seq, rateLimits, processExit, lost } satisfies Input
     })
 
@@ -1137,7 +1143,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
       if (run !== null && run.announced && run.turnId !== null) settleStart(run.seq, Exit.succeed(run.turnId))
       for (const c of result.commands) {
         if (c._tag === "Interrupt") {
-          yield* launch(Effect.asVoid(send("turn/interrupt", { threadId, turnId: c.turnId })))
+          yield* launch(send("turn/interrupt", { threadId, turnId: c.turnId }).pipe(Effect.asVoid))
         } else if (state.run !== null) {
           completing = { seq: state.run.seq, turn: c.turn, raw: c.raw }
           yield* launch(gatherCompletion(state.run, c), (input) => input)
@@ -1167,7 +1173,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
           yield* onFrame(input.msg)
           return yield* drive
         case "Completed":
-          if (completing?.seq !== input.seq) return
+          if (completing?.seq !== input.seq) return undefined
           if (input.lost) fail(null)
           yield* complete(input.rateLimits, input.processExit)
           return yield* drive
@@ -1177,10 +1183,10 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
             const turnId = answer.value.value.turn.id
             state = runStarted(state, seq, turnId)
             settleStart(seq, Exit.succeed(TurnId.make(turnId)))
-            return
+            return undefined
           }
           // `turn/started` already settled it: the turn ran (or runs), whatever this answer is.
-          if (!claimed.has(seq)) return
+          if (!claimed.has(seq)) return undefined
           state = runFailed(state, seq).state
           if (Option.isSome(answer) && Exit.isFailure(answer.value)) {
             const exit = answer.value
@@ -1225,7 +1231,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
             clientUserMessageId: input.messageId,
           })
           const token = {}
-          outstanding.set(token, (error) => Deferred.doneUnsafe(input.reply, Exit.succeed({ _tag: "Unavailable", error })))
+          outstanding.set(token, (e) => Deferred.doneUnsafe(input.reply, Exit.succeed({ _tag: "Unavailable", error: e })))
           return yield* launch(steering, (answer): Input => ({ ...input, _tag: "Steered", seq: run.seq, answer, token }))
         }
         case "Steered": {
@@ -1239,7 +1245,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
             return Deferred.doneUnsafe(reply, Exit.succeed({ _tag: "Failed", error: agentError(`turn/steer: no answer within ${Duration.format(Session.requestTimeout)}`) }))
           }
           const exit = answer.value
-          if (Exit.isSuccess(exit)) return
+          if (Exit.isSuccess(exit)) return undefined
           const failure = Cause.findErrorOption(exit.cause)
           // The turn ended first: this message starts the next turn, ahead of anything queued.
           if (Option.isSome(failure) && failure.value._tag === "CodexRpcError" && isStaleSteerError(failure.value)) {
@@ -1257,7 +1263,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
           state = markInterrupt(state, run.seq)
           const turnId = run.turnId
           const token = {}
-          outstanding.set(token, (error) => Deferred.doneUnsafe(input.reply, Exit.fail(error)))
+          outstanding.set(token, (e) => Deferred.doneUnsafe(input.reply, Exit.fail(e)))
           return yield* launch(send("turn/interrupt", { threadId, turnId }), (answer): Input => ({
             _tag: "Interrupted",
             turnId,
@@ -1284,7 +1290,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
           return Deferred.doneUnsafe(input.reply, Exit.succeed(marked.marked && life._tag === "Open"))
         }
         case "Kill":
-          if (life._tag !== "Open" && life._tag !== "Closing") return
+          if (life._tag !== "Open" && life._tag !== "Closing") return undefined
           life = { _tag: "Failing", reason: null }
           return yield* launch(conn.kill)
         case "End":
@@ -1293,23 +1299,23 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
               // Already a failure; with a reason, it is known now.
               if (life.reason !== null) return Deferred.doneUnsafe(input.reply, Exit.fail(agentError(`session is gone: ${life.reason}`)))
               endWaiters.push(input.reply)
-              return
+              return undefined
             case "Closing":
               endWaiters.push(input.reply)
-              return
+              return undefined
             case "Open":
               endRequested = true
               endWaiters.push(input.reply)
               return yield* drive
           }
-          return
+          return undefined
         case "Closed":
           if (life._tag === "Closing") return yield* finish(null)
-          return
+          return undefined
         case "TransportEnded": {
           // Our own close: app-server has exited, but the close still cleans up (stops what
           // it left running, flushes the recording). `Closed` ends the session once it has.
-          if (life._tag === "Closing") return
+          if (life._tag === "Closing") return undefined
           // A turn completing as app-server goes: it ends with what is known.
           if (completing !== null) yield* complete(null, input.exit)
           const death = (dead ??= deathOf(input.exit))
@@ -1321,6 +1327,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
           return yield* finish(agentError(`session is gone: ${reason ?? death.message}`), agentError(death.message))
         }
       }
+      return undefined
     })
 
   /** An input that arrived after the end: its caller is told the session is over. */
@@ -1339,6 +1346,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
       case "End":
         return Deferred.doneUnsafe(input.reply, life._tag === "Ended" && life.error !== null ? Exit.fail(life.error) : Exit.void)
     }
+    return undefined
   }
 
   // Closing the session's scope: the actor has been interrupted (waiting for an input) by now, so
@@ -1369,7 +1377,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
       return finish(failure, failure, waiting).pipe(
         Effect.andThen(
           Effect.sync(() => {
-            left.forEach(reject)
+            for (const input of left) reject(input)
             settleOutstanding()
           }),
         ),
@@ -1435,7 +1443,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
     const turnId = yield* Deferred.await(r.q.started)
     const outcome = yield* turns.outcome(turnId)
     if (outcome._tag === "Succeeded") return outcome satisfies TurnSucceeded
-    return yield* Effect.fail(outcome)
+    return yield* outcome
   })
 
   const steer = Effect.fn("CodexAgent.steer")(function* (input: string) {
@@ -1458,6 +1466,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
         return { _tag: "StartedNewTurn", messageId: r.q.messageId, turnId } satisfies SteerOutcome
       }
     }
+    return r satisfies never
   })
 
   const interrupt = Effect.gen(function* () {
@@ -1545,7 +1554,7 @@ export const readHistory = (
           Effect.catchTag("CodexRpcError", (e) =>
             Effect.fail(
               isSessionNotFoundError(e)
-                ? new SessionNotFound({ message: e.message, sessionId })
+                ? SessionNotFound.make({ message: e.message, sessionId })
                 : agentError(`thread/turns/list failed: ${e.message}`, e),
             ),
           ),
@@ -1595,12 +1604,15 @@ export const make = (options: CodexAgentOptions = {}) =>
       capabilities,
       open: (runOptions) =>
         // What a failed open acquired goes with it, not when the caller's scope closes.
-        Effect.flatMap(Effect.flatMap(Effect.scope, Scope.fork), (scope) =>
-          openSession(server, options, runOptions, trustCache).pipe(
-            Effect.provideService(FileSystem.FileSystem, fs),
-            Effect.provideService(Path.Path, paths),
-            Scope.provide(scope),
-            Effect.onError(() => Scope.close(scope, Exit.void)),
+        Effect.scope.pipe(
+          Effect.flatMap(Scope.fork),
+          Effect.flatMap((scope) =>
+            openSession(server, options, runOptions, trustCache).pipe(
+              Effect.provideService(FileSystem.FileSystem, fs),
+              Effect.provideService(Path.Path, paths),
+              Scope.provide(scope),
+              Effect.onError(() => Scope.close(scope, Exit.void)),
+            ),
           ),
         ),
       status: (statusOptions = {}) => readStatus(server, statusOptions.env),

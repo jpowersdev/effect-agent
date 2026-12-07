@@ -11,7 +11,7 @@
  *
  * @since 0.1.0
  */
-import { Context, Effect, Option, Schema, Scope } from "effect"
+import { Array as Arr, Context, Effect, Option, pipe, Schema, Scope, String as Str } from "effect"
 import type { AgentError } from "./AgentError.ts"
 import type { AgentEvent } from "./AgentEvent.ts"
 import { type AgentSession, SessionId, type SessionNotFound } from "./AgentSession.ts"
@@ -48,7 +48,7 @@ export const McpServer = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("stdio"),
     command: Schema.String,
-    args: Schema.optionalKey(Schema.Array(Schema.String)),
+    args: Schema.String.pipe(Schema.Array, Schema.optionalKey),
     env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   }),
 ])
@@ -85,7 +85,7 @@ export const RunSettings = Schema.Struct({
       /** Subagent tools (Claude `Agent`/`Task`, Codex multi-agent). */
       subagents: Schema.optionalKey(Schema.Boolean),
       /** Provider-native tool names. Removed where the provider can; on Codex, some are refused when called instead. */
-      tools: Schema.optionalKey(Schema.Array(Schema.String)),
+      tools: Schema.String.pipe(Schema.Array, Schema.optionalKey),
     }),
   ),
   /**
@@ -115,7 +115,7 @@ export const RunSettings = Schema.Struct({
       /** `server/tool` globs a call must match, as `claude_ai_Slack/slack_{read,search}_*`. `[]` loads the servers, but nothing can be called. */
       allow: Schema.Array(Schema.String),
       /** Refused even when allowed, as `*\/*{send,reply,delete,trash}*`. */
-      deny: Schema.optionalKey(Schema.Array(Schema.String)),
+      deny: Schema.String.pipe(Schema.Array, Schema.optionalKey),
     }),
   ),
   /**
@@ -173,7 +173,10 @@ export interface RunOptions extends RunSettings {
  * @since 0.2.0
  * @category utils
  */
-export const settingsOf = ({ hooks: _, ...settings }: RunOptions): RunSettings => settings
+export const settingsOf = (options: RunOptions): RunSettings => {
+  const { hooks: _hooks, ...settings } = options
+  return settings
+}
 
 /**
  * The tool call passed to `Hooks.beforeTool` and `Hooks.afterTool`.
@@ -208,7 +211,7 @@ export interface ToolRefusal {
  */
 export const refuseTool = (reason: string): ToolRefusal => ({
   _tag: "ToolRefusal",
-  reason: reason.trim() === "" ? "This tool call was refused." : reason,
+  reason: Str.trim(reason) === "" ? "This tool call was refused." : reason,
 })
 
 /**
@@ -337,7 +340,7 @@ export type AccountStatus = typeof AccountStatus.Type
 export const appliesTo = (window: LimitWindowStatus, model: string): boolean =>
   Option.match(window.model, {
     onNone: () => true,
-    onSome: (family) => model.toLowerCase().includes(family.toLowerCase()),
+    onSome: (family) => pipe(model, Str.toLowerCase, Str.includes(Str.toLowerCase(family))),
   })
 
 /**
@@ -350,7 +353,7 @@ export const appliesTo = (window: LimitWindowStatus, model: string): boolean =>
  */
 export const usableFor = (status: AccountStatus, model: string): boolean =>
   status.usable &&
-  !status.windows.some((w) => Option.isSome(w.model) && appliesTo(w, model) && (w.usedPercent ?? 0) >= 100)
+  !Arr.some(status.windows, (w) => Option.isSome(w.model) && appliesTo(w, model) && (w.usedPercent ?? 0) >= 100)
 
 /**
  * Options for `Agent.status`.

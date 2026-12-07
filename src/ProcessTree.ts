@@ -101,7 +101,7 @@ const processGroupOf = (pid: number): Effect.Effect<number | undefined, never, F
     const stat = yield* readProc(fs, `/proc/${pid}/stat`)
     if (Option.isNone(stat)) return undefined
     // `pid (comm) state ppid pgrp ...`; comm may hold spaces and parentheses.
-    const afterComm = stat.value.slice(stat.value.lastIndexOf(")") + 2)
+    const afterComm = Str.slice(Option.getOrElse(Str.lastIndexOf(")")(stat.value), () => -1) + 2)(stat.value)
     const pgrp = Number(Str.split(" ")(afterComm)[2])
     return Number.isInteger(pgrp) ? pgrp : undefined
   })

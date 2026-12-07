@@ -3,7 +3,7 @@
  *
  * @internal
  */
-import { Duration, Option, Schema, SchemaGetter } from "effect"
+import { Array as Arr, Duration, Option, pipe, Record, Schema, SchemaGetter } from "effect"
 
 const isDurationInput = (u: unknown): u is Duration.Input => Option.isSome(Duration.fromInput(u as Duration.Input))
 
@@ -37,7 +37,7 @@ export const DurationInput = Schema.Union([Schema.String, Schema.Number]).pipe(
  */
 export const EnvOverrides = Schema.Record(Schema.String, Schema.NullOr(Schema.String)).pipe(
   Schema.decodeTo(Schema.Record(Schema.String, Schema.UndefinedOr(Schema.String)), {
-    decode: SchemaGetter.transform((env) => Object.fromEntries(Object.entries(env).map(([k, v]) => [k, v ?? undefined]))),
-    encode: SchemaGetter.transform((env) => Object.fromEntries(Object.entries(env).map(([k, v]) => [k, v ?? null]))),
+    decode: SchemaGetter.transform((env) => pipe(env, Record.toEntries, Arr.map(([k, v]): [string, string | undefined] => [k, v ?? undefined]), Record.fromEntries)),
+    encode: SchemaGetter.transform((env) => pipe(env, Record.toEntries, Arr.map(([k, v]): [string, string | null] => [k, v ?? null]), Record.fromEntries)),
   }),
 )

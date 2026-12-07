@@ -66,7 +66,7 @@ const codex = (spec: ProviderSpec) =>
     const server =
       replay !== undefined
         ? // A recording that can't be read is a bug in the caller's setup.
-          Layer.unwrap(Effect.map(Effect.orDie(fs.readFileString(replay)), (text) => CodexReplay.layer(text)))
+          fs.readFileString(replay).pipe(Effect.orDie, Effect.map((text) => CodexReplay.layer(text)), Layer.unwrap)
         : CodexAppServer.layer({
             ...(options.codexPath !== undefined && { codexPath: options.codexPath }),
             ...(options.args !== undefined && { args: options.args }),

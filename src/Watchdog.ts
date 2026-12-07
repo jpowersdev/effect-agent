@@ -7,7 +7,7 @@
  *
  * @since 0.1.0
  */
-import { Clock, Duration, Effect, Option, Queue, Schedule, type Scope, Stream } from "effect"
+import { Clock, Duration, Effect, Number as Num, Option, Queue, Schedule, type Scope, Stream } from "effect"
 import type { AgentEvent } from "./AgentEvent.ts"
 import type { TurnId } from "./Turn.ts"
 
@@ -54,7 +54,7 @@ export const make = (options: Options): Effect.Effect<Watchdog, never, Scope.Sco
   Effect.gen(function* () {
     const idleMs = Duration.toMillis(Duration.fromInputUnsafe(options.idle))
     const toolIdleMs = Duration.toMillis(Duration.fromInputUnsafe(options.toolIdle ?? options.idle))
-    const checkMs = Math.max(10, Math.min(1_000, Math.min(idleMs, toolIdleMs) / 4))
+    const checkMs = Num.clamp(Math.min(idleMs, toolIdleMs) / 4, { minimum: 10, maximum: 1_000 })
     const expired = yield* Queue.unbounded<Expiry>()
 
     const state = {

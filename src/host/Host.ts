@@ -29,6 +29,7 @@ import {
   Fiber,
   FileSystem,
   Layer,
+  Number as Num,
   Option,
   type Path,
   PubSub,
@@ -91,6 +92,9 @@ export const pruneEvents = (
   EventFile.prune(dir, Duration.toMillis(retainEvents), (sessionId) =>
     Effect.map(readManifest(manifestPath(dir, sessionId)), (manifest) => manifest !== undefined && isLive(manifest)),
   )
+
+/** Until connections are tracked, no hook delivery is dropped. */
+const keepHookDelivery = () => false
 
 /**
  * Run `effect` once per `requestId` of an RPC: a repeated id (a client
@@ -269,7 +273,7 @@ export const makeLog = (
         return Effect.andThen(written, PubSub.end(pubsub, End))
       })
 
-    const tail = Stream.suspend(() => (ended?.error ? Stream.fail(ended.error) : Stream.empty))
+    const tail = Stream.suspend(() => (ended !== null && ended.error !== null ? Stream.fail(ended.error) : Stream.empty))
 
     const subscribe = (fromSeq: number, live: boolean): Stream.Stream<SeqEvent, EventsTrimmed | AgentError> =>
       Stream.unwrap(
@@ -278,7 +282,7 @@ export const makeLog = (
           // Everything from here is decided synchronously, so no event can slip between the parts.
           const boundary = cacheOldest()
           const trimmed = (why: string) =>
-            new EventsTrimmed({ message: `events before ${boundary} ${why} (asked for ${from})`, requested: from, oldest: boundary })
+            EventsTrimmed.make({ message: `events before ${boundary} ${why} (asked for ${from})`, requested: from, oldest: boundary })
           if (from < boundary && file === null) return Stream.fail(trimmed("are no longer kept"))
           const subscription = ended === null ? yield* PubSub.subscribe(pubsub) : null
           const last = next - 1
@@ -343,7 +347,7 @@ export const makeLog = (
                   onSome: (e) =>
                     e._tag === "MessageLanded"
                       ? Effect.succeed(e.turnId)
-                      : Effect.fail(new AgentError({ message: `message ${messageId} was ${e.reason} before it reached a turn`, provider })),
+                      : Effect.fail(AgentError.make({ message: `message ${messageId} was ${e.reason} before it reached a turn`, provider })),
                 }),
               ),
             )
@@ -431,14 +435,15 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       yield* pruneEvents(spec.dir, spec.retainEvents !== undefined ? toDuration(spec.retainEvents) : defaults.retainEvents)
       const agentError = Session.agentError(provider)
 
-      const built = Context.get(yield* Layer.build(providerLayer(spec)), Agent)
+      const providerContext = yield* Layer.build(providerLayer(spec))
+      const built = Context.get(providerContext, Agent)
       const pricing = spec.codexPricing
       const agent: typeof built =
-        pricing === undefined ? built : { ...built, open: (run) => built.open(run).pipe(Effect.provideService(CodexPricing, pricing)) }
+        pricing === undefined ? built : { ...built, open: (runOptions) => built.open(runOptions).pipe(Effect.provideService(CodexPricing, pricing)) }
 
       // ---- hooks: forwarded to an attached client ----
       /** Bound once connections are tracked (below). */
-      let dropHookDelivery = () => false
+      let dropHookDelivery = keepHookDelivery
       const hookBridge = yield* HookBridge.make({ dropDelivery: () => dropHookDelivery() })
       // Registered whether or not `open` passed hooks, so any client can supply any hook later.
       const hasHooks = yield* agent.capabilities.pipe(
@@ -516,11 +521,14 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
             log.end(
               Exit.isSuccess(exit)
                 ? null
-                : Option.match(Cause.findErrorOption(exit.cause), {
-                    onNone: () => agentError(`event stream failed: ${describe(exit.cause)}`),
-                    // A local session's stream fails only with how the session died.
-                    onSome: (e) => (e._tag === "AgentError" ? e : agentError(e.message, e)),
-                  }),
+                : exit.cause.pipe(
+                    Cause.findErrorOption,
+                    Option.match({
+                      onNone: () => agentError(`event stream failed: ${describe(exit.cause)}`),
+                      // A local session's stream fails only with how the session died.
+                      onSome: (e) => (e._tag === "AgentError" ? e : agentError(e.message, e)),
+                    }),
+                  ),
             ),
           ),
         ),
@@ -577,7 +585,8 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
 
       // ---- server ----
       const sessionClosed = yield* Deferred.make<void>()
-      const once = makeOnce(yield* Effect.scope, defaults.requestResults)
+      const onceScope = yield* Effect.scope
+      const once = makeOnce(onceScope, defaults.requestResults)
       /** A span per call (the RPC server's own tracing is off: clients don't send trace context). */
       const traced = (rpc: string) => Effect.withSpan(`Host.${rpc}`, { attributes: { provider, sessionId } })
       const handlers = HostRpcs.toLayer({
@@ -641,12 +650,15 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       const tracked = SocketServer.SocketServer.of({
         ...server,
         run: (handler) =>
-          server.run((socket) =>
-            Effect.flatMap(Effect.serviceOption(NodeSocket.NetSocket), (connection) => {
-              if (Option.isNone(connection)) return handler(socket)
-              connections.add(connection.value)
-              return handler(socket).pipe(Effect.ensuring(Effect.sync(() => connections.delete(connection.value))))
-            }),
+          server.run((client) =>
+            NodeSocket.NetSocket.pipe(
+              Effect.serviceOption,
+              Effect.flatMap((connection) => {
+                if (Option.isNone(connection)) return handler(client)
+                connections.add(connection.value)
+                return handler(client).pipe(Effect.ensuring(Effect.sync(() => connections.delete(connection.value))))
+              }),
+            ),
           ),
       })
       const protocol = yield* RpcServer.makeProtocolSocketServer.pipe(
@@ -677,7 +689,7 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       yield* Effect.logInfo(`serving on ${socket}`)
 
       // ---- orphan timeout ----
-      const tick = Math.max(10, Math.min(1000, Math.floor(orphanTimeout / 4)))
+      const tick = Num.clamp(Math.floor(orphanTimeout / 4), { minimum: 10, maximum: 1000 })
       const orphaned = Effect.gen(function* () {
         if ((yield* clients) > 0 || log.busy()) {
           yield* log.touch

@@ -49,7 +49,7 @@ import {
   type SpawnedProcess,
   type SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk"
-import { Cause, Context, Duration, Effect, Exit, Fiber, FileSystem, Layer, Option, Path, Queue, Schema, Scope, Stream } from "effect"
+import { Array as Arr, Cause, Context, Duration, Effect, Exit, Fiber, FileSystem, Layer, Option, Path, pipe, Queue, Record, Schema, Scope, Stream, String as Str } from "effect"
 import * as Env from "../internal/env.ts"
 import * as Json from "../internal/json.ts"
 import { type ChildProcess, homedir, spawn as nodeSpawn } from "../internal/node.ts"
@@ -140,7 +140,7 @@ export const toSdkError =
   (cause: unknown): ClaudeSdkError => {
     if (cause instanceof ClaudeSdkError) return cause
     const c = (typeof cause === "object" && cause !== null ? cause : {}) as Record<string, unknown>
-    return new ClaudeSdkError({
+    return ClaudeSdkError.make({
       operation,
       message: cause instanceof Error ? cause.message : String(cause),
       errorClass: typeof c.errorClass === "string" ? c.errorClass : null,
@@ -230,11 +230,11 @@ export const errorLine = (e: ClaudeSdkError): RecordLine => ({
  * @internal
  */
 export const encodeProjectDir = (cwd: string): string => {
-  const encoded = cwd.replace(/[^a-zA-Z0-9]/g, "-")
+  const encoded = Str.replace(/[^a-zA-Z0-9]/g, "-")(cwd)
   if (encoded.length <= 200) return encoded
   let hash = 0
-  for (let i = 0; i < cwd.length; i++) hash = ((hash << 5) - hash + cwd.charCodeAt(i)) | 0
-  return `${encoded.slice(0, 200)}-${Math.abs(hash).toString(36)}`
+  for (let i = 0; i < cwd.length; i++) hash = ((hash << 5) - hash + Option.getOrElse(Str.charCodeAt(cwd, i), () => 0)) | 0
+  return `${Str.slice(0, 200)(encoded)}-${Math.abs(hash).toString(36)}`
 }
 
 /**
@@ -260,7 +260,7 @@ export const transcriptPath = (
     const fromEnv = configDir === undefined ? yield* configDirFromEnv : undefined
     const root = configDir ?? fromEnv ?? paths.join(homedir(), ".claude")
     const canonicalCwd = yield* fs.realPath(cwd).pipe(Effect.orElseSucceed(() => paths.resolve(cwd)))
-    return paths.join(root.normalize("NFC"), "projects", encodeProjectDir(canonicalCwd), `${sessionId}.jsonl`)
+    return paths.join(Str.normalize("NFC")(root), "projects", encodeProjectDir(canonicalCwd), `${sessionId}.jsonl`)
   })
 
 const decodeManifest = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ version: Schema.String })))
@@ -275,7 +275,7 @@ export const bundledVersion: Effect.Effect<string | null, never, FileSystem.File
   const paths = yield* Path.Path
   const entry = yield* paths.fromFileUrl(new URL(import.meta.resolve("@anthropic-ai/claude-agent-sdk")))
   const text = yield* fs.readFileString(paths.join(paths.dirname(entry), "manifest.json"))
-  return Option.getOrNull(Option.map(decodeManifest(text), (m) => m.version))
+  return decodeManifest(text).pipe(Option.map((m) => m.version), Option.getOrNull)
 }).pipe(Effect.catchCause(() => Effect.succeed(null)))
 
 // ---------------------------------------------------------------------------
@@ -321,7 +321,7 @@ export const makeSpawner = (launch: Launch) => {
     })
     child.stderr?.setEncoding("utf8")
     child.stderr?.on("data", (chunk: string) => {
-      stderr = (stderr + chunk).slice(-stderrTailBytes)
+      stderr = Str.slice(-stderrTailBytes)(stderr + chunk)
     })
     // The SDK listens for `error` too; this keeps an unhandled one from crashing us.
     child.on("error", () => {})
@@ -331,7 +331,7 @@ export const makeSpawner = (launch: Launch) => {
     spawn,
     marker,
     pid: (): number | undefined => child?.pid,
-    stderr: (): string => stderr.trim(),
+    stderr: (): string => Str.trim(stderr),
     /** Completes when the process has exited (at once if it never started). */
     exited: Effect.callback<void>((resume) => {
       const started = child
@@ -384,7 +384,7 @@ const compactBoundary = (entry: Record<string, unknown>) => entry.type === "syst
  * @internal
  */
 export const bridgeCompactions = (entries: ReadonlyArray<SessionStoreEntry>): Array<SessionStoreEntry> =>
-  entries.map((entry) =>
+  Arr.map(entries, (entry) =>
     compactBoundary(entry)
       ? {
           ...entry,
@@ -405,8 +405,8 @@ export const restoreSystemFields = (
   messages: ReadonlyArray<SessionMessage>,
   entries: ReadonlyArray<SessionStoreEntry>,
 ): Array<SessionMessage> => {
-  const byUuid = new Map(entries.flatMap((e) => (typeof e.uuid === "string" && e.type === "system" ? [[e.uuid, e]] : [])))
-  return messages.map((m) => {
+  const byUuid = new Map(Arr.flatMap(entries, (e) => (typeof e.uuid === "string" && e.type === "system" ? [[e.uuid, e]] : [])))
+  return Arr.map(messages, (m) => {
     const entry = m.type === "system" ? byUuid.get(m.uuid) : undefined
     if (entry === undefined) return m
     return {
@@ -425,7 +425,7 @@ const isEntry = Schema.is(Schema.Struct({ type: Schema.String }))
  * @internal
  */
 export const parseTranscript = (text: string): Array<SessionStoreEntry> =>
-  text.split("\n").flatMap((line) => {
+  Arr.flatMap(Str.split(text, "\n"), (line) => {
     // Blank, or cut off by a crash mid-write.
     const entry = Option.getOrUndefined(Json.parse(line))
     return isEntry(entry) ? [entry] : []
@@ -509,9 +509,9 @@ export interface LayerOptions {
 
 /** Add the process's stderr to a process-death error, as the SDK does for processes it spawns. */
 const withStderr = (error: ClaudeSdkError, stderr: string): ClaudeSdkError =>
-  stderr === "" || error.message.includes("stderr:") || (error.signal === null && error.exitCode === null)
+  stderr === "" || Str.includes("stderr:")(error.message) || (error.signal === null && error.exitCode === null)
     ? error
-    : new ClaudeSdkError({ ...error, message: `${error.message}. stderr: ${stderr.slice(-1000)}` })
+    : ClaudeSdkError.make({ ...error, message: `${error.message}. stderr: ${Str.slice(-1000)(stderr)}` })
 
 /** After the SDK's own close: wait for the process, then clear out its process group. */
 const reap = (spawner: ReturnType<typeof makeSpawner>, wait: Duration.Input, grace: Duration.Input) =>
@@ -531,13 +531,15 @@ const recordHooks = (
   record: (line: RecordLine) => void,
   position: () => number,
 ): NonNullable<Options["hooks"]> =>
-  Object.fromEntries(
-    Object.entries(hooks).map(([event, matchers]) => [
+  pipe(
+    Record.toEntries<string, Array<HookCallbackMatcher> | undefined>(hooks),
+    Arr.map(([event, matchers]): [string, Array<HookCallbackMatcher>] => [
       event,
-      (matchers ?? []).map(
+      Arr.map(
+        matchers ?? [],
         (matcher): HookCallbackMatcher => ({
           ...matcher,
-          hooks: matcher.hooks.map((callback) => async (input, toolUseId, opts) => {
+          hooks: Arr.map(matcher.hooks, (callback) => async (input, toolUseId, opts) => {
             const at = position()
             const output = await callback(input, toolUseId, opts)
             record({ dir: "hook", event: event as HookEvent, position: at, input, output })
@@ -546,6 +548,7 @@ const recordHooks = (
         }),
       ),
     ]),
+    Record.fromEntries,
   )
 
 const openQuery = Effect.fnUntraced(function* (
@@ -584,7 +587,7 @@ const openQuery = Effect.fnUntraced(function* (
       const found = Cause.findErrorOption(exit.cause)
       if (Option.isSome(found)) {
         const error = withStderr(found.value, spawner.stderr())
-        record(errorLine(error))
+        error.pipe(errorLine, record)
         Queue.failCauseUnsafe(output, Cause.fail(error))
       } else {
         // A bug on our side (e.g. the recording can't be written): the reader sees the defect.
@@ -598,7 +601,7 @@ const openQuery = Effect.fnUntraced(function* (
   // interrupt can't leave a process with nothing to stop it.
   const { query } = yield* Effect.acquireRelease(
     Effect.gen(function* () {
-      const query = yield* Effect.try({
+      const opened = yield* Effect.try({
         try: () =>
           sdkQuery({
             prompt: Stream.toAsyncIterable(Stream.fromQueue(input)),
@@ -612,7 +615,7 @@ const openQuery = Effect.fnUntraced(function* (
       })
       // Pump the SDK generator into a queue so readers can come and go without
       // calling `return()` on the generator (which would end the session).
-      const pump = yield* Stream.fromAsyncIterable(query as AsyncIterable<Frame>, toSdkError("frames")).pipe(
+      const pump = yield* Stream.fromAsyncIterable(opened as AsyncIterable<Frame>, toSdkError("frames")).pipe(
         Stream.runForEach((frame) =>
           Effect.sync(() => {
             frames++
@@ -623,15 +626,15 @@ const openQuery = Effect.fnUntraced(function* (
         Effect.onExit(pumpEnded),
         Effect.forkDetach,
       )
-      return { query, pump }
+      return { query: opened, pump }
     }),
     // Close the query (the SDK ends stdin, then force-kills after a grace
     // period), give the pump time to observe the exit, then kill whatever is
     // left in the process group (commands the agent started in the background).
-    ({ query, pump }) =>
+    ({ query: opened, pump }) =>
       Effect.sync(() => {
         Queue.endUnsafe(input)
-        query.close()
+        opened.close()
       }).pipe(
         Effect.andThen(Fiber.await(pump).pipe(Effect.timeoutOption(Duration.seconds(10)))),
         Effect.andThen(Fiber.interrupt(pump)),
@@ -653,7 +656,7 @@ const openQuery = Effect.fnUntraced(function* (
           accepted
             ? Effect.void
             : Effect.fail(
-                new ClaudeSdkError({
+                ClaudeSdkError.make({
                   operation: "send",
                   message: "input has ended",
                   errorClass: null,
@@ -699,7 +702,7 @@ const statusQuery = (options: Options, launch: Launch) =>
           try: () => sdkQuery({ prompt: idleInput(), options: { ...options, spawnClaudeCodeProcess: spawner.spawn } }),
           catch: toSdkError("status"),
         }),
-        (query) => Effect.sync(() => query.close()).pipe(Effect.andThen(reap(spawner, Duration.seconds(1), Duration.seconds(1)))),
+        (q) => Effect.sync(() => q.close()).pipe(Effect.andThen(reap(spawner, Duration.seconds(1), Duration.seconds(1)))),
       )
       yield* Effect.tryPromise({ try: () => query.initializationResult(), catch: toSdkError("initialize") })
       const account = yield* Effect.tryPromise({ try: () => query.accountInfo(), catch: toSdkError("accountInfo") })

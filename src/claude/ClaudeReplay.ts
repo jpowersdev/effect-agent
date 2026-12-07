@@ -33,7 +33,7 @@
  * @since 0.1.0
  */
 import type { HookEvent, HookInput } from "@anthropic-ai/claude-agent-sdk"
-import { Cause, Effect, FileSystem, Layer, Option, type PlatformError, Queue, Schema, Semaphore, Stream } from "effect"
+import { Array as Arr, Cause, Effect, FileSystem, Layer, Option, pipe, type PlatformError, Queue, Schema, Semaphore, Stream, String as Str } from "effect"
 import * as Json from "../internal/json.ts"
 import * as ClaudeSdk from "./ClaudeSdk.ts"
 
@@ -54,10 +54,10 @@ const isRecordLine = Schema.is(Schema.Struct({ dir: Schema.Literals(["out", "in"
  * @category parsing
  */
 export const parse = (text: string): Recording =>
-  text.split("\n").flatMap((line, i) => {
-    if (line.trim() === "") return []
+  Arr.flatMap(Str.split(text, "\n"), (line, i) => {
+    if (Str.trim(line) === "") return []
     const value = Option.getOrUndefined(Json.parse(line))
-    if (!isRecordLine(value)) throw new Error(`line ${i + 1} of the recording is not a recording line: ${line.slice(0, 200)}`)
+    if (!isRecordLine(value)) throw new Error(`line ${i + 1} of the recording is not a recording line: ${Str.slice(0, 200)(line)}`)
     // The SDK frames inside are the SDK's types; only the line's own shape is checked.
     return [value as ClaudeSdk.RecordLine]
   })
@@ -103,7 +103,7 @@ export interface ReplayedHook {
 }
 
 const diverged = (operation: string, expected: string, line: ClaudeSdk.RecordLine | undefined) =>
-  new ClaudeSdk.ClaudeSdkError({
+  ClaudeSdk.ClaudeSdkError.make({
     operation,
     message: `replay diverged: client called ${expected}, recording has ${
       line === undefined ? "nothing more" : line.dir === "ctl" ? `ctl ${line.call}` : line.dir
@@ -132,22 +132,22 @@ const recordedVersion = (recording: Recording): string | null => {
  */
 export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<ClaudeSdk.ClaudeSdk> =>
   Layer.sync(ClaudeSdk.ClaudeSdk, () => {
-    const statuses = all.flatMap((l) => (l.dir === "status" ? [l.status] : []))
-    const histories = all.flatMap((l) => (l.dir === "history" ? [l] : []))
-    const recording = all.filter((l) => l.dir !== "status" && l.dir !== "history")
+    const statuses = Arr.flatMap(all, (l) => (l.dir === "status" ? [l.status] : []))
+    const histories = Arr.flatMap(all, (l) => (l.dir === "history" ? [l] : []))
+    const recording = Arr.filter(all, (l) => l.dir !== "status" && l.dir !== "history")
     let statusCursor = 0
     let cursor = 0
     /** Recorded id -> client id (message uuids and session ids). */
     const ids = new Map<string, string>()
     const opened = new Set<string>()
     const recordedSessions = new Set(
-      recording.flatMap((l) => (l.dir === "ctl" && l.call === "open" && l.options.sessionId ? [l.options.sessionId] : [])),
+      Arr.flatMap(recording, (l) => (l.dir === "ctl" && l.call === "open" && typeof l.options.sessionId === "string" && l.options.sessionId !== "" ? [l.options.sessionId] : [])),
     )
 
     const remap = <A>(value: A): A => {
       if (ids.size === 0) return value
       let text = Json.stringify(value)
-      for (const [recorded, actual] of ids) if (recorded !== actual) text = text.replaceAll(recorded, actual)
+      for (const [recorded, actual] of ids) if (recorded !== actual) text = Str.replaceAll(recorded, actual)(text)
       // The same value with ids swapped: still an `A`.
       return Option.getOrElse(Json.parse(text), () => value) as A
     }
@@ -193,11 +193,11 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
             const outputs: Array<unknown> = []
             for (const matcher of sdkOptions.hooks?.[line.event] ?? []) {
               for (const callback of matcher.hooks) {
-                const output: unknown = yield* Effect.tryPromise({
+                const hookOutput: unknown = yield* Effect.tryPromise({
                   try: () => callback(input, toolUseId, { signal: abort.signal }),
                   catch: (error) => ({ error: String(error) }),
                 }).pipe(Effect.catch((failure) => Effect.succeed(failure)))
-                outputs.push(output)
+                outputs.push(hookOutput)
               }
             }
             const observed = options.onHook?.({ event: line.event, input, outputs, recorded: line.output })
@@ -207,7 +207,13 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
         /** Hook calls recorded before the `in` frame at `position` (all that are left, with `rest`). */
         const hooksBefore = (position: number, rest = false) =>
           Effect.suspend(() => {
-            const due = rest ? [...hooksAt.entries()].filter(([at]) => at >= position).flatMap(([at, ls]) => (hooksAt.delete(at), ls)) : (hooksAt.get(position) ?? [])
+            const due = rest
+            ? pipe(
+                hooksAt.entries(),
+                Arr.filter(([at]) => at >= position),
+                Arr.flatMap(([at, ls]) => (hooksAt.delete(at), ls)),
+              )
+            : (hooksAt.get(position) ?? [])
             hooksAt.delete(position)
             return Effect.forEach(due, callHook, { discard: true })
           })
@@ -227,7 +233,7 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
                 if (ended) return undefined
                 Queue.offerUnsafe(output, remap(l.frame))
               } else if (l.dir === "error") {
-                const error = new ClaudeSdk.ClaudeSdkError(remap(l.error))
+                const error = ClaudeSdk.ClaudeSdkError.make(remap(l.error))
                 ended = true
                 Queue.failCauseUnsafe(output, Cause.fail(error))
                 return error
@@ -288,7 +294,7 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
             Queue.failCauseUnsafe(
               output,
               Cause.fail(
-                new ClaudeSdk.ClaudeSdkError({
+                ClaudeSdk.ClaudeSdkError.make({
                   operation: "frames",
                   message: "Claude Code process terminated by signal SIGKILL",
                   errorClass: "process_killed_by_signal",
@@ -321,7 +327,7 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
         }),
       history: ({ sessionId }) =>
         Effect.sync(() => {
-          const line = histories.find((l) => l.sessionId === sessionId || ids.get(l.sessionId) === sessionId)
+          const line = Option.getOrUndefined(Arr.findFirst(histories, (l) => l.sessionId === sessionId || ids.get(l.sessionId) === sessionId))
           return line?.history == null ? null : remap(line.history)
         }),
     })
@@ -338,4 +344,4 @@ export const layerFile = (
   options: ReplayOptions = {},
 ): Layer.Layer<ClaudeSdk.ClaudeSdk, never, FileSystem.FileSystem> =>
   // A recording that can't be read is a bug in the caller's setup.
-  Layer.unwrap(Effect.map(Effect.orDie(load(path)), (recording) => layer(recording, options)))
+  load(path).pipe(Effect.orDie, Effect.map((recording) => layer(recording, options)), Layer.unwrap)

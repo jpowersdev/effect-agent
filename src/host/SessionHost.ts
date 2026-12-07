@@ -24,7 +24,7 @@
  *
  * @since 0.1.0
  */
-import { Cause, Deferred, Effect, Exit, type FileSystem, Logger, Path, Schema, Stdio, Stream } from "effect"
+import { Cause, Deferred, Effect, Exit, type FileSystem, Logger, Path, Schema, Stdio, Stream, String as Str } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import { AgentError } from "../AgentError.ts"
 import { closeSync, openSync, renameSync, writeSync } from "../internal/node.ts"
@@ -46,6 +46,12 @@ const describe = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 type Reason = "ended" | "stop" | "sigterm" | "orphan"
 
+const listen = (target: NodeJS.EventEmitter, event: string, listener: (...args: Array<any>) => void) =>
+  Effect.acquireRelease(
+    Effect.sync(() => target.on(event, listener)),
+    () => Effect.sync(() => target.off(event, listener)),
+  )
+
 /**
  * @since 0.1.0
  * @category running
@@ -64,10 +70,14 @@ export const run: Effect.Effect<
     const write = (text: string) => {
       if (logFd === null) return
       try {
-        writeSync(logFd, text.endsWith("\n") ? text : `${text}\n`)
+        writeSync(logFd, Str.endsWith("\n")(text) ? text : `${text}\n`)
       } catch {
         // Disk full or similar; logging is best effort.
       }
+    }
+    const toLog = (chunk: unknown) => {
+      write(typeof chunk === "string" ? chunk : String(chunk))
+      return true
     }
 
     // ---- readiness: exactly one line on stdout, then stdout/stderr go to the log ----
@@ -83,27 +93,18 @@ export const run: Effect.Effect<
           Effect.sync(() => {
             // The parent closes its end once it has the line, so nothing else may
             // reach stdout or stderr: catch stray writes (e.g. from a dependency).
-            const toLog = (chunk: unknown) => {
-              write(typeof chunk === "string" ? chunk : String(chunk))
-              return true
-            }
             process.stdout.write = toLog
             process.stderr.write = toLog
           }),
         ),
       )
     const failed = (message: string) =>
-      ready({ _tag: "Failed", error: new AgentError({ message, provider: "host" }) }).pipe(
+      ready({ _tag: "Failed", error: AgentError.make({ message, provider: "host" }) }).pipe(
         Effect.andThen(Effect.sync(() => write(message))),
-        Effect.andThen(Effect.fail(new HostFailed({ message }))),
+        Effect.andThen(Effect.fail(HostFailed.make({ message }))),
       )
 
     // ---- process listeners, removed when `run` ends ----
-    const listen = (target: NodeJS.EventEmitter, event: string, listener: (...args: Array<any>) => void) =>
-      Effect.acquireRelease(
-        Effect.sync(() => target.on(event, listener)),
-        () => Effect.sync(() => target.off(event, listener)),
-      )
     yield* listen(process.stdout, "error", () => {})
     yield* listen(process.stderr, "error", () => {})
 
@@ -120,7 +121,7 @@ export const run: Effect.Effect<
           logFile = paths.join(spec.dir, `host-${process.pid}.log`)
           logFd = openSync(logFile, "a", 0o600)
         },
-        catch: (error) => new HostFailed({ message: describe(error) }),
+        catch: (error) => HostFailed.make({ message: describe(error) }),
       }),
       () =>
         Effect.sync(() => {
@@ -171,12 +172,13 @@ export const run: Effect.Effect<
       Effect.catchCause((cause) => {
         const pretty = Cause.pretty(cause)
         write(`host failed: ${pretty}`)
-        return failed(`host failed: ${pretty.split("\n")[0]}`)
+        return failed(`host failed: ${Str.split(pretty, "\n")[0]}`)
       }),
       Effect.provide(Logger.layer([fileLogger])),
     )
 
     if (!readySent) return yield* failed("host exited before it was ready")
-    if (code !== 0) return yield* Effect.fail(new HostFailed({ message: `host exited with code ${code}` }))
+    if (code !== 0) return yield* HostFailed.make({ message: `host exited with code ${code}` })
+    return undefined
   }),
 )

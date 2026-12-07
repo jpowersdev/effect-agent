@@ -8,7 +8,7 @@
  *
  * @since 0.1.0
  */
-import { Duration, Effect, FileSystem, type PlatformError, Schema } from "effect"
+import { Duration, Effect, FileSystem, type PlatformError, Schema, String as Str } from "effect"
 import * as Env from "../internal/env.ts"
 import { tmpdir } from "../internal/node.ts"
 import { RunSettings } from "../Agent.ts"
@@ -50,10 +50,10 @@ export type EnvSpec = typeof EnvSpec.Type
  * @category models
  */
 export const ClaudeOptionsSpec = Schema.Struct({
-  settingSources: Schema.optionalKey(Schema.Array(Schema.Literals(["user", "project", "local"]))),
+  settingSources: Schema.Literals(["user", "project", "local"]).pipe(Schema.Array, Schema.optionalKey),
   pathToClaudeCodeExecutable: Schema.optionalKey(Schema.String),
   permissionMode: Schema.optionalKey(Schema.Literals(["bypassPermissions", "dontAsk", "settings"])),
-  allowedTools: Schema.optionalKey(Schema.Array(Schema.String)),
+  allowedTools: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   model: Schema.optionalKey(Schema.String),
   checkResume: Schema.optionalKey(Schema.Boolean),
   env: Schema.optionalKey(EnvSpec),
@@ -83,7 +83,7 @@ export const CodexOptionsSpec = Schema.Struct({
   stallGrace: Schema.optionalKey(DurationSpec),
   sandbox: Schema.optionalKey(CodexSandbox),
   codexPath: Schema.optionalKey(Schema.String),
-  args: Schema.optionalKey(Schema.Array(Schema.String)),
+  args: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   forceKillAfter: Schema.optionalKey(DurationSpec),
 })
 /**
@@ -173,7 +173,7 @@ export const HostSpec = Schema.Struct({
    * Internal, tests only: drop every client connection right before replying
    * to the first call of each of these RPCs (after the host has acted on it).
    */
-  testDropBeforeReply: Schema.optionalKey(Schema.Array(Schema.String)),
+  testDropBeforeReply: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   /** Internal, tests only: serve the `TestInvokeHook` RPC. */
   testInvokeHook: Schema.optionalKey(Schema.Boolean),
   /** End an idle session no client has been attached to for this long. Default 30 minutes. */
@@ -192,7 +192,7 @@ export type HostSpec = typeof HostSpec.Type
 // ---------------------------------------------------------------------------
 
 /** `name` in `dir`. Hosts are reached over unix sockets, so paths here are POSIX ones. */
-const inDir = (dir: string, name: string): string => (dir.endsWith("/") ? `${dir}${name}` : `${dir}/${name}`)
+const inDir = (dir: string, name: string): string => (Str.endsWith("/")(dir) ? `${dir}${name}` : `${dir}/${name}`)
 
 /**
  * `$XDG_RUNTIME_DIR/effect-agent`, or `<tmpdir>/effect-agent-<uid>`. The

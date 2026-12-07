@@ -14,7 +14,7 @@
  * A line without its trailing newline (being written, or cut off by a crash)
  * is not part of the log.
  */
-import { Clock, Effect, Exit, FileSystem, Option, Path, Schema, Stream } from "effect"
+import { Clock, Effect, Exit, FileSystem, Option, Path, Schema, Stream, String as Str } from "effect"
 import { AgentError } from "../AgentError.ts"
 import { closeSync, fchmodSync, fstatSync, ftruncateSync, futimesSync, openSync, readSync, writeSync } from "../internal/node.ts"
 import { SeqEvent } from "./protocol.ts"
@@ -34,7 +34,7 @@ const Ending = Schema.Struct({ ended: Schema.NullOr(AgentError) })
 const EndingJson = Schema.fromJsonString(Ending)
 const encodeEnding = Schema.encodeExit(EndingJson)
 const decodeEnding = Schema.decodeUnknownExit(EndingJson)
-const isEnding = (text: string) => text.startsWith('{"ended":')
+const isEnding = (text: string) => Str.startsWith('{"ended":')(text)
 
 /** The line `exit` encoded; throws if it could not be encoded, as a failed write does. */
 const encoded = (exit: Exit.Exit<string, unknown>): string => {
@@ -92,7 +92,7 @@ function* entries(
     if (until !== undefined && expected >= until) return
     if (isEnding(line.text)) {
       const ending = decodeEnding(line.text)
-      if (Exit.isFailure(ending)) yield new EventFileError({ message: `${path}: unreadable ending at byte ${line.offset}` })
+      if (Exit.isFailure(ending)) yield EventFileError.make({ message: `${path}: unreadable ending at byte ${line.offset}` })
       else if (until !== undefined && expected < until) break
       else if (ending.value.ended !== null) yield ending.value.ended
       return
@@ -101,20 +101,20 @@ function* entries(
     if (quick !== null && Number(quick[1]) < expected) continue
     const decoded = decodeLine(line.text)
     if (Exit.isFailure(decoded)) {
-      yield new EventFileError({ message: `${path}: unreadable line at byte ${line.offset}` })
+      yield EventFileError.make({ message: `${path}: unreadable line at byte ${line.offset}` })
       return
     }
     const entry = decoded.value
     if (entry.seq < expected) continue
     if (entry.seq !== expected) {
-      yield new EventFileError({ message: `${path}: events ${expected} to ${entry.seq - 1} are missing` })
+      yield EventFileError.make({ message: `${path}: events ${expected} to ${entry.seq - 1} are missing` })
       return
     }
     yield entry
     expected++
   }
   if (until !== undefined && expected < until) {
-    yield new EventFileError({ message: `${path}: ends at ${expected}, before ${until}` })
+    yield EventFileError.make({ message: `${path}: ends at ${expected}, before ${until}` })
   }
 }
 
@@ -133,9 +133,9 @@ export const read = (
       const fd = yield* Effect.acquireRelease(
         Effect.try({
           try: () => openSync(path, "r"),
-          catch: (e) => new EventFileError({ message: `cannot open ${path}: ${e instanceof Error ? e.message : String(e)}` }),
+          catch: (e) => EventFileError.make({ message: `cannot open ${path}: ${e instanceof Error ? e.message : String(e)}` }),
         }),
-        (fd) => Effect.sync(() => closeSync(fd)),
+        (opened) => Effect.sync(() => closeSync(opened)),
       )
       return Stream.fromIterable(entries(fd, Math.max(0, from), options.until, options.startOffset ?? 0, path)).pipe(
         Stream.mapEffect((item) =>
@@ -198,9 +198,9 @@ export const openWriter = (path: string, existing: ((entry: SeqEvent) => void) |
       next,
       append: (entry) => {
         if (entry.seq % checkpointEvery === 0) checkpoints[entry.seq / checkpointEvery] = size
-        write(encoded(encodeLine(entry)))
+        encodeLine(entry).pipe(encoded, write)
       },
-      end: (error) => write(encoded(encodeEnding({ ended: error }))),
+      end: (error) => encodeEnding({ ended: error }).pipe(encoded, write),
       offsetFor: (seq) => {
         const index = Math.min(Math.floor(seq / checkpointEvery), checkpoints.length - 1)
         return index < 0 ? 0 : (checkpoints[index] ?? 0)
@@ -238,8 +238,8 @@ export const prune = <R>(
     const names = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed((): Array<string> => []))
     const now = yield* Clock.currentTimeMillis
     for (const name of names) {
-      if (!name.endsWith(suffix)) continue
-      const isHosted = yield* hosted(name.slice(0, -suffix.length))
+      if (!Str.endsWith(suffix)(name)) continue
+      const isHosted = yield* hosted(Str.slice(0, -suffix.length)(name))
       if (isHosted) continue
       const path = paths.join(dir, name)
       // A file that is gone already has no mtime: nothing to remove.
