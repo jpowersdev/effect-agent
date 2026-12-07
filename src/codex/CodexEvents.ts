@@ -8,7 +8,7 @@
  */
 import { Array as Arr, DateTime, Option, Order, pipe, Record, String as Str } from "effect"
 import * as Json from "../internal/json.ts"
-import type { AccountStatus } from "../Agent.ts"
+import type { AccountStatus, RunSettings } from "../Agent.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import { MessageId } from "../Message.ts"
 import {
@@ -388,13 +388,20 @@ export interface MapState {
   readonly announced: Set<string>
   lastHeartbeatMs: number
   rateLimits: P.RateLimitSnapshot | null
+  /** `RunOptions.stream`: which delta notifications become delta events. The rest are heartbeats. */
+  readonly stream?: RunSettings["stream"]
 }
 
 /**
  * @since 0.1.0
  * @category constructors
  */
-export const makeMapState = (): MapState => ({ announced: new Set(), lastHeartbeatMs: -Infinity, rateLimits: null })
+export const makeMapState = (stream?: RunSettings["stream"]): MapState => ({
+  announced: new Set(),
+  lastHeartbeatMs: -Infinity,
+  rateLimits: null,
+  ...(stream !== undefined && { stream }),
+})
 
 /**
  * Minimum time between `Heartbeat` events.
@@ -457,12 +464,28 @@ export const mapNotification = (msg: P.Incoming, state: MapState, nowMs: number)
       }
       case "item/completed": {
         const item = msg.params.item
-        if (P.isItem(item, "agentMessage")) return [{ _tag: "Text", turnId, text: item.text ?? "", raw }]
+        if (P.isItem(item, "agentMessage")) return [{ _tag: "Text", turnId, key: item.id, text: item.text ?? "", raw }]
         if (item.type === "contextCompaction") return [{ _tag: "Compacted", turnId, trigger: null, raw }]
         if (item.type === "reasoning") return heartbeat()
         const result = toolResultOf(item)
         if (result === null) return [{ _tag: "Other", raw }]
         return [...call(item), { _tag: "ToolResult", turnId, callId: item.id, ...result, raw }]
+      }
+      case "item/agentMessage/delta": {
+        if (state.stream?.text !== true) return heartbeat()
+        return [{ _tag: "TextDelta", turnId, key: msg.params.itemId, text: msg.params.delta, raw }]
+      }
+      case "item/reasoning/summaryTextDelta": {
+        if (state.stream?.thinking !== true) return heartbeat()
+        // A summary comes in parts, each its own block.
+        const key = `${msg.params.itemId}:summary:${msg.params.summaryIndex}`
+        return [{ _tag: "ThinkingDelta", turnId, key, text: msg.params.delta, raw }]
+      }
+      case "item/reasoning/textDelta": {
+        if (state.stream?.thinking !== true) return heartbeat()
+        // The reasoning itself, from the models that show it; a block of its own beside any summary.
+        const key = `${msg.params.itemId}:content:${msg.params.contentIndex}`
+        return [{ _tag: "ThinkingDelta", turnId, key, text: msg.params.delta, raw }]
       }
       case "account/rateLimits/updated": {
         state.rateLimits = mergeRateLimits(state.rateLimits, msg.params.rateLimits)
@@ -596,7 +619,7 @@ export const historyEvents = (turns: ReadonlyArray<P.Turn>): Array<AgentEvent> =
       }
       if (P.isItem(item, "agentMessage")) {
         messages.push({ text: item.text ?? "", phase: item.phase ?? null })
-        out.push({ _tag: "Text", turnId, text: item.text ?? "", raw: item })
+        out.push({ _tag: "Text", turnId, key: item.id, text: item.text ?? "", raw: item })
         continue
       }
       if (P.isItem(item, "contextCompaction")) {

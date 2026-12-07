@@ -142,6 +142,14 @@ describe("ClaudeAgent.buildOptions", () => {
     expect(ClaudeAgent.buildOptions({ cwd: "/x" }, {}, sessionId, {})).not.toHaveProperty("outputFormat")
   })
 
+  it("asks for partial messages only when the session streams", () => {
+    expect(ClaudeAgent.buildOptions({ cwd: "/x", stream: { text: true } }, {}, sessionId, {})).toMatchObject({ includePartialMessages: true })
+    expect(ClaudeAgent.buildOptions({ cwd: "/x", stream: { thinking: true } }, {}, sessionId, {})).toMatchObject({ includePartialMessages: true })
+    expect(ClaudeAgent.buildOptions({ cwd: "/x", stream: { text: false } }, {}, sessionId, {})).not.toHaveProperty("includePartialMessages")
+    expect(ClaudeAgent.buildOptions({ cwd: "/x", stream: {} }, {}, sessionId, {})).not.toHaveProperty("includePartialMessages")
+    expect(ClaudeAgent.buildOptions({ cwd: "/x" }, {}, sessionId, {})).not.toHaveProperty("includePartialMessages")
+  })
+
   it("dontAsk replaces bypassed permissions, with the layer's allowedTools", () => {
     const options = ClaudeAgent.buildOptions({ cwd: "/x" }, { permissionMode: "dontAsk", allowedTools: ["Read", "Bash(git log:*)"] }, sessionId, {})
     expect(options).toMatchObject({ permissionMode: "dontAsk", allowedTools: ["Read", "Bash(git log:*)"] })
@@ -377,6 +385,16 @@ describe("ClaudeAgent.classifyOutcome", () => {
 const lifecycle = (command_uuid: string, state: string) => frameOf({ type: "command_lifecycle", command_uuid, state })
 const tagsOf = (events: ReadonlyArray<AgentEvent>) => events.filter((e) => e._tag !== "Other").map((e) => e._tag)
 
+/** The deltas among `events`: tag, key, text and turn. */
+const deltas = (events: ReadonlyArray<AgentEvent>) =>
+  events.flatMap((e) => (e._tag === "TextDelta" || e._tag === "ThinkingDelta" ? [[e._tag, e.key, e.text, e.turnId]] : []))
+
+// The CLI sends a message one block to a frame, and each frame's content starts at 0.
+const whole = (id: string, block: unknown, parent: string | null = null) =>
+  frameOf({ type: "assistant", message: { id, content: [block] }, parent_tool_use_id: parent })
+
+const texts = (events: ReadonlyArray<AgentEvent>) => events.flatMap((e) => (e._tag === "Text" ? [[e.key, e.text]] : []))
+
 describe("ClaudeAgent.step", () => {
   const ctx = (nowMs = 0): ClaudeAgent.StepContext => ({ sessionId, resumed: false, capUsd: null, nowMs })
   const init = frameOf({ type: "system", subtype: "init", claude_code_version: "2.1.312", model: "m", session_id: sessionId })
@@ -438,6 +456,116 @@ describe("ClaudeAgent.step", () => {
     expect(events.filter((e) => e._tag === "MessageDropped")).toMatchObject([{ messageId: "u2", reason: "cancelled" }])
   })
 
+  const partial = (event: unknown, parent: string | null = null) => frameOf({ type: "stream_event", event, parent_tool_use_id: parent, uuid: "u-stream" })
+  const start = (id: string, parent: string | null = null) => partial({ type: "message_start", message: { id } }, parent)
+  const delta = (index: number, d: unknown, parent: string | null = null) => partial({ type: "content_block_delta", index, delta: d }, parent)
+  const text = (index: number, t: string, parent: string | null = null) => delta(index, { type: "text_delta", text: t }, parent)
+  const thinking = (index: number, t: string) => delta(index, { type: "thinking_delta", thinking: t })
+  const streaming = (stream: ClaudeAgent.StepContext["stream"], frames: ReadonlyArray<ClaudeSdk.Frame>, nowMs: (i: number) => number = (i) => i * 5000) => {
+    let state = ClaudeAgent.initialState
+    const events: Array<AgentEvent> = []
+    frames.forEach((frame, i) => {
+      const s = ClaudeAgent.step({ ...ctx(nowMs(i)), stream }, state, frame)
+      state = s.state
+      events.push(...s.events)
+    })
+    return events
+  }
+
+  const startBlock = (index: number, content_block: unknown) => partial({ type: "content_block_start", index, content_block })
+
+  describe("stream_event frames", () => {
+    const frames = [init, lifecycle("u1", "started"), start("msg_1"), thinking(0, "Hm. "), thinking(0, "Yes."), text(1, "Hel"), text(1, "lo"), start("msg_2"), text(0, "!")]
+
+    it("a Text has the key of the deltas that wrote it, with or without streaming", () => {
+      const told = [
+        init,
+        lifecycle("u1", "started"),
+        start("msg_1"),
+        thinking(0, "Hm."),
+        whole("msg_1", { type: "thinking", thinking: "Hm." }),
+        text(1, "Hello"),
+        start("msg_s", "tool_1"),
+        text(0, "sub", "tool_1"),
+        whole("msg_s", { type: "text", text: "sub" }, "tool_1"),
+        whole("msg_1", { type: "text", text: "Hello" }),
+        start("msg_2"),
+        text(0, "!"),
+        whole("msg_2", { type: "text", text: "!" }),
+      ]
+      const keys = [
+        ["msg_s:0", "sub"],
+        ["msg_1:1", "Hello"],
+        ["msg_2:0", "!"],
+      ]
+      const streamed = streaming({ text: true }, told)
+      expect(texts(streamed)).toEqual(keys)
+      expect(deltas(streamed).map(([, key, piece]) => [key, piece])).toEqual([
+        ["msg_1:1", "Hello"],
+        ["msg_s:0", "sub"],
+        ["msg_2:0", "!"],
+      ])
+      expect(texts(streaming(undefined, told))).toEqual(keys)
+    })
+
+    it("text and thinking deltas, keyed by the API message and the block's place in it", () => {
+      expect(deltas(streaming({ text: true, thinking: true }, frames))).toEqual([
+        ["ThinkingDelta", "msg_1:0", "Hm. ", "u1"],
+        ["ThinkingDelta", "msg_1:0", "Yes.", "u1"],
+        ["TextDelta", "msg_1:1", "Hel", "u1"],
+        ["TextDelta", "msg_1:1", "lo", "u1"],
+        ["TextDelta", "msg_2:0", "!", "u1"],
+      ])
+    })
+
+    it("each kind is its own switch, and what isn't asked for is a heartbeat", () => {
+      expect(deltas(streaming({ text: true }, frames)).map(([tag]) => tag)).toEqual(["TextDelta", "TextDelta", "TextDelta"])
+      expect(deltas(streaming({ thinking: true }, frames)).map(([tag]) => tag)).toEqual(["ThinkingDelta", "ThinkingDelta"])
+      const none = streaming(undefined, frames)
+      expect(deltas(none)).toEqual([])
+      // Five seconds apart, so none is throttled away: a model that streams is not idle.
+      expect(none.filter((e) => e._tag === "Heartbeat")).toHaveLength(7)
+      expect(none.some((e) => e._tag === "Other")).toBe(false)
+    })
+
+    it("deltas are never throttled, and the frames between them are heartbeats at most once a second", () => {
+      const events = streaming({ text: true }, [init, lifecycle("u1", "started"), start("msg_1"), text(0, "a"), text(0, "b"), partial({ type: "content_block_stop", index: 0 }), partial({ type: "message_stop" })], () => 0)
+      expect(tagsOf(events)).toEqual(["SessionStarted", "TurnStarted", "MessageLanded", "Heartbeat", "TextDelta", "TextDelta"])
+    })
+
+    it("a subagent's stream has its own message, and other deltas (a tool's input) are not text", () => {
+      const events = streaming({ text: true }, [init, lifecycle("u1", "started"), start("msg_1"), start("msg_sub", "toolu_1"), text(0, "main"), text(0, "sub", "toolu_1"), delta(1, { type: "input_json_delta", partial_json: "{" })])
+      expect(deltas(events).map(([, key, t]) => [key, t])).toEqual([
+        ["msg_1:0", "main"],
+        ["msg_sub:0", "sub"],
+      ])
+    })
+
+    it("a block that starts with some of its text reports that first", () => {
+      const events = streaming({ text: true, thinking: true }, [
+        init,
+        lifecycle("u1", "started"),
+        start("msg_1"),
+        startBlock(0, { type: "thinking", thinking: "So", signature: "" }),
+        thinking(0, "..."),
+        startBlock(1, { type: "text", text: "" }),
+        text(1, "Hi"),
+        startBlock(2, { type: "text", text: "A" }),
+        startBlock(3, { type: "tool_use", id: "toolu_1", name: "Bash", input: {} }),
+      ])
+      expect(deltas(events).map(([tag, key, t]) => [tag, key, t])).toEqual([
+        ["ThinkingDelta", "msg_1:0", "So"],
+        ["ThinkingDelta", "msg_1:0", "..."],
+        ["TextDelta", "msg_1:1", "Hi"],
+        ["TextDelta", "msg_1:2", "A"],
+      ])
+    })
+
+    it("a delta with no message_start before it is keyed by its own frame", () => {
+      expect(deltas(streaming({ text: true }, [init, lifecycle("u1", "started"), text(0, "x")]))).toEqual([["TextDelta", "u-stream:0", "x", "u1"]])
+    })
+  })
+
   it("throttles heartbeats to one per second", () => {
     const hb = frameOf({ type: "system", subtype: "thinking_tokens", estimated_tokens: 1, estimated_tokens_delta: 1 })
     const times = [0, 0, 0, 500, 1000, 1500, 2100]
@@ -490,6 +618,7 @@ describe("capabilities", () => {
       resume: true,
       fork: true,
       structuredOutput: true,
+      stream: true,
       cost: "reported",
       spendCap: "native",
       resetTimes: true,

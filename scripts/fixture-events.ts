@@ -118,6 +118,9 @@ const eventLine = (e: AgentEvent, id: ReturnType<typeof makeIds>): string | null
     case "Compacted":
       return `Compacted ${id("t", e.turnId)} ${e.trigger ?? "-"}`
     case "Heartbeat":
+    // As many as the model's pace made, so not for a snapshot; the `Text` they add up to is.
+    case "TextDelta":
+    case "ThinkingDelta":
       return null
     case "Other":
       return `Other ${kindOf(e.raw)}`

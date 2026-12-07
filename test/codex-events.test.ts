@@ -106,6 +106,9 @@ const cmd = (status: string, exitCode: number | null, aggregatedOutput: string |
   exitCode,
 })
 
+/** A delta as its tag, key, text and turn; any other event as its tag. */
+const shape = (events: ReadonlyArray<AgentEvent>) => events.map((e) => (e._tag === "TextDelta" || e._tag === "ThinkingDelta" ? [e._tag, e.key, e.text, e.turnId] : [e._tag]))
+
 describe("mapNotification", () => {
   it("maps a command to ToolCall on start and ToolResult on completion", () => {
     const s = mapState()
@@ -156,7 +159,7 @@ describe("mapNotification", () => {
     const s = mapState()
     expect(
       CodexEvents.mapNotification(n("item/completed", { turnId: "t", item: { type: "agentMessage", id: "a", text: "hi", phase: "final_answer" } }), s, 0)[0],
-    ).toMatchObject({ _tag: "Text", text: "hi", turnId: "t" })
+    ).toMatchObject({ _tag: "Text", key: "a", text: "hi", turnId: "t" })
     expect(CodexEvents.mapNotification(n("item/completed", { turnId: "t", item: { type: "contextCompaction", id: "c" } }), s, 0)[0]?._tag).toBe("Compacted")
     const retry = CodexEvents.mapNotification(
       n("error", { threadId: "th", turnId: "t", willRetry: true, error: err("responseStreamDisconnected", "Reconnecting... 2/5 (stream disconnected)") }),
@@ -168,6 +171,35 @@ describe("mapNotification", () => {
     expect(CodexEvents.mapNotification(n("thread/status/changed", {}), s, 0)[0]?._tag).toBe("Other")
     const raw = n("thread/name/updated", { x: 1 })
     expect(CodexEvents.mapNotification(raw, s, 0)[0].raw).toBe(raw)
+  })
+
+  it("text and reasoning-summary deltas are events on a session that streams them, and heartbeats otherwise", () => {
+    const text = (delta: string) => n("item/agentMessage/delta", { threadId: "th", turnId: "t-1", itemId: "msg-1", delta })
+    const summary = (summaryIndex: number, delta: string) => n("item/reasoning/summaryTextDelta", { threadId: "th", turnId: "t-1", itemId: "rs-1", summaryIndex, delta })
+    const frames = [summary(0, "Look"), summary(0, "ing"), summary(1, "Found"), text("Hel"), text("lo")]
+    const map = (stream: Parameters<typeof CodexEvents.makeMapState>[0]) => {
+      const s = CodexEvents.makeMapState(stream)
+      return frames.flatMap((frame) => CodexEvents.mapNotification(frame, s, 0))
+    }
+
+    // Never throttled: all at the same instant.
+    expect(shape(map({ text: true, thinking: true }))).toEqual([
+      ["ThinkingDelta", "rs-1:summary:0", "Look", "t-1"],
+      ["ThinkingDelta", "rs-1:summary:0", "ing", "t-1"],
+      ["ThinkingDelta", "rs-1:summary:1", "Found", "t-1"],
+      ["TextDelta", "msg-1", "Hel", "t-1"],
+      ["TextDelta", "msg-1", "lo", "t-1"],
+    ])
+    expect(shape(map({ text: true }))).toEqual([["Heartbeat"], ["TextDelta", "msg-1", "Hel", "t-1"], ["TextDelta", "msg-1", "lo", "t-1"]])
+    expect(shape(map({ thinking: true })).map(([tag]) => tag)).toEqual(["ThinkingDelta", "ThinkingDelta", "ThinkingDelta", "Heartbeat"])
+    expect(shape(map(undefined))).toEqual([["Heartbeat"]])
+    // The reasoning itself, where a model shows it, is a block of its own beside the summary.
+    const s = CodexEvents.makeMapState({ text: true, thinking: true })
+    expect(CodexEvents.mapNotification(n("item/reasoning/textDelta", { turnId: "t-1", itemId: "rs-1", delta: "x", contentIndex: 0 }), s, 0)).toMatchObject([
+      { _tag: "ThinkingDelta", key: "rs-1:content:0", text: "x" },
+    ])
+    // A delta whose params aren't what app-server promises is not read.
+    expect(CodexEvents.mapNotification(n("item/agentMessage/delta", null), s, 5000)).toMatchObject([{ _tag: "Heartbeat" }])
   })
 
   it("throttles heartbeats to one per second", () => {

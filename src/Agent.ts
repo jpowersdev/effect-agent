@@ -162,6 +162,24 @@ export const RunSettings = Schema.Struct({
    */
   outputSchema: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
   /**
+   * Report text as the model writes it, not only when a block is complete:
+   * `text` adds `TextDelta` events and `thinking` adds `ThinkingDelta`
+   * events. The whole-block `Text` events are the same either way.
+   *
+   * Off by default, because there is one event for every few words: each is
+   * decoded, sent to every subscriber and, on a detached session, written to
+   * the host's event log. Turn it on where someone is watching the answer
+   * arrive. Without it, the same frames are `Heartbeat`s at most once a
+   * second. Only where `capabilities.stream` is true; a session host from a
+   * release before 0.11.0 ignores it and sends no deltas.
+   */
+  stream: Schema.optionalKey(
+    Schema.Struct({
+      text: Schema.optionalKey(Schema.Boolean),
+      thinking: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+  /**
    * End a running turn `Stalled` after this long with no events. `Heartbeat`
    * events count, so a model that is thinking is not idle. While a tool call
    * is running (a `ToolCall` without its `ToolResult`) the limit is `toolIdle`,
@@ -299,6 +317,8 @@ export const Capabilities = Schema.Struct({
   fork: Schema.optionalKey(Schema.Boolean),
   /** `RunOptions.outputSchema` works. Absent from a host on a release before 0.10.0. */
   structuredOutput: Schema.optionalKey(Schema.Boolean),
+  /** `RunOptions.stream` works. Absent from a host on a release before 0.11.0. */
+  stream: Schema.optionalKey(Schema.Boolean),
   cost: Schema.Literals(["reported", "estimated", "none"]),
   spendCap: Schema.Literals(["native", "estimated", "none"]),
   resetTimes: Schema.Boolean,

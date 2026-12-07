@@ -105,6 +105,9 @@ const checks: ReadonlyArray<Check> = [
   { kind: "in", ours: "P.ItemNotification", theirs: "G.ItemCompletedNotification" },
   { kind: "in", ours: "P.TokenUsageNotification", theirs: "G.ThreadTokenUsageUpdatedNotification" },
   { kind: "in", ours: "P.ErrorNotification", theirs: "G.ErrorNotification" },
+  { kind: "in", ours: "P.AgentMessageDeltaNotification", theirs: "G.AgentMessageDeltaNotification" },
+  { kind: "in", ours: "P.ReasoningSummaryTextDeltaNotification", theirs: "G.ReasoningSummaryTextDeltaNotification" },
+  { kind: "in", ours: "P.ReasoningTextDeltaNotification", theirs: "G.ReasoningTextDeltaNotification" },
   { kind: "in", ours: "P.RateLimitsUpdatedNotification", theirs: "G.AccountRateLimitsUpdatedNotification" },
   { kind: "known", ours: "P.NotificationMethod", theirs: `G.ServerNotification["method"]` },
   {
