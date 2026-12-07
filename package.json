@@ -43,6 +43,7 @@
   "packageManager": "pnpm@12.9.0",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "effect-tsgo oxlint --deny-warnings src test scripts examples",
     "test": "vitest run",
     "live:claude": "node scripts/live-claude.ts",
     "live:codex": "node scripts/live-codex.ts",
@@ -68,10 +69,13 @@
     "@effect/docgen": "4.1.0",
     "@effect/platform-bun": "4.1.0",
     "@effect/platform-node": "4.1.0",
+    "@effect/tsgo": "0.76.0",
     "@effect/vitest": "4.1.0",
     "@types/node": "^26.6.6",
     "babel-plugin-annotate-pure-calls": "^0.5.0",
     "effect": "4.1.0",
+    "oxlint": "1.96.0",
+    "oxlint-tsgolint": "7.0.2009",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.0.5"
