@@ -38,6 +38,7 @@ import type {
   HookInput,
   McpServerConfig,
   Options,
+  SDKPartialAssistantMessage,
   SDKRateLimitInfo,
   SDKResultMessage,
   SDKUserMessage,
@@ -405,6 +406,8 @@ export const buildOptions = (
     ...(config.settingSources !== undefined && { settingSources: [...config.settingSources] }),
     ...(run.spendCapUsd !== undefined && { maxBudgetUsd: run.spendCapUsd }),
     // The session's: Claude Code takes it when it starts, and holds every turn to it.
+    // Only then does Claude Code send `stream_event` frames, one for every few words.
+    ...((run.stream?.text === true || run.stream?.thinking === true) && { includePartialMessages: true }),
     ...(run.outputSchema !== undefined && { outputFormat: { type: "json_schema" as const, schema: run.outputSchema } }),
     ...(config.pathToClaudeCodeExecutable !== undefined && {
       pathToClaudeCodeExecutable: config.pathToClaudeCodeExecutable,
@@ -595,8 +598,53 @@ export const limitWindows = (info: SDKRateLimitInfo): Array<LimitWindowStatus> =
 
 const isHeartbeat = (frame: { readonly type: string; readonly subtype?: unknown }) =>
   frame.type === "tool_progress" ||
+  // The ones `streamEvents` doesn't turn into deltas: a model at work.
+  frame.type === "stream_event" ||
   (frame.type === "system" &&
     (frame.subtype === "thinking_tokens" || frame.subtype === "status" || frame.subtype === "task_progress"))
+
+/**
+ * A `stream_event` frame as delta events, for the kinds `RunOptions.stream` asks for, and
+ * the message each stream is on after it. A frame that is no delta has no events (and is a
+ * heartbeat).
+ *
+ * A text block's key is its API message and its place in it; the `assistant` frame with the
+ * whole block follows its last delta.
+ *
+ * @internal
+ */
+export const streamEvents = (
+  frame: SDKPartialAssistantMessage,
+  streams: Readonly<Record<string, string>>,
+  stream: RunOptions["stream"],
+  turnId: TurnId | null,
+): { readonly events: Array<AgentEvent>; readonly streams: Readonly<Record<string, string>> } => {
+  const { event } = frame
+  const parent = frame.parent_tool_use_id ?? ""
+  if (event.type === "message_start") {
+    return { events: [], streams: streams[parent] === event.message.id ? streams : { ...streams, [parent]: event.message.id } }
+  }
+  // A block may start with some of its text, before any delta.
+  const piece =
+    event.type === "content_block_delta"
+      ? event.delta.type === "text_delta"
+        ? { tag: "TextDelta" as const, index: event.index, text: event.delta.text }
+        : event.delta.type === "thinking_delta"
+          ? { tag: "ThinkingDelta" as const, index: event.index, text: event.delta.thinking }
+          : null
+      : event.type === "content_block_start"
+        ? event.content_block.type === "text"
+          ? { tag: "TextDelta" as const, index: event.index, text: event.content_block.text }
+          : event.content_block.type === "thinking"
+            ? { tag: "ThinkingDelta" as const, index: event.index, text: event.content_block.thinking }
+            : null
+        : null
+  if (piece === null || piece.text === "") return { events: [], streams }
+  if (piece.tag === "TextDelta" ? stream?.text !== true : stream?.thinking !== true) return { events: [], streams }
+  // A stream joined after its `message_start` (there is none to join, but the frame's own id is as good a name).
+  const key = `${streams[parent] ?? frame.uuid}:${piece.index}`
+  return { events: [{ _tag: piece.tag, turnId, key, text: piece.text, raw: frame }], streams }
+}
 
 /**
  * Events for frames whose mapping does not depend on turn state. Lifecycle,
@@ -866,6 +914,11 @@ export interface State {
    * turn's own message as `cancelled`; that is not a dropped message.
    */
   readonly landed: ReadonlySet<string>
+  /**
+   * The API message each stream is writing, by `parent_tool_use_id` ("" for the
+   * session's own): `message_start` names it, and its deltas don't.
+   */
+  readonly streams: Readonly<Record<string, string>>
 }
 
 /**
@@ -881,6 +934,7 @@ export const initialState: State = {
   lastHeartbeatMs: null,
   lifecycle: false,
   landed: new Set(),
+  streams: {},
 }
 
 const withLanded = (state: State, id: string): State => ({ ...state, landed: new Set(state.landed).add(id) })
@@ -896,6 +950,8 @@ export interface StepContext {
   readonly capUsd: number | null
   /** The session has `RunOptions.outputSchema`. */
   readonly structured?: boolean
+  /** `RunOptions.stream`: which `stream_event` frames become delta events. */
+  readonly stream?: RunOptions["stream"]
   readonly nowMs: number
   /** The oldest message sent but not yet landed, for CLIs without lifecycle frames. */
   readonly nextPending?: string | null
@@ -1059,6 +1115,11 @@ const stepFrame = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame): Step
   }
 
   const turnId = state.turn?.turnId ?? null
+  if (frame.type === "stream_event") {
+    const streamed = streamEvents(frame, state.streams, ctx.stream, turnId)
+    if (streamed.events.length > 0) return { state, events: streamed.events }
+    if (streamed.streams !== state.streams) return step(ctx, { ...state, streams: streamed.streams }, frame)
+  }
   if (isHeartbeat(frame)) {
     if (state.lastHeartbeatMs !== null && ctx.nowMs - state.lastHeartbeatMs < heartbeatIntervalMs) {
       return { state, events: [] }
@@ -1164,7 +1225,13 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
   const runtime = yield* Session.make({ provider, watchdog: run.watchdog, stallGrace: config.stallGrace })
   const { turns } = runtime
 
-  const ctx = { sessionId, resumed: run.resume !== undefined, capUsd: run.spendCapUsd ?? null, structured: run.outputSchema !== undefined }
+  const ctx = {
+    sessionId,
+    resumed: run.resume !== undefined,
+    capUsd: run.spendCapUsd ?? null,
+    structured: run.outputSchema !== undefined,
+    stream: run.stream,
+  }
   let state = initialState
   /** Set as soon as the frame stream ends, so calls made while the last turn resolves already fail. */
   let closed: { readonly error: AgentError | null } | null = null
@@ -1551,6 +1618,7 @@ export const capabilities = (version: string | null): Capabilities => ({
   fork: true,
   cost: "reported",
   structuredOutput: true,
+  stream: true,
   spendCap: "native",
   resetTimes: true,
   hooks: true,

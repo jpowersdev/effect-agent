@@ -80,6 +80,46 @@ export const UserMessage = Schema.TaggedStruct("UserMessage", {
 export const Text = Schema.TaggedStruct("Text", { turnId: Schema.NullOr(TurnId), text: Schema.String, raw })
 
 /**
+ * A piece of assistant text as the model writes it, on a session opened with
+ * `RunOptions.stream.text`. The deltas with one `key`, joined in order, are
+ * one block of text; the whole block still arrives after them as a `Text`
+ * event, so use one or the other, or show the deltas and replace them with
+ * the `Text` when it comes.
+ *
+ * @since 0.11.0
+ * @category events
+ */
+export const TextDelta = Schema.TaggedStruct("TextDelta", {
+  turnId: Schema.NullOr(TurnId),
+  /** The block of text this is a piece of: the same for all its deltas, and no other block's in the session. */
+  key: Schema.String,
+  /** The new text only, not the text so far. */
+  text: Schema.String,
+  raw,
+})
+
+/**
+ * A piece of the model's reasoning as it arrives, on a session opened with
+ * `RunOptions.stream.thinking`: Claude's thinking, or Codex's summary of its
+ * reasoning (and the reasoning itself, from the models that show it). The
+ * deltas with one `key`, joined in order, are one block (on Codex, one part
+ * of the summary). There is no whole-block event for
+ * reasoning. A model or provider that keeps its reasoning to itself sends
+ * none.
+ *
+ * @since 0.11.0
+ * @category events
+ */
+export const ThinkingDelta = Schema.TaggedStruct("ThinkingDelta", {
+  turnId: Schema.NullOr(TurnId),
+  /** The block of reasoning this is a piece of. */
+  key: Schema.String,
+  /** The new text only. */
+  text: Schema.String,
+  raw,
+})
+
+/**
  * @since 0.1.0
  * @category events
  */
@@ -189,6 +229,8 @@ export const AgentEvent = Schema.Union([
   MessageDropped,
   UserMessage,
   Text,
+  TextDelta,
+  ThinkingDelta,
   ToolCall,
   ToolResult,
   Retrying,

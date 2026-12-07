@@ -1023,7 +1023,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
   // and come back as inputs. So there is no window between deciding on the
   // state and acting on it for another fiber to change it in.
 
-  const mapState = Events.makeMapState()
+  const mapState = Events.makeMapState(options.stream)
   let state = initialState
   /** Messages waiting for the running turn to end. */
   const queue: Array<Queued> = []
@@ -1631,6 +1631,7 @@ export const make = (options: CodexAgentOptions = {}) =>
         fork: true,
         cost: "estimated" as const,
         structuredOutput: true,
+        stream: true,
         spendCap: "estimated" as const,
         resetTimes: true,
         hooks: true,

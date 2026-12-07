@@ -76,6 +76,37 @@ describe("CodexAgent over replays", () => {
     }).pipe(Effect.provide(agent("simple"))),
   )
 
+  it.live("stream.text: a recorded answer's deltas, joined, are its Text; without it there are none", () =>
+    Effect.gen(function* () {
+      const a = yield* Agent
+      const run = (options: RunOptions) =>
+        Effect.gen(function* () {
+          const session = yield* a.open(options)
+          const { events, fiber } = yield* collect(session)
+          yield* session.turn("Run the shell command `echo hello-from-codex` and then reply with the word done.")
+          yield* session.end
+          yield* Fiber.join(fiber)
+          return events
+        }).pipe(Effect.scoped)
+
+      const streamed = yield* run({ ...base, stream: { text: true } })
+      const deltas = streamed.filter(is("TextDelta"))
+      const texts = streamed.filter(is("Text"))
+      expect(deltas.length).toBeGreaterThan(texts.length)
+      // One key for each message, in the order the messages came, and its deltas joined are the message.
+      const keys = [...new Set(deltas.map((e) => e.key))]
+      expect(keys.map((key) => deltas.filter((e) => e.key === key).map((e) => e.text).join(""))).toEqual(texts.map((e) => e.text))
+      // A message's deltas all come before the message whole, and after the one before it.
+      const order = streamed.flatMap((e) => (e._tag === "TextDelta" ? [e.key] : e._tag === "Text" ? ["Text"] : []))
+      expect(order.filter((entry, i) => entry !== order[i - 1])).toEqual(keys.flatMap((key) => [key, "Text"]))
+      expect(deltas.every((e) => e.turnId === texts[0].turnId)).toBe(true)
+
+      const plain = yield* run(base)
+      expect(plain.some(is("TextDelta"))).toBe(false)
+      expect(plain.filter(is("Text")).map((e) => e.text)).toEqual(texts.map((e) => e.text))
+    }).pipe(Effect.provide(agent("command"))),
+  )
+
   it.live("command execution", () =>
     Effect.gen(function* () {
       const session = yield* (yield* Agent).open(base)

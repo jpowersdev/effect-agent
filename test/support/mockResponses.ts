@@ -43,6 +43,8 @@ const RequestBody = Schema.fromJsonString(
   }),
 )
 
+const MessageContent = Schema.Array(Schema.Struct({ text: Schema.optional(Schema.String) }))
+
 const toolNames = (tool: Tool): ReadonlyArray<string> =>
   tool.tools !== undefined ? tool.tools.map((t) => `${tool.name}/${t.name}`) : [tool.name ?? tool.type ?? "?"]
 
@@ -93,9 +95,20 @@ export const make: Effect.Effect<MockResponses, never, Scope.Scope> = Effect.acq
         const id = `r${requests.length}`
         const item = script.shift() ?? { type: "message", role: "assistant", id: `m${requests.length}`, content: [{ type: "output_text", text: "done" }] }
         res.writeHead(200, { "content-type": "text/event-stream" })
+        // A message is written in pieces before it is done, as a model writes: a session that streams reports each.
+        const text = item.type === "message" ? Schema.decodeUnknownSync(MessageContent)(item.content)[0]?.text ?? "" : ""
+        const half = Math.ceil(text.length / 2)
+        const writing =
+          text === ""
+            ? []
+            : [
+                { type: "response.output_item.added", output_index: 0, item: { ...item, content: [] } },
+                ...[text.slice(0, half), text.slice(half)].map((delta) => ({ type: "response.output_text.delta", item_id: item.id, output_index: 0, content_index: 0, delta })),
+              ]
         res.end(
           sse([
             { type: "response.created", response: { id } } as { type: string },
+            ...writing,
             { type: "response.output_item.done", item } as { type: string },
             { type: "response.completed", response: { id, usage } } as { type: string },
           ]),

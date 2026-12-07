@@ -472,6 +472,29 @@ export interface TokenUsageNotification {
   readonly turnId: string
   readonly tokenUsage: ThreadTokenUsage
 }
+/** `item/agentMessage/delta`: the next piece of an `agentMessage` item's text. */
+export interface AgentMessageDeltaNotification {
+  readonly threadId: string
+  readonly turnId: string
+  readonly itemId: string
+  readonly delta: string
+}
+/** `item/reasoning/summaryTextDelta`: the next piece of one part of a `reasoning` item's summary. */
+export interface ReasoningSummaryTextDeltaNotification {
+  readonly threadId: string
+  readonly turnId: string
+  readonly itemId: string
+  readonly delta: string
+  readonly summaryIndex: number
+}
+/** `item/reasoning/textDelta`: the next piece of a `reasoning` item's own text, from a model that shows it. */
+export interface ReasoningTextDeltaNotification {
+  readonly threadId: string
+  readonly turnId: string
+  readonly itemId: string
+  readonly delta: string
+  readonly contentIndex: number
+}
 export interface ErrorNotification {
   readonly threadId: string
   readonly turnId: string
@@ -489,6 +512,9 @@ type ReadNotification =
   | { readonly method: "thread/tokenUsage/updated"; readonly params: TokenUsageNotification }
   | { readonly method: "account/rateLimits/updated"; readonly params: RateLimitsUpdatedNotification }
   | { readonly method: "error"; readonly params: ErrorNotification }
+  | { readonly method: "item/agentMessage/delta"; readonly params: AgentMessageDeltaNotification }
+  | { readonly method: "item/reasoning/summaryTextDelta"; readonly params: ReasoningSummaryTextDeltaNotification }
+  | { readonly method: "item/reasoning/textDelta"; readonly params: ReasoningTextDeltaNotification }
 
 /**
  * A frame whose `method` is one of `NotificationMethod`, with the `params`
@@ -507,9 +533,9 @@ const notificationParamsRead = {
   "thread/tokenUsage/updated": true,
   "account/rateLimits/updated": true,
   error: true,
-  "item/agentMessage/delta": false,
-  "item/reasoning/textDelta": false,
-  "item/reasoning/summaryTextDelta": false,
+  "item/agentMessage/delta": true,
+  "item/reasoning/textDelta": true,
+  "item/reasoning/summaryTextDelta": true,
   "item/reasoning/summaryPartAdded": false,
   "item/commandExecution/outputDelta": false,
   "item/fileChange/outputDelta": false,

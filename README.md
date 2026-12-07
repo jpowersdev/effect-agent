@@ -66,6 +66,7 @@ Each provider is two layers: a transport (`ClaudeSdk`, `CodexAppServer`) and an 
 | Resume, history | ✅ | ✅ |
 | Fork (`resume` with `fork: true`) | ✅ the SDK's `forkSession`, under an id this library picks | ✅ `thread/fork` |
 | Structured output (`outputSchema`) | ✅ the SDK's `outputFormat`, fixed when the session starts | ✅ `outputSchema` on every `turn/start`; the schema must be OpenAI's strict form |
+| Streaming (`stream`: `TextDelta`, `ThinkingDelta`) | ✅ the SDK's partial messages | ✅ `item/agentMessage/delta` and the reasoning deltas |
 | Cost | ✅ reported | 🟡 estimated: tokens × `CodexAgent.CodexPricing` (this release's prices unless you provide others) |
 | Spend cap | ✅ native (`maxBudgetUsd`) | 🟡 estimated, enforced by interrupting |
 | Usage-limit reset times | ✅ | ✅ |
@@ -108,7 +109,7 @@ The library imports no platform package; `effect` is a peer dependency. Where Ef
 - `subscribe` / `events`: the normalized event stream; every subscription starts with `SessionStarted`.
 - `sessionId`, `location` (the transcript file), `pid`.
 
-`RunOptions` covers `cwd`, `env` (`undefined` removes a variable; nesting markers such as `CLAUDECODE` are always removed, and Codex sessions also drop Claude Code's `CLAUDE_CODE_OAUTH_TOKEN`, since Codex hands its environment to every command it runs), `model`, `effort`, `appendSystemPrompt` (added to the default, never replacing it), `disable`, `mcp`, `mcpServers`, `spendCapUsd`, `resume`, `fork` (with `resume`: go on with a copy of that session under a new id, leaving the original as it was), `outputSchema` (a JSON Schema every turn answers in; the parsed answer is `TurnSucceeded.structured`), `watchdog` and `hooks`. Permissions are off unless the provider layer says otherwise (`ClaudeAgentOptions.permissionMode`, `CodexAgentOptions.sandbox`). Without `mcp`, a session loads no MCP servers but its own `mcpServers`: none of the user's, no claude.ai connectors, no ChatGPT apps (but see Codex's `config.toml` above). `RunSettings` is `RunOptions` without `hooks` as a Schema, for storing options or sending them to another process (durations encode as millis); `settingsOf` drops the hooks.
+`RunOptions` covers `cwd`, `env` (`undefined` removes a variable; nesting markers such as `CLAUDECODE` are always removed, and Codex sessions also drop Claude Code's `CLAUDE_CODE_OAUTH_TOKEN`, since Codex hands its environment to every command it runs), `model`, `effort`, `appendSystemPrompt` (added to the default, never replacing it), `disable`, `mcp`, `mcpServers`, `spendCapUsd`, `resume`, `fork` (with `resume`: go on with a copy of that session under a new id, leaving the original as it was), `outputSchema` (a JSON Schema every turn answers in; the parsed answer is `TurnSucceeded.structured`), `stream` (`{ text, thinking }`: report text and reasoning as the model writes them, as `TextDelta` and `ThinkingDelta` events; off by default), `watchdog` and `hooks`. Permissions are off unless the provider layer says otherwise (`ClaudeAgentOptions.permissionMode`, `CodexAgentOptions.sandbox`). Without `mcp`, a session loads no MCP servers but its own `mcpServers`: none of the user's, no claude.ai connectors, no ChatGPT apps (but see Codex's `config.toml` above). `RunSettings` is `RunOptions` without `hooks` as a Schema, for storing options or sending them to another process (durations encode as millis); `settingsOf` drops the hooks.
 
 ### MCP servers and connectors
 
@@ -151,7 +152,7 @@ Without `mcp` they are the only servers, and every tool on them can be called. W
 
 ## Events
 
-`SessionStarted`, `TurnStarted`, `MessageLanded`, `MessageDropped`, `UserMessage` (history), `Text`, `ToolCall` (with a one-line `summary`), `ToolResult`, `Retrying` (a retry, not an error), `LimitsUpdated`, `Compacted`, `Heartbeat`, `TurnEnded` (outcome, tokens, cost), and `Other`. Every event carries the provider's original frame in `raw`.
+`SessionStarted`, `TurnStarted`, `MessageLanded`, `MessageDropped`, `UserMessage` (history), `Text`, `TextDelta` and `ThinkingDelta` (text and reasoning as the model writes them, on a session opened with `stream`), `ToolCall` (with a one-line `summary`), `ToolResult`, `Retrying` (a retry, not an error), `LimitsUpdated`, `Compacted`, `Heartbeat`, `TurnEnded` (outcome, tokens, cost), and `Other`. Every event carries the provider's original frame in `raw`.
 
 ## Endings
 
