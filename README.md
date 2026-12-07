@@ -216,6 +216,37 @@ Without one, processes are still stopped when the session ends, and as soon as a
 
 `watchdog: { idle, toolIdle, grace }` ends a quiet turn `Stalled`. Heartbeats count as activity, so a model that is thinking is not idle; `toolIdle` applies while a tool call runs.
 
+## Worktrees
+
+`Worktree` gives a session its own checkout and tells you which checkouts can go.
+
+```ts
+import { Worktree } from "@jpowersdev/effect-agent"
+
+// ~/.effect-agent/worktrees/app/feat-search, on a new branch cut from origin/main
+const { path } = yield* Worktree.create({
+  repository: "/code/app",
+  branch: "feat/search",
+  base: "origin/main",
+})
+
+// Every worktree the repository has, whoever made it
+const all = yield* Worktree.list({ repository: "/code/app" })
+for (const worktree of all) {
+  console.log(worktree.path, worktree.safeToRemove ? "safe to remove" : worktree.wouldLose.join("; "))
+}
+
+// Fails with WorkWouldBeLost unless nothing would be lost, or `force: true`
+yield* Worktree.remove({ repository: "/code/app", path })
+```
+
+- **`create`** names the folder after the branch and adds a suffix only when that name is taken. It checks out the branch as it is when it already exists. Pass `root` to put worktrees somewhere other than `~/.effect-agent/worktrees`.
+- **`list`** keeps no record of its own: it reads `git worktree list`, so it includes worktrees made by hand or by other tools (`isOurs` says which live under the root) and is right after a restart. Each entry carries its uncommitted changes, whether its branch is `tracked`, `gone` or was never pushed, its unpushed commits, whether it is `merged` or `squashed` into `base` (the remote's default branch unless given), and its last commit time. `safeToRemove` means no uncommitted changes and every commit either in the base or pushed. It compares against what was last fetched and does not fetch.
+- **`remove`** takes one worktree and leaves its branch alone. It never removes the repository's own checkout.
+- **`prune`** clears git's records of worktrees whose folders are already gone, and returns their paths.
+
+Nothing is removed automatically, and nothing is removed without being named.
+
 ## Reattach
 
 `DetachedAgent.layer` runs each session in its own host process, so it survives the process that opened it (e.g. a runner restarting to deploy). Another process can reattach by id, catch up on what it missed, and keep controlling it.

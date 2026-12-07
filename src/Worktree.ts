@@ -1,0 +1,540 @@
+/**
+ * Git worktrees for sessions: make one, see every one a repository has, and
+ * remove one when asked.
+ *
+ * Nothing here remembers anything. `list` reads git's own record
+ * (`git worktree list`), so it also shows worktrees made by hand or by
+ * another tool, and it is right after a crash or a restart. For each one it
+ * reports the facts that answer "can this be deleted": uncommitted changes,
+ * unpushed commits, whether the branch is in the base branch, and when it
+ * last changed.
+ *
+ * Nothing is ever removed automatically. `create` only adds, `remove` takes
+ * one named worktree and refuses when work would be lost unless forced, and
+ * `prune` only clears git's records of worktrees whose folders are already
+ * gone.
+ *
+ * Worktrees made here live under one folder, `~/.effect-agent/worktrees/<project>/<name>`
+ * by default, which is how `list` tells its own from everyone else's.
+ *
+ * @since 0.10.0
+ */
+import { execFile } from "node:child_process"
+import { randomBytes } from "node:crypto"
+import { existsSync, mkdirSync, realpathSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, dirname, join, resolve, sep } from "node:path"
+import { DateTime, Effect, Option, Schema } from "effect"
+
+/**
+ * A git command failed, or git said something that could not be read.
+ *
+ * @since 0.10.0
+ * @category errors
+ */
+export class WorktreeError extends Schema.TaggedError<WorktreeError>()("WorktreeError", {
+  message: Schema.String,
+  /** The git arguments that failed, when it was a command. */
+  command: Schema.optional(Schema.String),
+}) {}
+
+/**
+ * `remove` was asked for a worktree that holds work found nowhere else, and
+ * was not told to force it.
+ *
+ * @since 0.10.0
+ * @category errors
+ */
+export class WorkWouldBeLost extends Schema.TaggedError<WorkWouldBeLost>()("WorkWouldBeLost", {
+  path: Schema.String,
+  /** What would be lost, one line each. */
+  reasons: Schema.Array(Schema.String),
+}) {
+  /**
+   * @since 0.10.0
+   */
+  override get message(): string {
+    return `Removing ${this.path} would lose work: ${this.reasons.join("; ")}`
+  }
+}
+
+/**
+ * `remove` was asked for a path that is not one of the repository's
+ * worktrees, or is the repository's own checkout.
+ *
+ * @since 0.10.0
+ * @category errors
+ */
+export class NotAWorktree extends Schema.TaggedError<NotAWorktree>()("NotAWorktree", {
+  path: Schema.String,
+  message: Schema.String,
+}) {}
+
+/**
+ * Where a worktree's branch stands against its remote: `tracked` (it has an
+ * upstream that exists), `gone` (it had one, and the remote branch has been
+ * deleted, as happens after a merge) or `none` (it was never pushed).
+ *
+ * @since 0.10.0
+ * @category models
+ */
+export const Upstream = Schema.Literals(["tracked", "gone", "none"])
+
+/**
+ * @since 0.10.0
+ * @category models
+ */
+export type Upstream = typeof Upstream.Type
+
+/**
+ * Whether a worktree's commits are in the base branch: `merged` (every
+ * commit is), `squashed` (the base holds one commit with the same change, as
+ * a squash merge leaves) or `no`.
+ *
+ * @since 0.10.0
+ * @category models
+ */
+export const Merged = Schema.Literals(["merged", "squashed", "no"])
+
+/**
+ * @since 0.10.0
+ * @category models
+ */
+export type Merged = typeof Merged.Type
+
+/**
+ * One worktree of a repository, with what is needed to judge whether it can
+ * be deleted. `safeToRemove` sums the facts up; the facts stay beside it.
+ *
+ * @since 0.10.0
+ * @category models
+ */
+export const Worktree = Schema.Struct({
+  path: Schema.String,
+  /** None when it is on a detached HEAD. */
+  branch: Schema.OptionFromNullOr(Schema.String),
+  head: Schema.String,
+  /** The repository's own checkout, which is listed first and is never removed. */
+  isMain: Schema.Boolean,
+  /** It lives under this library's folder, so this library made it. */
+  isOurs: Schema.Boolean,
+  /** Git still has a record of it and its folder is gone. `prune` clears these. */
+  isMissing: Schema.Boolean,
+  isLocked: Schema.Boolean,
+  /** Files changed, staged or untracked. */
+  uncommittedChanges: Schema.Int,
+  upstream: Upstream,
+  /** Commits the upstream does not have. None unless `upstream` is `tracked`. */
+  unpushedCommits: Schema.OptionFromNullOr(Schema.Int),
+  merged: Merged,
+  lastCommitAt: Schema.OptionFromNullOr(Schema.DateTimeUtcFromMillis),
+  /**
+   * Nothing would be lost by removing it: no uncommitted changes, and its
+   * commits are in the base branch or fully pushed.
+   */
+  safeToRemove: Schema.Boolean,
+  /** Why not, one line each. Empty when `safeToRemove`. */
+  wouldLose: Schema.Array(Schema.String),
+})
+
+/**
+ * @since 0.10.0
+ * @category models
+ */
+export type Worktree = typeof Worktree.Type
+
+/**
+ * Where this library puts worktrees unless told otherwise:
+ * `~/.effect-agent/worktrees`.
+ *
+ * @since 0.10.0
+ * @category constants
+ */
+export const defaultRoot = (): string => join(homedir(), ".effect-agent", "worktrees")
+
+interface GitResult {
+  readonly code: number
+  readonly stdout: string
+  readonly stderr: string
+}
+
+/** Runs git and hands back how it ended; a git that cannot start is the only failure. */
+const run = (
+  cwd: string,
+  args: ReadonlyArray<string>,
+  options?: { readonly input?: string },
+): Effect.Effect<GitResult, WorktreeError> =>
+  Effect.callback<GitResult, WorktreeError>((resume) => {
+    const child = execFile(
+      "git",
+      [...args],
+      { cwd, maxBuffer: 256 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (error !== null && typeof error.code !== "number") {
+          resume(Effect.fail(new WorktreeError({ message: error.message, command: args.join(" ") })))
+          return
+        }
+        resume(Effect.succeed({ code: error === null ? 0 : (error.code as number), stdout, stderr }))
+      },
+    )
+    if (options?.input !== undefined) {
+      // A git that exits before reading everything is reported by its exit, not by this pipe.
+      child.stdin?.on("error", () => {})
+      child.stdin?.end(options.input)
+    }
+    return Effect.sync(() => {
+      child.kill()
+    })
+  })
+
+/** Runs git and fails unless it exits cleanly. */
+const git = (cwd: string, args: ReadonlyArray<string>): Effect.Effect<string, WorktreeError> =>
+  Effect.flatMap(run(cwd, args), ({ code, stderr, stdout }) =>
+    code === 0
+      ? Effect.succeed(stdout.trim())
+      : Effect.fail(new WorktreeError({ message: stderr.trim() || `git exited with ${code}`, command: args.join(" ") })),
+  )
+
+/**
+ * One record of `git worktree list --porcelain`.
+ *
+ * @since 0.10.0
+ * @category models
+ */
+export interface Listed {
+  readonly path: string
+  readonly head: string
+  readonly branch: Option.Option<string>
+  readonly isBare: boolean
+  readonly isLocked: boolean
+  readonly isPrunable: boolean
+}
+
+const BRANCH_PREFIX = "refs/heads/"
+
+/**
+ * Reads the output of `git worktree list --porcelain -z`.
+ *
+ * @since 0.10.0
+ * @category utils
+ */
+export const parseList = (output: string): ReadonlyArray<Listed> =>
+  output
+    .split("\0\0")
+    .map((record) => record.split("\0").filter((line) => line !== ""))
+    .filter((lines) => lines.length > 0)
+    .map((lines) => {
+      const value = (key: string) =>
+        Option.map(
+          Option.fromNullishOr(lines.find((line) => line === key || line.startsWith(`${key} `))),
+          (line) => line.slice(key.length + 1),
+        )
+      return {
+        path: Option.getOrElse(value("worktree"), () => ""),
+        head: Option.getOrElse(value("HEAD"), () => ""),
+        branch: Option.map(value("branch"), (ref) =>
+          ref.startsWith(BRANCH_PREFIX) ? ref.slice(BRANCH_PREFIX.length) : ref,
+        ),
+        isBare: Option.isSome(value("bare")),
+        isLocked: Option.isSome(value("locked")),
+        isPrunable: Option.isSome(value("prunable")),
+      }
+    })
+
+/**
+ * The folder name for a branch: the branch, with anything a path cannot
+ * carry turned into a dash.
+ *
+ * @since 0.10.0
+ * @category utils
+ */
+export const nameFor = (branch: string): string =>
+  branch
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "")
+    .slice(0, 80) || "worktree"
+
+const within = (root: string, path: string): boolean => {
+  const base = resolve(root)
+  return resolve(path).startsWith(base + sep)
+}
+
+/** A path as git reports it, when the folder is there to ask. */
+const real = (path: string): string => {
+  try {
+    return realpathSync(path)
+  } catch {
+    return resolve(path)
+  }
+}
+
+/**
+ * What would be lost by removing a worktree, from its facts. Empty means
+ * nothing would.
+ *
+ * @since 0.10.0
+ * @category utils
+ */
+export const wouldLose = (facts: {
+  readonly uncommittedChanges: number
+  readonly upstream: Upstream
+  readonly unpushedCommits: Option.Option<number>
+  readonly merged: Merged
+}): ReadonlyArray<string> => {
+  const reasons: Array<string> = []
+  if (facts.uncommittedChanges > 0) {
+    reasons.push(`${facts.uncommittedChanges} uncommitted ${facts.uncommittedChanges === 1 ? "change" : "changes"}`)
+  }
+  if (facts.merged === "no") {
+    const unpushed = Option.getOrElse(facts.unpushedCommits, () => 0)
+    if (facts.upstream === "tracked" && unpushed > 0) {
+      reasons.push(`${unpushed} unpushed ${unpushed === 1 ? "commit" : "commits"}`)
+    } else if (facts.upstream === "none") {
+      reasons.push("commits that are not in the base branch and were never pushed")
+    } else if (facts.upstream === "gone") {
+      reasons.push("commits that are not in the base branch, and its remote branch is gone")
+    }
+  }
+  return reasons
+}
+
+/** The repository's own checkout, whichever of its worktrees `repository` points into. */
+const mainCheckout = (repository: string): Effect.Effect<string, WorktreeError> =>
+  Effect.map(git(repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), (commonDir) =>
+    basename(commonDir) === ".git" ? dirname(commonDir) : commonDir,
+  )
+
+/** The branch a repository's work is merged into, as its remote names it. */
+const defaultBase = (repository: string): Effect.Effect<string, WorktreeError> =>
+  Effect.flatMap(run(repository, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]), ({ code, stdout }) =>
+    code === 0
+      ? Effect.succeed(stdout.trim())
+      : Effect.map(git(repository, ["branch", "--show-current"]), (current) => current || "HEAD"),
+  )
+
+/** The most changed files a squash check will look for; past this it says no. */
+const SQUASH_FILE_LIMIT = 2000
+
+/** The ids `git patch-id` gives the patches in `patch`, which stand for a change whatever its commit. */
+const patchIds = (cwd: string, patch: string): Effect.Effect<ReadonlyArray<string>, WorktreeError> =>
+  Effect.map(run(cwd, ["patch-id", "--stable"], { input: patch }), ({ stdout }) =>
+    stdout
+      .split("\n")
+      .map((line) => line.split(" ")[0] ?? "")
+      .filter((id) => id !== ""),
+  )
+
+/**
+ * Whether the base holds one commit carrying the whole of `HEAD`'s change,
+ * as a squash merge leaves. It compares the branch's change as one patch
+ * with each commit the base has since made to the same files. Reads only.
+ */
+const isSquashed = (path: string, base: string): Effect.Effect<boolean, never> =>
+  Effect.gen(function* () {
+    const forkPoint = yield* run(path, ["merge-base", base, "HEAD"])
+    if (forkPoint.code !== 0) return false
+    const from = forkPoint.stdout.trim()
+    const files = (yield* git(path, ["diff", "--no-renames", "--name-only", "-z", from, "HEAD"]))
+      .split("\0")
+      .filter((name) => name !== "")
+    if (files.length === 0 || files.length > SQUASH_FILE_LIMIT) return false
+    const [whole] = yield* patchIds(path, (yield* run(path, ["diff", "--no-renames", from, "HEAD"])).stdout)
+    if (whole === undefined) return false
+    const since = yield* run(path, ["log", "-p", "--no-renames", "--no-merges", `${from}..${base}`, "--", ...files])
+    return (yield* patchIds(path, since.stdout)).includes(whole)
+  }).pipe(Effect.orElseSucceed(() => false))
+
+const inspect = (
+  listed: Listed,
+  context: { readonly main: string; readonly root: string; readonly base: string; readonly detectSquash: boolean },
+): Effect.Effect<Worktree, WorktreeError> =>
+  Effect.gen(function* () {
+    const isMain = real(listed.path) === real(context.main)
+    const isMissing = listed.isPrunable || !existsSync(listed.path)
+    const about = {
+      path: listed.path,
+      branch: listed.branch,
+      head: listed.head,
+      isMain,
+      isOurs: within(real(context.root), real(listed.path)),
+      isMissing,
+      isLocked: listed.isLocked,
+    }
+    if (isMissing) {
+      // Its folder is gone, so there is nothing in it to lose.
+      return {
+        ...about,
+        uncommittedChanges: 0,
+        upstream: "none" as const,
+        unpushedCommits: Option.none(),
+        merged: "no" as const,
+        lastCommitAt: Option.none(),
+        safeToRemove: true,
+        wouldLose: [],
+      }
+    }
+    const status = yield* git(listed.path, ["--no-optional-locks", "status", "--porcelain"])
+    const uncommittedChanges = status === "" ? 0 : status.split("\n").length
+    const track = Option.isSome(listed.branch)
+      ? yield* git(listed.path, [
+          "for-each-ref",
+          "--format=%(upstream)%00%(upstream:track)",
+          `${BRANCH_PREFIX}${listed.branch.value}`,
+        ])
+      : ""
+    const [upstreamRef = "", tracking = ""] = track.split("\0")
+    const upstream: Upstream = upstreamRef === "" ? "none" : tracking.includes("gone") ? "gone" : "tracked"
+    const unpushedCommits =
+      upstream === "tracked"
+        ? Option.some(Number(yield* git(listed.path, ["rev-list", "--count", `${upstreamRef}..HEAD`])))
+        : Option.none<number>()
+    const isAncestor = (yield* run(listed.path, ["merge-base", "--is-ancestor", "HEAD", context.base])).code === 0
+    const merged: Merged = isAncestor
+      ? "merged"
+      : context.detectSquash && (yield* isSquashed(listed.path, context.base))
+        ? "squashed"
+        : "no"
+    const committed = Number(yield* git(listed.path, ["log", "-1", "--format=%ct"]))
+    const reasons = wouldLose({ uncommittedChanges, upstream, unpushedCommits, merged })
+    return {
+      ...about,
+      uncommittedChanges,
+      upstream,
+      unpushedCommits,
+      merged,
+      lastCommitAt: Number.isFinite(committed) ? Option.some(DateTime.makeUnsafe(committed * 1000)) : Option.none(),
+      safeToRemove: !isMain && reasons.length === 0,
+      wouldLose: reasons,
+    }
+  })
+
+/**
+ * Every worktree of a repository, read from git's own record, each with the
+ * facts that say whether it can be deleted. Reads only.
+ *
+ * `base` is the branch work is merged into; it defaults to the remote's
+ * default branch (`origin/HEAD`). `detectSquash` (on by default) also
+ * recognises a branch that was squash-merged, which costs a look through
+ * what the base has since done to the same files, per unmerged worktree.
+ *
+ * @since 0.10.0
+ * @category operations
+ */
+export const list = (options: {
+  readonly repository: string
+  readonly base?: string | undefined
+  readonly root?: string | undefined
+  readonly detectSquash?: boolean | undefined
+  readonly concurrency?: number | undefined
+}): Effect.Effect<ReadonlyArray<Worktree>, WorktreeError> =>
+  Effect.gen(function* () {
+    const { stdout } = yield* Effect.filterOrFail(
+      run(options.repository, ["worktree", "list", "--porcelain", "-z"]),
+      ({ code }) => code === 0,
+      ({ stderr }) => new WorktreeError({ message: stderr.trim(), command: "worktree list" }),
+    )
+    const context = {
+      main: yield* mainCheckout(options.repository),
+      root: options.root ?? defaultRoot(),
+      base: options.base ?? (yield* defaultBase(options.repository)),
+      detectSquash: options.detectSquash ?? true,
+    }
+    return yield* Effect.forEach(
+      parseList(stdout).filter(({ isBare }) => !isBare),
+      (listed) => inspect(listed, context),
+      { concurrency: options.concurrency ?? 8 },
+    )
+  })
+
+/**
+ * Makes a worktree on a new branch cut from `base` (or on `branch` as it is,
+ * when it already exists) and says where it is. The folder is named after
+ * the branch, with a suffix only when that name is taken. Removes nothing.
+ *
+ * @since 0.10.0
+ * @category operations
+ */
+export const create = (options: {
+  readonly repository: string
+  readonly branch: string
+  /** What the new branch starts from: a branch, a tag or a commit. */
+  readonly base: string
+  readonly root?: string | undefined
+  /** The folder under the root. Defaults to the repository's own folder name. */
+  readonly project?: string | undefined
+}): Effect.Effect<{ readonly path: string; readonly branch: string }, WorktreeError> =>
+  Effect.gen(function* () {
+    const main = yield* mainCheckout(options.repository)
+    const parent = join(options.root ?? defaultRoot(), options.project ?? basename(main))
+    const name = nameFor(options.branch)
+    const path = existsSync(join(parent, name))
+      ? join(parent, `${name}-${randomBytes(4).toString("hex")}`)
+      : join(parent, name)
+    yield* Effect.try({
+      try: () => mkdirSync(parent, { recursive: true }),
+      catch: (cause) => new WorktreeError({ message: `Could not make ${parent}: ${String(cause)}` }),
+    })
+    const exists =
+      (yield* run(main, ["show-ref", "--verify", "--quiet", `${BRANCH_PREFIX}${options.branch}`])).code === 0
+    yield* git(
+      main,
+      exists
+        ? ["worktree", "add", path, options.branch]
+        : ["worktree", "add", "--no-track", "-b", options.branch, path, options.base],
+    )
+    return { path, branch: options.branch }
+  })
+
+/**
+ * Removes one worktree, and only this one. It refuses when the worktree
+ * holds work found nowhere else, unless `force` is set. Its branch is left
+ * alone either way.
+ *
+ * @since 0.10.0
+ * @category operations
+ */
+export const remove = (options: {
+  readonly repository: string
+  readonly path: string
+  readonly force?: boolean | undefined
+  readonly base?: string | undefined
+  readonly root?: string | undefined
+}): Effect.Effect<void, WorktreeError | WorkWouldBeLost | NotAWorktree> =>
+  Effect.gen(function* () {
+    const all = yield* list(options)
+    const found = all.find(({ path }) => real(path) === real(options.path))
+    if (found === undefined) {
+      return yield* new NotAWorktree({
+        path: options.path,
+        message: `${options.path} is not a worktree of this repository`,
+      })
+    }
+    if (found.isMain) {
+      return yield* new NotAWorktree({
+        path: options.path,
+        message: `${options.path} is the repository's own checkout`,
+      })
+    }
+    if (found.wouldLose.length > 0 && options.force !== true) {
+      return yield* new WorkWouldBeLost({ path: found.path, reasons: found.wouldLose })
+    }
+    const main = yield* mainCheckout(options.repository)
+    yield* git(main, ["worktree", "remove", ...(options.force === true ? ["--force"] : []), found.path])
+  })
+
+/**
+ * Clears git's records of worktrees whose folders are already gone, and
+ * says which they were. Deletes nothing on disk.
+ *
+ * @since 0.10.0
+ * @category operations
+ */
+export const prune = (options: {
+  readonly repository: string
+}): Effect.Effect<ReadonlyArray<string>, WorktreeError> =>
+  Effect.gen(function* () {
+    const before = parseList(yield* git(options.repository, ["worktree", "list", "--porcelain", "-z"]))
+    const gone = before.filter(({ isBare, isPrunable, path }) => !isBare && (isPrunable || !existsSync(path)))
+    yield* git(options.repository, ["worktree", "prune"])
+    return gone.map(({ path }) => path)
+  })
