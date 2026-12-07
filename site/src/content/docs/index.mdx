@@ -52,7 +52,8 @@ const program = Effect.gen(function*() {
 
     ```ts
     const AgentLive = ClaudeAgent.layer().pipe(
-      Layer.provide(ClaudeSdk.layer())
+      Layer.provide(ClaudeSdk.layer()),
+      Layer.provide(NodeServices.layer)
     )
     // or CodexAgent.layer() + CodexAppServer.layer()
     ```

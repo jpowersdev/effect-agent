@@ -3,13 +3,17 @@
  * provider is configured for it. `mcp-e2e.test.ts` runs it on the real CLIs.
  */
 import { describe, expect, it } from "@effect/vitest"
-import type { HookCallback } from "@anthropic-ai/claude-agent-sdk"
+import type { HookCallback, HookInput } from "@anthropic-ai/claude-agent-sdk"
 import { Effect, Option } from "effect"
 import { SessionId } from "../src/AgentSession.ts"
 import { ClaudeAgent } from "../src/claude/index.ts"
 import { CodexAgent } from "../src/codex/index.ts"
 import * as CodexHooks from "../src/codex/CodexHooks.ts"
 import * as Mcp from "../src/internal/mcp.ts"
+import { standIn } from "./support/fixture.ts"
+
+/** A hook's input with only the fields the hooks under test read. */
+const hookInput = standIn<HookInput>("hook_event_name")
 
 const clerk = Mcp.policy({ allow: ["claude_ai_Slack/slack_{read,search}_*", "claude_ai_Gmail/*", "claude_ai_Notion/notion-search"], deny: ["*/*{send,reply,delete,trash}*"] })
 
@@ -29,7 +33,7 @@ describe("readings", () => {
 
   it("has none for a name that isn't an MCP tool's, or can't be one segment each", () => {
     for (const name of ["Bash", "mcp_x__y", "mcp__", "mcp__server", "mcp__server__", "mcp____tool", "mcp__a/b__c", "mcp__a__b/c", "mcp__..__x", "mcp__s__."]) {
-      expect(Mcp.readings(name), name).toEqual([])
+      expect(Mcp.readings(name), `for ${name}`).toEqual([])
     }
   })
 })
@@ -37,7 +41,7 @@ describe("readings", () => {
 describe("refusal", () => {
   it("allows a name matching an allow glob and no deny glob", () => {
     for (const name of ["mcp__claude_ai_Slack__slack_read_channel", "mcp__claude_ai_Slack__slack_search_public", "mcp__claude_ai_Gmail__get_thread", "mcp__claude_ai_Notion__notion-search"]) {
-      expect(Mcp.refusal(clerk, name), name).toBeNull()
+      expect(Mcp.refusal(clerk, name), `for ${name}`).toBeNull()
     }
   })
 
@@ -86,6 +90,9 @@ describe("refusal", () => {
   })
 })
 
+const call = (hook: HookCallback | undefined, input: Record<string, unknown>) => hook!(hookInput(input), "toolu_1", { signal: new AbortController().signal })
+const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `This MCP tool call was refused: ${reason}` } })
+
 describe("Claude", () => {
   const sessionId = SessionId.make("00000000-0000-4000-8000-000000000001")
   const pre = (tool_name: string) => ({
@@ -97,7 +104,6 @@ describe("Claude", () => {
     tool_input: {},
     tool_use_id: "toolu_1",
   })
-  const call = (hook: HookCallback | undefined, input: Record<string, unknown>) => hook!(input as never, "toolu_1", { signal: new AbortController().signal })
 
   it("without mcp, loads no MCP servers and no claude.ai connectors", () => {
     const options = ClaudeAgent.buildOptions({ cwd: "/x" }, {}, sessionId, {})
@@ -117,10 +123,9 @@ describe("Claude", () => {
   })
 
   it("refuses MCP calls mcp doesn't allow, in a PreToolUse hook", async () => {
-    const [hook] = ClaudeAgent.mcpHooks({ allow: ["fixture/read_*"], deny: ["*/*send*"] })[0]!.hooks
+    const [hook] = ClaudeAgent.mcpHooks({ allow: ["fixture/read_*"], deny: ["*/*send*"] })[0].hooks
     expect(await call(hook, pre("mcp__fixture__read_note"))).toEqual({})
     expect(await call(hook, pre("Bash"))).toEqual({})
-    const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `This MCP tool call was refused: ${reason}` } })
     expect(await call(hook, pre("mcp__fixture__send_note"))).toEqual(deny("fixture/send_note matches mcp.deny pattern */*send*"))
     expect(await call(hook, pre("mcp__fixture__list_notes"))).toEqual(deny("fixture/list_notes is not in mcp.allow"))
     expect(await call(hook, pre("ReadMcpResourceTool"))).toEqual(deny("ReadMcpResourceTool reads MCP resources, which mcp.allow can't allow"))
@@ -134,10 +139,10 @@ describe("Claude", () => {
       sessionId,
       {},
     )
-    expect(Object.keys(options.hooks!).sort()).toEqual(["PreToolUse", "Stop"])
+    expect(Object.keys(options.hooks!).toSorted()).toEqual(["PreToolUse", "Stop"])
     const [check, before] = options.hooks!.PreToolUse!
-    expect(await call(check!.hooks[0], pre("mcp__fixture__read_note"))).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } })
-    expect(await call(before!.hooks[0], pre("mcp__fixture__read_note"))).toEqual({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: "ctx" } })
+    expect(await call(check.hooks[0], pre("mcp__fixture__read_note"))).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } })
+    expect(await call(before.hooks[0], pre("mcp__fixture__read_note"))).toEqual({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: "ctx" } })
     expect(seen).toEqual(["mcp__fixture__read_note"])
   })
 })
@@ -193,8 +198,8 @@ describe("Codex", () => {
     // Refusals first, then the check, then the session's beforeTool.
     const both = CodexHooks.plan({ beforeTool: () => Effect.succeedNone }, ["read_mcp_resource"], true, "/bin/node")!
     expect(both).toMatchObject({ relay: true, hookCount: 3 })
-    expect(both.flags[1]!.indexOf("^(collaboration)?")).toBeLessThan(both.flags[1]!.indexOf("^mcp__"))
-    expect(both.flags[1]!.indexOf("^mcp__")).toBeLessThan(both.flags[1]!.indexOf(`matcher="*"`))
+    expect(both.flags[1].indexOf("^(collaboration)?")).toBeLessThan(both.flags[1].indexOf("^mcp__"))
+    expect(both.flags[1].indexOf("^mcp__")).toBeLessThan(both.flags[1].indexOf(`matcher="*"`))
   })
 
   it("answers an MCP check with allow or the refusal, failing closed", () =>
@@ -202,16 +207,23 @@ describe("Codex", () => {
       const policy = Mcp.policy({ allow: ["fixture/read_*"], deny: ["*/*send*"] })
       const check = (tool_name: unknown, mcp: Mcp.Policy | null = policy) =>
         CodexHooks.answer({}, `mcp ${JSON.stringify({ hook_event_name: "PreToolUse", tool_name })}`, () => false, mcp ?? undefined)
-      expect(yield* check("mcp__fixture__read_note")).toBe("allow")
-      expect(yield* check("mcp__fixture__send_note")).toBe("This MCP tool call was refused: fixture/send_note matches mcp.deny pattern */*send*")
-      expect(yield* check("mcp__other__read_note")).toBe("This MCP tool call was refused: other/read_note is not in mcp.allow")
-      expect(yield* check(undefined)).toBe("This MCP tool call was refused: effect-agent could not check it")
-      expect(yield* check("mcp__fixture__read_note", null)).toBe("This MCP tool call was refused: effect-agent could not check it")
-      expect(yield* CodexHooks.answer({}, "mcp not json", () => false, policy)).toBe("This MCP tool call was refused: effect-agent could not check it")
+      const allowed = yield* check("mcp__fixture__read_note")
+      expect(allowed).toBe("allow")
+      const denied = yield* check("mcp__fixture__send_note")
+      expect(denied).toBe("This MCP tool call was refused: fixture/send_note matches mcp.deny pattern */*send*")
+      const notAllowed = yield* check("mcp__other__read_note")
+      expect(notAllowed).toBe("This MCP tool call was refused: other/read_note is not in mcp.allow")
+      const noToolName = yield* check(undefined)
+      expect(noToolName).toBe("This MCP tool call was refused: effect-agent could not check it")
+      const noPolicy = yield* check("mcp__fixture__read_note", null)
+      expect(noPolicy).toBe("This MCP tool call was refused: effect-agent could not check it")
+      const notJson = yield* CodexHooks.answer({}, "mcp not json", () => false, policy)
+      expect(notJson).toBe("This MCP tool call was refused: effect-agent could not check it")
       // The session's beforeTool isn't asked for a check.
       const asked: Array<string> = []
       const hooks = { beforeTool: () => Effect.sync(() => (asked.push("x"), Option.some("ctx"))) }
-      expect(yield* CodexHooks.answer(hooks, `mcp ${JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "mcp__fixture__read_note" })}`, () => false, policy)).toBe("allow")
+      const answer = yield* CodexHooks.answer(hooks, `mcp ${JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "mcp__fixture__read_note" })}`, () => false, policy)
+      expect(answer).toBe("allow")
       expect(asked).toEqual([])
     }).pipe(Effect.runPromise))
 })

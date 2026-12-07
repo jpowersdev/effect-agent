@@ -1,13 +1,14 @@
 /**
  * ProcessTree.kill against real processes (Linux: marked processes are found through /proc).
  */
-import { describe, expect, it } from "@effect/vitest"
+import { describe, expect } from "@effect/vitest"
 import { Effect } from "effect"
 import { spawn } from "node:child_process"
 import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ProcessTree } from "../src/index.ts"
+import { liveNode } from "./support/node.ts"
 
 /** A marked process that, on SIGTERM, starts a detached child (which inherits the marker) and exits. */
 const spawnsOnTerm = (marker: string) => {
@@ -29,18 +30,20 @@ const spawnsOnTerm = (marker: string) => {
 }
 
 describe.skipIf(process.platform !== "linux")("ProcessTree.kill", () => {
-  it.live("stops every marked process, including one started while stopping", () =>
+  liveNode("stops every marked process, including one started while stopping", () =>
     Effect.gen(function* () {
       const marker = ProcessTree.newMarker()
       const pid = yield* spawnsOnTerm(marker)
-      expect(ProcessTree.markedProcesses(marker)).toEqual([pid])
+      const before = yield* ProcessTree.markedProcesses(marker)
+      expect(before).toEqual([pid])
       yield* ProcessTree.kill(marker, { grace: "3 seconds" })
       expect(ProcessTree.isAlive(pid)).toBe(false)
-      expect(ProcessTree.markedProcesses(marker)).toEqual([])
+      const after = yield* ProcessTree.markedProcesses(marker)
+      expect(after).toEqual([])
     }),
   )
 
-  it.live("sends each process one SIGTERM", () =>
+  liveNode("sends each process one SIGTERM", () =>
     Effect.gen(function* () {
       const marker = ProcessTree.newMarker()
       const log = join(mkdtempSync(join(tmpdir(), "ea-pt-")), "terms")
@@ -67,7 +70,7 @@ describe.skipIf(process.platform !== "linux")("ProcessTree.kill", () => {
     }),
   )
 
-  it.live("a process started in the group after its SIGTERM gets one too", () =>
+  liveNode("a process started in the group after its SIGTERM gets one too", () =>
     Effect.gen(function* () {
       const marker = ProcessTree.newMarker()
       const log = join(mkdtempSync(join(tmpdir(), "ea-pt-")), "terms")
@@ -107,11 +110,12 @@ describe.skipIf(process.platform !== "linux")("ProcessTree.kill", () => {
       // Stopped by a SIGTERM of its own (handled, or before it could be), not SIGKILLed at the end of the grace period.
       expect(readFileSync(log, "utf8")).toMatch(/^(child|exit:SIGTERM)\n/)
       expect(Date.now() - started).toBeLessThan(2_000)
-      expect(ProcessTree.markedProcesses(marker)).toEqual([])
+      const remaining = yield* ProcessTree.markedProcesses(marker)
+      expect(remaining).toEqual([])
     }),
   )
 
-  it.live("a process started while its parent is still stopping gets a SIGTERM too", () =>
+  liveNode("a process started while its parent is still stopping gets a SIGTERM too", () =>
     Effect.gen(function* () {
       const marker = ProcessTree.newMarker()
       const log = join(mkdtempSync(join(tmpdir(), "ea-pt-")), "terms")
@@ -147,13 +151,10 @@ describe.skipIf(process.platform !== "linux")("ProcessTree.kill", () => {
       expect(Date.now() - started).toBeLessThan(2_000)
       // A SIGTERM of its own: handled, or (while it was still starting) its default action.
       expect(readFileSync(log, "utf8")).toMatch(/^(child\n)?exit:(null|SIGTERM)\n$/)
-      expect(ProcessTree.markedProcesses(marker)).toEqual([])
+      const remaining = yield* ProcessTree.markedProcesses(marker)
+      expect(remaining).toEqual([])
     }),
   )
 
-  it.live("is a no-op when nothing carries the marker", () =>
-    Effect.gen(function* () {
-      yield* ProcessTree.kill(ProcessTree.newMarker())
-    }),
-  )
+  liveNode("is a no-op when nothing carries the marker", () => ProcessTree.kill(ProcessTree.newMarker()))
 })

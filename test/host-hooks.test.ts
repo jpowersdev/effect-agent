@@ -13,13 +13,14 @@ import { RpcClient, RpcClientError, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type Hooks, refuseTool } from "../src/index.ts"
 import { AgentHosts, HostProtocol, HostSpec, DetachedAgent } from "../src/host/index.ts"
+import { at } from "./support/fixture.ts"
 import { host } from "./support/hostCommand.ts"
+import { liveHosts, tmpRoot } from "./support/node.ts"
 
-const dir = mkdtempSync(join(tmpdir(), "ea-hooks-"))
+const dir = mkdtempSync(join(tmpRoot, "ea-hooks-"))
 const started = new Set<number>()
 
 const isAlive = (pid: number) => {
@@ -31,8 +32,8 @@ const isAlive = (pid: number) => {
   }
 }
 
-afterAll(() => {
-  for (const m of DetachedAgent.listHosts(dir)) started.add(m.pid)
+afterAll(async () => {
+  for (const m of await liveHosts(dir)) started.add(m.pid)
   for (const pid of started) if (isAlive(pid)) process.kill(pid, "SIGKILL")
   rmSync(dir, { recursive: true, force: true })
 })
@@ -100,8 +101,8 @@ describe("hooks on detached sessions", () => {
     () =>
       Effect.gen(function* () {
         const session = yield* open({
-          beforeTool: (call) => Effect.succeed(Option.some(`before ${call.name} ${JSON.stringify(call.input)}`)),
-          afterTool: (call) => Effect.succeed(Option.some(`after ${call.output} ${call.isError}`)),
+          beforeTool: (call) => Effect.succeedSome(`before ${call.name} ${JSON.stringify(call.input)}`),
+          afterTool: (call) => Effect.succeedSome(`after ${call.output} ${call.isError}`),
           beforeStop: () => Effect.succeedNone,
         })
         expect((yield* invoke(session.socket, "beforeTool", bash)).result).toBe('before Bash {"command":"ls"}')
@@ -118,7 +119,7 @@ describe("hooks on detached sessions", () => {
       Effect.gen(function* () {
         const session = yield* open({
           beforeTool: () => Effect.succeed(refuseTool("The board is paused.")),
-          afterTool: () => Effect.succeed(Option.some("after")),
+          afterTool: () => Effect.succeedSome("after"),
         })
         expect((yield* invoke(session.socket, "beforeTool", bash)).result).toEqual({ _tag: "ToolRefusal", reason: "The board is paused." })
         expect((yield* invoke(session.socket, "afterTool", { ...bash, output: "", isError: false })).result).toBe("after")
@@ -141,7 +142,7 @@ describe("hooks on detached sessions", () => {
     () =>
       Effect.gen(function* () {
         const hosts = yield* AgentHosts
-        const { sessionId, socket } = yield* Effect.scoped(open({ beforeTool: () => Effect.succeed(Option.some("x")) }))
+        const { sessionId, socket } = yield* Effect.scoped(open({ beforeTool: () => Effect.succeedSome("x") }))
         // Detached: nobody answers.
         const none = yield* invoke(socket, "beforeTool", bash)
         expect(none.result).toBeNull()
@@ -161,7 +162,7 @@ describe("hooks on detached sessions", () => {
     () =>
       Effect.gen(function* () {
         const session = yield* open(
-          { beforeTool: () => Effect.as(Effect.sleep(Duration.seconds(5)), Option.some("too late")) },
+          { beforeTool: () => Effect.sleep(Duration.seconds(5)).pipe(Effect.as(Option.some("too late"))) },
           { hookTimeout: "400 millis" },
         )
         const slow = yield* invoke(session.socket, "beforeTool", bash)
@@ -205,11 +206,12 @@ describe("hooks on detached sessions", () => {
     () =>
       Effect.gen(function* () {
         const runs = yield* Ref.make(0)
-        const session = yield* open({ beforeTool: () => Effect.as(Ref.update(runs, (n) => n + 1), Option.some("delivered")) })
+        const session = yield* open({ beforeTool: () => Ref.update(runs, (n) => n + 1).pipe(Effect.as(Option.some("delivered"))) })
         // The host drops every connection instead of delivering the first request.
         const out = yield* invoke(session.socket, "beforeTool", bash)
         expect(out.result).toBe("delivered")
-        expect(yield* Ref.get(runs)).toBe(1)
+        const runCount = yield* Ref.get(runs)
+        expect(runCount).toBe(1)
         expect(hostLog(session.sessionId)).toMatch(/dropping/)
         yield* session.stop
       }).pipe(Effect.scoped, Effect.provide(layer({ testDropBeforeReply: ["HookRequest"] }))),
@@ -236,7 +238,8 @@ describe("hooks on detached sessions", () => {
         process.kill(session.hostPid, "SIGUSR2")
         const out = yield* Fiber.join(pending)
         expect(out.result).toBe("slow but sure")
-        expect(yield* Ref.get(runs)).toBe(1)
+        const runCount = yield* Ref.get(runs)
+        expect(runCount).toBe(1)
         expect(hostLog(session.sessionId)).toMatch(/dropping/)
         yield* session.stop
       }).pipe(Effect.scoped, Effect.provide(layer())),
@@ -248,16 +251,16 @@ describe("hooks on detached sessions", () => {
     () =>
       Effect.gen(function* () {
         const hosts = yield* AgentHosts
-        const first = yield* open({ beforeTool: () => Effect.succeed(Option.some("A")) })
+        const first = yield* open({ beforeTool: () => Effect.succeedSome("A") })
         expect((yield* invoke(first.socket, "beforeTool", bash)).result).toBe("A")
 
-        const second = yield* hosts.attach(first.sessionId, { hooks: { beforeTool: () => Effect.succeed(Option.some("B")) } })
+        const second = yield* hosts.attach(first.sessionId, { hooks: { beforeTool: () => Effect.succeedSome("B") } })
         expect((yield* invoke(first.socket, "beforeTool", bash)).result).toBe("B")
         // A client attached without hooks never answers.
         const third = yield* hosts.attach(first.sessionId)
         expect((yield* invoke(first.socket, "beforeTool", bash)).result).toBe("B")
         // A client without that hook doesn't answer it either.
-        const fourth = yield* hosts.attach(first.sessionId, { hooks: { beforeStop: () => Effect.succeed(Option.some("D")) } })
+        const fourth = yield* hosts.attach(first.sessionId, { hooks: { beforeStop: () => Effect.succeedSome("D") } })
         expect((yield* invoke(first.socket, "beforeTool", bash)).result).toBe("B")
         expect((yield* invoke(first.socket, "beforeStop")).result).toBe("D")
 
@@ -274,7 +277,7 @@ describe("hooks on detached sessions", () => {
     "TestInvokeHook is refused unless the host was started for tests",
     () =>
       Effect.gen(function* () {
-        const session = yield* open({ beforeTool: () => Effect.succeed(Option.some("x")) })
+        const session = yield* open({ beforeTool: () => Effect.succeedSome("x") })
         const exit = yield* invoke(session.socket, "beforeTool", bash).pipe(Effect.exit)
         expect(Exit.isFailure(exit)).toBe(true)
         yield* session.stop
@@ -282,6 +285,27 @@ describe("hooks on detached sessions", () => {
     timeout,
   )
 })
+
+const replayLayer = (hookLog: string, options: Partial<DetachedAgent.DetachedAgentOptions> = {}) =>
+  DetachedAgent.layer({ host,
+    provider: "claude",
+    replay: join(import.meta.dirname, "fixtures", "claude", "hooks.jsonl"),
+    replayHookLog: hookLog,
+    dir,
+    onScopeClose: "detach",
+    ...options,
+  }).pipe(Layer.provide(NodeServices.layer))
+
+/** A line of `replayHookLog`: a hook event and what the session's hooks answered. */
+const HookLogLine = Schema.fromJsonString(Schema.Struct({ event: Schema.String, outputs: Schema.Array(Schema.Unknown) }))
+
+const answered = (hookLog: string, event: string) =>
+  readFileSync(hookLog, "utf8")
+    .split("\n")
+    .filter((l) => l !== "")
+    .map((l) => Schema.decodeSync(HookLogLine)(l))
+    .filter((h) => h.event === event)
+    .map((h) => (h.outputs.length === 0 ? "no hook" : (at(h.outputs[0], "hookSpecificOutput", "additionalContext") ?? null)))
 
 /**
  * The provider -> host -> client chain with no CLI: a host replays a
@@ -291,22 +315,6 @@ describe("hooks on detached sessions", () => {
  */
 describe("hooks on detached sessions over a recording with hook calls", () => {
   const prompt = "Use the Bash tool once to run `echo hello`, then reply with the secret word."
-  const replayLayer = (hookLog: string, options: Partial<DetachedAgent.DetachedAgentOptions> = {}) =>
-    DetachedAgent.layer({ host,
-      provider: "claude",
-      replay: join(import.meta.dirname, "fixtures", "claude", "hooks.jsonl"),
-      replayHookLog: hookLog,
-      dir,
-      onScopeClose: "detach",
-      ...options,
-    }).pipe(Layer.provide(NodeServices.layer))
-  const answered = (hookLog: string, event: string) =>
-    readFileSync(hookLog, "utf8")
-      .split("\n")
-      .filter((l) => l !== "")
-      .map((l) => JSON.parse(l) as { event: string; outputs: Array<{ hookSpecificOutput?: { additionalContext?: string } }> })
-      .filter((h) => h.event === event)
-      .map((h) => (h.outputs.length === 0 ? "no hook" : (h.outputs[0]?.hookSpecificOutput?.additionalContext ?? null)))
 
   it.live(
     "the CLI's hook calls reach the client's functions, and their answers reach the SDK",

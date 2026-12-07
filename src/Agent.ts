@@ -3,15 +3,18 @@
  * provides `Agent`:
  *
  * ```ts skip-type-checking
- * import * as ClaudeAgent from "@jpowersdev/effect-agent/claude"
- * program.pipe(Effect.provide(ClaudeAgent.layer()))
+ * import { NodeServices } from "@effect/platform-node"
+ * import { ClaudeAgent, ClaudeSdk } from "@jpowersdev/effect-agent/claude"
+ * program.pipe(
+ *   Effect.provide(ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()), Layer.provide(NodeServices.layer))),
+ * )
  * ```
  *
  * A session is a scoped resource: closing its Scope stops the agent process.
  *
  * @since 0.1.0
  */
-import { Context, Effect, Option, Schema, Scope } from "effect"
+import { Array as Arr, Context, Effect, Option, pipe, Schema, Scope, String as Str } from "effect"
 import type { AgentError } from "./AgentError.ts"
 import type { AgentEvent } from "./AgentEvent.ts"
 import { type AgentSession, SessionId, type SessionNotFound } from "./AgentSession.ts"
@@ -48,7 +51,7 @@ export const McpServer = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("stdio"),
     command: Schema.String,
-    args: Schema.optionalKey(Schema.Array(Schema.String)),
+    args: Schema.String.pipe(Schema.Array, Schema.optionalKey),
     env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   }),
 ])
@@ -85,7 +88,7 @@ export const RunSettings = Schema.Struct({
       /** Subagent tools (Claude `Agent`/`Task`, Codex multi-agent). */
       subagents: Schema.optionalKey(Schema.Boolean),
       /** Provider-native tool names. Removed where the provider can; on Codex, some are refused when called instead. */
-      tools: Schema.optionalKey(Schema.Array(Schema.String)),
+      tools: Schema.String.pipe(Schema.Array, Schema.optionalKey),
     }),
   ),
   /**
@@ -115,7 +118,7 @@ export const RunSettings = Schema.Struct({
       /** `server/tool` globs a call must match, as `claude_ai_Slack/slack_{read,search}_*`. `[]` loads the servers, but nothing can be called. */
       allow: Schema.Array(Schema.String),
       /** Refused even when allowed, as `*\/*{send,reply,delete,trash}*`. */
-      deny: Schema.optionalKey(Schema.Array(Schema.String)),
+      deny: Schema.String.pipe(Schema.Array, Schema.optionalKey),
     }),
   ),
   /**
@@ -131,9 +134,33 @@ export const RunSettings = Schema.Struct({
    */
   mcpServers: Schema.optionalKey(Schema.Record(Schema.String, McpServer)),
   /** Spend cap in USD. Native for Claude; estimated from tokens for Codex. */
-  spendCapUsd: Schema.optionalKey(Schema.Number),
+  spendCapUsd: Schema.optionalKey(Schema.Finite),
   /** Resume an existing session; fails with `SessionNotFound` if the provider has no record of it. */
   resume: Schema.optionalKey(SessionId),
+  /**
+   * With `resume`: continue a copy of that session under a new id, and leave
+   * the original as it is. The session's `sessionId` (and `SessionStarted`)
+   * are the copy's. `open` fails with an `AgentError` for `fork` without
+   * `resume`. Only where `capabilities.fork` is true.
+   */
+  fork: Schema.optionalKey(Schema.Boolean),
+  /**
+   * A JSON Schema every turn of the session must answer in. A turn that
+   * succeeds carries the answer, parsed, as `TurnSucceeded.structured`
+   * (`finalText` is the same answer as JSON text); one that ends without a
+   * fitting answer fails with `StructuredOutputFailed`.
+   *
+   * It is the session's, not a turn's: Claude Code takes it when it starts
+   * (`outputFormat`), so the same holds for Codex, where it goes on every
+   * `turn/start`. It is not stored with the session: a resume or fork has
+   * the schema its own `open` passes, or none.
+   *
+   * Write it for both: an object at the top, with `additionalProperties:
+   * false` and every property in `required` (OpenAI's strict form, which
+   * Codex's API refuses to go without). Only where
+   * `capabilities.structuredOutput` is true.
+   */
+  outputSchema: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
   /**
    * End a running turn `Stalled` after this long with no events. `Heartbeat`
    * events count, so a model that is thinking is not idle. While a tool call
@@ -173,7 +200,10 @@ export interface RunOptions extends RunSettings {
  * @since 0.2.0
  * @category utils
  */
-export const settingsOf = ({ hooks: _, ...settings }: RunOptions): RunSettings => settings
+export const settingsOf = (options: RunOptions): RunSettings => {
+  const { hooks: _hooks, ...settings } = options
+  return settings
+}
 
 /**
  * The tool call passed to `Hooks.beforeTool` and `Hooks.afterTool`.
@@ -208,7 +238,7 @@ export interface ToolRefusal {
  */
 export const refuseTool = (reason: string): ToolRefusal => ({
   _tag: "ToolRefusal",
-  reason: reason.trim() === "" ? "This tool call was refused." : reason,
+  reason: Str.trim(reason) === "" ? "This tool call was refused." : reason,
 })
 
 /**
@@ -265,6 +295,10 @@ export const Capabilities = Schema.Struct({
   steer: Schema.Boolean,
   queue: Schema.Boolean,
   resume: Schema.Boolean,
+  /** `RunOptions.fork` works. Absent from a host on a release before 0.10.0. */
+  fork: Schema.optionalKey(Schema.Boolean),
+  /** `RunOptions.outputSchema` works. Absent from a host on a release before 0.10.0. */
+  structuredOutput: Schema.optionalKey(Schema.Boolean),
   cost: Schema.Literals(["reported", "estimated", "none"]),
   spendCap: Schema.Literals(["native", "estimated", "none"]),
   resetTimes: Schema.Boolean,
@@ -337,7 +371,7 @@ export type AccountStatus = typeof AccountStatus.Type
 export const appliesTo = (window: LimitWindowStatus, model: string): boolean =>
   Option.match(window.model, {
     onNone: () => true,
-    onSome: (family) => model.toLowerCase().includes(family.toLowerCase()),
+    onSome: (family) => pipe(model, Str.toLowerCase, Str.includes(Str.toLowerCase(family))),
   })
 
 /**
@@ -350,7 +384,7 @@ export const appliesTo = (window: LimitWindowStatus, model: string): boolean =>
  */
 export const usableFor = (status: AccountStatus, model: string): boolean =>
   status.usable &&
-  !status.windows.some((w) => Option.isSome(w.model) && appliesTo(w, model) && (w.usedPercent ?? 0) >= 100)
+  !Arr.some(status.windows, (w) => Option.isSome(w.model) && appliesTo(w, model) && (w.usedPercent ?? 0) >= 100)
 
 /**
  * Options for `Agent.status`.
@@ -371,6 +405,7 @@ export interface StatusOptions {
  *
  * @example
  * ```ts
+ * import { NodeServices } from "@effect/platform-node"
  * import { Agent } from "@jpowersdev/effect-agent"
  * import { ClaudeAgent, ClaudeSdk } from "@jpowersdev/effect-agent/claude"
  * import { Effect, Layer, Stream } from "effect"
@@ -388,7 +423,7 @@ export interface StatusOptions {
  * }).pipe(
  *   // Closing the scope ends the session and stops the agent process
  *   Effect.scoped,
- *   Effect.provide(ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer())))
+ *   Effect.provide(ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()), Layer.provide(NodeServices.layer)))
  * )
  * ```
  *
@@ -413,4 +448,4 @@ export class Agent extends Context.Service<
       options: { readonly cwd: string },
     ) => Effect.Effect<ReadonlyArray<AgentEvent>, SessionNotFound | AgentError>
   }
->()("effect-agent/Agent") {}
+>()("@jpowersdev/effect-agent/Agent") {}

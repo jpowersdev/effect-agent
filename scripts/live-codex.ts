@@ -11,9 +11,10 @@ import { execSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { NodeServices } from "@effect/platform-node"
 import { Deferred, Duration, Effect, Fiber, Layer, Option, Scope, Stream } from "effect"
-import type { AgentEvent, AgentSession, RunOptions } from "../src/index.ts"
+import type { AgentError, AgentEvent, AgentSession, MessageId, RunOptions, SessionError, SessionNotFound, TurnFailure, TurnSucceeded } from "../src/index.ts"
 import { Agent, Launcher, SessionId } from "../src/index.ts"
 import { CodexAgent, CodexAppServer } from "../src/codex/index.ts"
+import type * as P from "../src/codex/protocol.ts"
 
 const ROOT = "/tmp/effect-agent-live/codex"
 const FIXTURES = new URL("../test/fixtures/codex/", import.meta.url).pathname
@@ -30,9 +31,12 @@ const base: RunOptions = { cwd, effort: "low", appendSystemPrompt: "Keep every r
 // helpers
 // ---------------------------------------------------------------------------
 
-const check = (cond: unknown, message: string) => {
+const check: (cond: boolean, message: string) => asserts cond = (cond, message) => {
   if (!cond) throw new Error(`ASSERTION FAILED: ${message}`)
 }
+
+/** A field of a raw frame, if it is an object that has it. */
+const rawField = (raw: unknown, key: string): unknown => (typeof raw === "object" && raw !== null ? Reflect.get(raw, key) : undefined)
 
 /** Subscribe to the session's events and wait until the subscription is live. */
 const collect = (session: AgentSession) =>
@@ -52,7 +56,7 @@ const waitFor = <A extends AgentEvent>(events: Array<AgentEvent>, pred: (e: Agen
   Effect.gen(function* () {
     for (let i = 0; i < timeout * 20; i++) {
       const hit = events.find(pred)
-      if (hit) return hit
+      if (hit !== undefined) return hit
       yield* Effect.sleep(Duration.millis(50))
     }
     return yield* Effect.die(new Error("timed out waiting for event"))
@@ -100,7 +104,30 @@ const saveFixture = (name: string, text = readFileSync(recPath(name), "utf8")) =
 // scenarios
 // ---------------------------------------------------------------------------
 
-type Scenario = Effect.Effect<string, unknown, Scope.Scope>
+/**
+ * What a scenario fails with: the library's errors and, where an effect that
+ * should have failed (`Effect.flip`) succeeded, what it returned.
+ */
+type ScenarioFailure =
+  | AgentError
+  | SessionError
+  | SessionNotFound
+  | TurnFailure
+  | CodexAppServer.CodexRpcError
+  | AgentSession
+  | TurnSucceeded
+  | MessageId
+  | ReadonlyArray<AgentEvent>
+  | P.TurnSteerResponse
+
+type Scenario = Effect.Effect<string, ScenarioFailure, Scope.Scope>
+
+const textInput = (t: string) => [{ type: "text" as const, text: t, text_elements: [] }]
+
+const spawned = (events: ReadonlyArray<AgentEvent>) =>
+  events.filter((e) => e._tag === "Other" && /"type":"collabAgentToolCall"/.test(JSON.stringify(e.raw)) && /"status":"completed"/.test(JSON.stringify(e.raw))).length
+
+const delivered = (events: ReadonlyArray<AgentEvent>) => events.filter((e) => /"delivery":"async"/.test(JSON.stringify(e.raw))).length
 
 const simple: Scenario = Effect.gen(function* () {
   const agent = yield* Agent
@@ -116,8 +143,8 @@ const simple: Scenario = Effect.gen(function* () {
   const ended = yield* waitFor(events, is("TurnEnded"))
   check(ended.usage !== null && ended.usage.inputTokens > 0, "usage on TurnEnded")
   check(events.some(is("MessageLanded")), "MessageLanded")
-  const mcp = events.filter((e) => e._tag === "Other" && (e.raw as any)?.method === "mcpServer/startupStatus/updated")
-  check(mcp.length === 0, `MCP servers started: ${JSON.stringify(mcp.map((e) => (e.raw as any).params?.name))}`)
+  const mcp = events.filter((e) => e._tag === "Other" && rawField(e.raw, "method") === "mcpServer/startupStatus/updated")
+  check(mcp.length === 0, `MCP servers started: ${JSON.stringify(mcp.map((e) => rawField(rawField(e.raw, "params"), "name")))}`)
   yield* session.end
   saveFixture("simple")
   return `pong in ${result.turnId}; version ${started?.version} model ${started?.model}; ${events.length} events; no MCP startup`
@@ -147,11 +174,11 @@ const env: Scenario = Effect.gen(function* () {
   yield* session.turn("Run exactly this shell command: env | grep -E '^(EA_PROBE_|CLAUDE)' | sort ; then reply with the word done.")
   const res = events.find(is("ToolResult"))
   check(res !== undefined, "env command ran")
-  check(res!.output.includes("EA_PROBE_KEEP=kept"), `EA_PROBE_KEEP missing: ${res!.output}`)
-  check(!res!.output.includes("EA_PROBE_UNSET"), `EA_PROBE_UNSET leaked: ${res!.output}`)
-  check(!/CLAUDE/.test(res!.output), `CLAUDE* leaked: ${res!.output}`)
+  check(res.output.includes("EA_PROBE_KEEP=kept"), `EA_PROBE_KEEP missing: ${res.output}`)
+  check(!res.output.includes("EA_PROBE_UNSET"), `EA_PROBE_UNSET leaked: ${res.output}`)
+  check(!/CLAUDE/.test(res.output), `CLAUDE* leaked: ${res.output}`)
   yield* session.end
-  return `command env: ${JSON.stringify(res!.output.trim())}`
+  return `command env: ${JSON.stringify(res.output.trim())}`
 }).pipe(Effect.provide(agentLayer("env")))
 
 const steerLands: Scenario = Effect.gen(function* () {
@@ -170,7 +197,7 @@ const steerLands: Scenario = Effect.gen(function* () {
   check(ended.outcome._tag === "Succeeded" && /STEERED/i.test(ended.outcome.finalText), `final ${JSON.stringify(ended.outcome)}`)
   yield* session.end
   saveFixture("steer-landed")
-  return `${outcome._tag} in ${outcome.turnId}; final ${(ended.outcome as any).finalText}`
+  return `${outcome._tag} in ${outcome.turnId}; final ${ended.outcome.finalText}`
 }).pipe(Effect.provide(agentLayer("steer-landed")))
 
 /**
@@ -194,22 +221,22 @@ const steerStale: Scenario = Effect.gen(function* () {
   let completed = 0
   yield* conn.incoming.pipe(
     Stream.runForEach((m) =>
-      m.method === "turn/completed" && (m.params as any)?.threadId === threadId && ++completed === 1
+      m.method === "turn/completed" && rawField(m.params, "threadId") === threadId && ++completed === 1
         ? Deferred.succeed(completions, undefined)
         : Effect.void,
     ),
     Effect.forkScoped,
   )
-  const text = (t: string) => [{ type: "text" as const, text: t, text_elements: [] }]
-  const a = yield* conn.request("turn/start", { threadId, input: text("Reply with the word pong."), clientUserMessageId: "rec-a" })
+  const secondDone = () => completed >= 2
+  const a = yield* conn.request("turn/start", { threadId, input: textInput("Reply with the word pong."), clientUserMessageId: "rec-a" })
   yield* Deferred.await(completions)
   const stale = yield* conn
-    .request("turn/steer", { threadId, input: text("Reply with the word again."), expectedTurnId: a.turn.id, clientUserMessageId: "rec-b" })
+    .request("turn/steer", { threadId, input: textInput("Reply with the word again."), expectedTurnId: a.turn.id, clientUserMessageId: "rec-b" })
     .pipe(Effect.flip)
   check(stale._tag === "CodexRpcError" && /no active turn/.test(stale.message), `stale steer error ${stale.message}`)
-  const b = yield* conn.request("turn/start", { threadId, input: text("Reply with the word again."), clientUserMessageId: "rec-b" })
-  for (let i = 0; i < 1200 && completed < 2; i++) yield* Effect.sleep(Duration.millis(50))
-  check(completed >= 2, "second turn completed")
+  const b = yield* conn.request("turn/start", { threadId, input: textInput("Reply with the word again."), clientUserMessageId: "rec-b" })
+  for (let i = 0; i < 1200 && !secondDone(); i++) yield* Effect.sleep(Duration.millis(50))
+  check(secondDone(), "second turn completed")
   yield* conn.close
   yield* Effect.sleep(Duration.millis(300))
   // reorder
@@ -310,8 +337,7 @@ const spendCap: Scenario = Effect.gen(function* () {
   check(next._tag === "SpendCapReached", "later turns refused")
   yield* session.end
   saveFixture("spend-cap")
-  const f = failure as { spentUsd: number | null; capUsd: number }
-  return `SpendCapReached estimated: spent $${f.spentUsd?.toFixed(2)} >= cap $${f.capUsd}`
+  return `SpendCapReached estimated: spent $${failure.spentUsd?.toFixed(2)} >= cap $${failure.capUsd}`
 }).pipe(Effect.provide(Layer.merge(agentLayer("spend-cap"), Layer.succeed(CodexAgent.CodexPricing, { "*": { input: 1000, cachedInput: 1000, output: 1000 } }))))
 
 const noPrice: Scenario = Effect.gen(function* () {
@@ -330,7 +356,7 @@ const killed: Scenario = Effect.gen(function* () {
   yield* waitFor(events, (e): e is Extract<AgentEvent, { _tag: "ToolCall" }> => e._tag === "ToolCall" && e.summary.includes("sleep 60"))
   yield* Effect.sleep(Duration.seconds(1))
   const pid = execSync(`pgrep -P ${process.pid} -f "codex app-server"`).toString().trim().split("\n")[0]
-  check(pid, "found our app-server")
+  check(pid !== "", "found our app-server")
   execSync(`kill -TERM ${pid}`)
   const failure = yield* Fiber.join(turn)
   check(failure._tag === "ProcessKilled", `got ${failure._tag}: ${failure.message}`)
@@ -338,8 +364,7 @@ const killed: Scenario = Effect.gen(function* () {
   check(pgrep("sleep 60 && echo effect-agent-killed") === "", "command survived app-server")
   const after = yield* session.send("hello").pipe(Effect.flip)
   check(after._tag === "SessionClosed", `later calls fail SessionClosed (got ${after._tag})`)
-  const f = failure as { signal: string | null; exitCode: number | null }
-  return `ProcessKilled signal=${f.signal} exitCode=${f.exitCode}; command gone; later send -> ${after._tag}`
+  return `ProcessKilled signal=${failure.signal} exitCode=${failure.exitCode}; command gone; later send -> ${after._tag}`
 }).pipe(Effect.provide(agentLayer("killed")))
 
 const alive = (pid: number) => {
@@ -374,7 +399,8 @@ const launcher: Scenario = Effect.gen(function* () {
       const agent = yield* Agent
       const session = yield* agent.open(base)
       const events = yield* collect(session)
-      const pid = Option.getOrThrow(yield* session.pid)
+      const reported = yield* session.pid
+      const pid = Option.getOrThrow(reported)
       check(ps(pid, "args").includes("codex app-server"), `pid ${pid} is ${ps(pid, "args")}`)
       check(ps(pid, "pgid") === String(pid), `app-server pgid ${ps(pid, "pgid")} != pid ${pid}`)
       yield* session.turn(
@@ -389,11 +415,11 @@ const launcher: Scenario = Effect.gen(function* () {
       yield* Effect.sleep(Duration.seconds(1))
       const bg = pgrep("sleep 317").split("\n")[0]
       const fg = pgrep("sleep 318").split("\n")[0]
-      check(bg && fg, `both sleeps running before close (bg ${bg}, fg ${fg})`)
+      check(bg !== "" && fg !== "", `both sleeps running before close (bg ${bg}, fg ${fg})`)
       return {
         pid,
         command: /group=\s*(\d+)\s+(\d+)/.exec(out)?.slice(1).join("/") ?? "?",
-        bg: `${ps(bg!, "pgid")}/${ps(bg!, "sid")}`,
+        bg: `${ps(bg, "pgid")}/${ps(bg, "sid")}`,
         finishedBg,
       }
       // scope closes here, mid-command, without `end`
@@ -403,12 +429,13 @@ const launcher: Scenario = Effect.gen(function* () {
   check(!alive(info.pid), `app-server ${info.pid} survived the scope`)
   const left = markers.flatMap((m) => pgrep(m).split("\n").filter(Boolean))
   if (left.length > 0) execSync(`kill ${left.join(" ")}`) // our own strays; don't leak them
-  check(left.length === 0, `processes escaped (pgid/sid of bg ${info.bg}; app-server group ${info.pid}): ${left}`)
+  check(left.length === 0, `processes escaped (pgid/sid of bg ${info.bg}; app-server group ${info.pid}): ${left.join(",")}`)
   return `EA_LAUNCHED=1 seen; pid ${info.pid} leads its group; command pgid/sid ${info.command}, bg ${info.bg}; finished command's bg ${info.finishedBg}; running fg+bg gone after close`
 }).pipe(
-  Effect.provide(agentLayer("launcher")),
   Effect.provide(
-    Launcher.layer(() => Effect.succeed((cmd) => ({ command: "env", args: ["EA_LAUNCHED=1", cmd.command, ...cmd.args] }))),
+    agentLayer("launcher").pipe(
+      Layer.provideMerge(Launcher.layer(() => Effect.succeed((cmd) => ({ command: "env", args: ["EA_LAUNCHED=1", cmd.command, ...cmd.args] })))),
+    ),
   ),
 )
 
@@ -424,7 +451,8 @@ const groupKill: Scenario = Effect.gen(function* () {
   const agent = yield* Agent
   const session = yield* agent.open(base)
   const events = yield* collect(session)
-  const pid = Option.getOrThrow(yield* session.pid)
+  const reported = yield* session.pid
+  const pid = Option.getOrThrow(reported)
   yield* session.send(`Run exactly this shell command: \`nohup ${bgMarker} >/dev/null 2>&1 & ${fgMarker}\` and then reply ok.`)
   yield* waitFor(events, (e): e is Extract<AgentEvent, { _tag: "ToolCall" }> => e._tag === "ToolCall" && e.summary.includes(fgMarker))
   yield* Effect.sleep(Duration.seconds(1))
@@ -484,7 +512,7 @@ const history: Scenario = Effect.gen(function* () {
   const after = statSync(location)
   check(before.mtimeMs === after.mtimeMs && before.size === after.size, "history modified the rollout")
   const tags = events.map((e) => e._tag)
-  check(tags.filter((t) => t === "TurnStarted").length === 2 && tags.filter((t) => t === "TurnEnded").length === 2, `tags ${tags}`)
+  check(tags.filter((t) => t === "TurnStarted").length === 2 && tags.filter((t) => t === "TurnEnded").length === 2, `tags ${tags.join(",")}`)
   check(events.filter(is("UserMessage")).some((e) => e.text.includes("echo history-probe")), "user message")
   check(events.filter(is("ToolResult")).some((e) => e.output.includes("history-probe")), "tool result")
   check(events.filter(is("TurnEnded")).every((e) => e.outcome._tag === "Succeeded"), "outcomes")
@@ -512,11 +540,11 @@ const stall: Scenario = Effect.gen(function* () {
   check(pgrep("sleep 30 && echo done") === "", "stalled command still running")
   const next = yield* session.turn("Reply with the word pong.")
   check(/pong/i.test(next.finalText), "session usable after the stall")
-  check(Option.isSome(yield* session.pid), "app-server still running")
+  const stillRunning = yield* session.pid
+  check(Option.isSome(stillRunning), "app-server still running")
   yield* session.end
   saveFixture("stall")
-  const f = failure as { idleMs: number; message: string }
-  return `Stalled inTool after ${secs.toFixed(1)}s (idleMs ${f.idleMs}); command killed; next turn "${next.finalText}"`
+  return `Stalled inTool after ${secs.toFixed(1)}s (idleMs ${failure.idleMs}); command killed; next turn "${next.finalText}"`
 }).pipe(Effect.provide(agentLayer("stall")))
 
 const hooks: Scenario = Effect.gen(function* () {
@@ -546,7 +574,7 @@ const hooks: Scenario = Effect.gen(function* () {
   const ended = yield* session.turn("Run the shell command `false` once, then say finished.")
   yield* session.end
   check(before.length > 0, "beforeTool ran")
-  check(after.includes(true), `afterTool saw the failure: ${after}`)
+  check(after.includes(true), `afterTool saw the failure: ${after.join(",")}`)
   check(stops === 2, `beforeStop ran twice, got ${stops}`)
   check(/continued/i.test(ended.finalText ?? ""), `the turn continued, final text "${ended.finalText}"`)
   return `tools ${before.join(", ")}; isError ${after.join(", ")}; final "${ended.finalText}"`
@@ -556,8 +584,6 @@ const hooks: Scenario = Effect.gen(function* () {
 const disabled: Scenario = Effect.gen(function* () {
   const agent = yield* Agent
   let attempted: Array<string> = []
-  const spawned = (events: ReadonlyArray<AgentEvent>) =>
-    events.filter((e) => e._tag === "Other" && /"type":"collabAgentToolCall"/.test(JSON.stringify(e.raw)) && /"status":"completed"/.test(JSON.stringify(e.raw))).length
   const beforeTool = (call: { readonly name: string }) =>
     Effect.sync(() => {
       attempted.push(call.name)
@@ -596,7 +622,6 @@ const askUser: Scenario = Effect.gen(function* () {
   const agent = yield* Agent
   const asking = { ...base, model: "gpt-6-luna" }
   const prompt = `This tests a tool. Before you reply, call request_user_input_async once, with exactly {"questions":[{"title":"Red or blue?","options":["Red","Blue"]}]}. Don't wait for an answer, and whatever it returns, then reply with what it returned.`
-  const delivered = (events: ReadonlyArray<AgentEvent>) => events.filter((e) => /"delivery":"async"/.test(JSON.stringify(e.raw))).length
   const run = (options: Partial<RunOptions>) =>
     Effect.gen(function* () {
       const attempted: Array<string> = []

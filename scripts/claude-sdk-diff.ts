@@ -21,6 +21,7 @@
  * type change. Re-record the fixtures and compare them with
  * scripts/fixture-events.ts (see UPGRADING.md).
  */
+import { Schema } from "effect"
 import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -47,8 +48,10 @@ interface Release {
   readonly dts: string
 }
 
+const Manifest = Schema.Struct({ version: Schema.String, claudeCodeVersion: Schema.optionalKey(Schema.String) })
+
 const readRelease = (dir: string): Release => {
-  const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { version: string; claudeCodeVersion?: string }
+  const manifest = Schema.decodeUnknownSync(Manifest)(JSON.parse(readFileSync(join(dir, "package.json"), "utf8")))
   return { version: manifest.version, claudeCodeVersion: manifest.claudeCodeVersion ?? null, dts: readFileSync(join(dir, "sdk.d.ts"), "utf8") }
 }
 
@@ -85,8 +88,8 @@ const roots = (): Map<string, Array<string>> => {
   for (const file of ["src", "test", "scripts"].flatMap((d) => sourceFiles(join(repo, d)))) {
     const text = readFileSync(file, "utf8")
     for (const m of [...text.matchAll(staticImport), ...text.matchAll(dynamicImport)]) {
-      for (const part of m[1]!.split(",")) {
-        const name = part.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0]!.trim()
+      for (const part of m[1].split(",")) {
+        const name = part.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0].trim()
         if (name === "") continue
         out.set(name, [...(out.get(name) ?? []), file.slice(repo.length + 1)])
       }
@@ -131,7 +134,7 @@ const declarations = (dts: string): Map<string, string> => {
     const start = declStart.exec(line)
     if (start !== null) {
       flush()
-      current = { name: start[1]!, lines: [...doc, line] }
+      current = { name: start[1], lines: [...doc, line] }
       doc = []
     } else if (/^\S/.test(line) && !line.startsWith("}")) {
       flush() // imports, `export { ... }`
@@ -189,7 +192,7 @@ const oldReach = reachable(oldDecls, imported.keys())
 const newReach = reachable(newDecls, imported.keys())
 
 const via = (path: ReadonlyArray<string>) => (path.length === 1 ? "(imported)" : `via ${path.slice(0, -1).join(" > ")}`)
-const names = [...new Set([...oldReach.keys(), ...newReach.keys()])].sort()
+const names = [...new Set([...oldReach.keys(), ...newReach.keys()])].toSorted()
 const removed = names.filter((n) => !newDecls.has(n))
 const added = names.filter((n) => !oldDecls.has(n))
 const both = names.filter((n) => oldDecls.has(n) && newDecls.has(n))

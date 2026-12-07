@@ -7,10 +7,9 @@
  */
 import { NodeServices } from "@effect/platform-node"
 import { afterAll, describe, expect, it } from "@effect/vitest"
-import { Effect, Layer, Option, type Scope } from "effect"
+import { Effect, Layer, Option, Schema, type Scope } from "effect"
 import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Agent, type RunOptions } from "../src/Agent.ts"
 import { ClaudeAgent, ClaudeSdk } from "../src/claude/index.ts"
@@ -19,6 +18,7 @@ import { AgentHosts, DetachedAgent } from "../src/host/index.ts"
 import { host } from "./support/hostCommand.ts"
 import * as MockMessages from "./support/mockMessages.ts"
 import * as MockResponses from "./support/mockResponses.ts"
+import { tmpRoot } from "./support/node.ts"
 
 const hasCodex = spawnSync("codex", ["--version"]).status === 0
 const timeout = 60_000
@@ -47,7 +47,7 @@ interface World {
 }
 
 const dirs = () => {
-  const root = mkdtempSync(join(tmpdir(), "ea-off-"))
+  const root = mkdtempSync(join(tmpRoot, "ea-off-"))
   roots.push(root)
   const cwd = join(root, "work")
   const home = join(root, "home")
@@ -80,7 +80,7 @@ const claude = (hooksOff: boolean): Effect.Effect<World, never, Scope.Scope> =>
       cwd,
       userFired,
       run: (options = {}) => ({ cwd, env, model: "claude-haiku-5-5", ...options }),
-      local: ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer())),
+      local: ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()), Layer.provide(NodeServices.layer)),
       detached: DetachedAgent.layer({ host, provider: "claude", dir: join(root, "hosts"), onScopeClose: "detach" }).pipe(Layer.provide(NodeServices.layer)),
       callShell: (command) => void mock.script.push({ name: "Bash", input: { command, description: "x" } }),
       callWrite: (path) => void mock.script.push({ name: "Write", input: { file_path: path, content: "x" } }),
@@ -89,7 +89,7 @@ const claude = (hooksOff: boolean): Effect.Effect<World, never, Scope.Scope> =>
     }
   })
 
-const codex = (hooksOff: boolean): Effect.Effect<World, unknown, Scope.Scope> =>
+const codex = (hooksOff: boolean): Effect.Effect<World, never, Scope.Scope> =>
   Effect.gen(function* () {
     const mock = yield* MockResponses.make
     const { root, cwd, home, userFired } = dirs()
@@ -102,10 +102,10 @@ const codex = (hooksOff: boolean): Effect.Effect<World, unknown, Scope.Scope> =>
         const conn = yield* (yield* CodexAppServer.CodexAppServer).connect({ cwd, env, args: ["-c", "features.hooks=true"] })
         return yield* conn.request("hooks/list", { cwds: [cwd] })
       }),
-    ).pipe(Effect.provide(CodexAppServer.layer({ args: mock.args })), Effect.provide(NodeServices.layer))
-    const user = listed.data.flatMap((e) => e.hooks)[0]!
+    ).pipe(Effect.provide(CodexAppServer.layer({ args: mock.args }).pipe(Layer.provideMerge(NodeServices.layer))))
+    const user = listed.data.flatMap((e) => e.hooks)[0]
     writeFileSync(join(home, "config.toml"), `${toml}\n[hooks.state.${JSON.stringify(user.key)}]\ntrusted_hash = ${JSON.stringify(user.currentHash)}\n`)
-    return {
+    const world: World = {
       root,
       cwd,
       userFired,
@@ -117,12 +117,16 @@ const codex = (hooksOff: boolean): Effect.Effect<World, unknown, Scope.Scope> =>
       writeTool: "apply_patch",
       lastRequest: () => JSON.stringify(mock.requests.at(-1)),
     }
-  })
+    return world
+  }).pipe(Effect.orDie)
 
 const providers = [
   { name: "claude", world: claude, skip: false },
   { name: "codex", world: codex, skip: !hasCodex },
 ] as const
+
+/** The names of the tools in a request to the model, as `World.lastRequest` gives it. */
+const RequestTools = Schema.fromJsonString(Schema.Struct({ tools: Schema.Array(Schema.String) }))
 
 const turn = (options: RunOptions) =>
   Effect.gen(function* () {
@@ -132,7 +136,7 @@ const turn = (options: RunOptions) =>
   })
 
 for (const p of providers) {
-  describe.skipIf(p.skip)(p.name, () => {
+  describe.skipIf(p.skip).each([p])("$name", () => {
     it.live(
       "control: with hooks on, the user's hook runs beside the session's",
       () =>
@@ -285,7 +289,7 @@ describe("claude", () => {
         w.callShell(`touch ${marker}`)
         yield* turn(w.run({ disable: { subagents: true } })).pipe(Effect.scoped, Effect.provide(w.local))
         expect(existsSync(marker)).toBe(true)
-        const tools = (JSON.parse(w.lastRequest()) as { readonly tools: ReadonlyArray<string> }).tools
+        const { tools } = yield* Schema.decodeEffect(RequestTools)(w.lastRequest())
         expect(tools).toContain("Bash")
         expect(tools).not.toContain("Agent")
         expect(tools).not.toContain("Task")

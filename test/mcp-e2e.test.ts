@@ -11,7 +11,6 @@ import { afterAll, describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Option, type Scope } from "effect"
 import { spawnSync } from "node:child_process"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Agent, type RunOptions } from "../src/Agent.ts"
 import { ClaudeAgent, ClaudeSdk } from "../src/claude/index.ts"
@@ -21,6 +20,7 @@ import { host } from "./support/hostCommand.ts"
 import * as MockMessages from "./support/mockMessages.ts"
 import * as MockResponses from "./support/mockResponses.ts"
 import * as McpHttpServer from "./support/mcpHttpServer.ts"
+import { tmpRoot } from "./support/node.ts"
 
 const hasCodex = spawnSync("codex", ["--version"]).status === 0
 const timeout = 60_000
@@ -48,7 +48,7 @@ interface World {
 }
 
 const dirs = () => {
-  const root = mkdtempSync(join(tmpdir(), "ea-mcp-"))
+  const root = mkdtempSync(join(tmpRoot, "ea-mcp-"))
   roots.push(root)
   const cwd = join(root, "work")
   const home = join(root, "home")
@@ -79,7 +79,7 @@ const claude: Effect.Effect<
   return {
     root,
     run: (options = {}) => ({ cwd, env, model: "claude-haiku-5-5", ...options }),
-    local: ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer())),
+    local: ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()), Layer.provide(NodeServices.layer)),
     detached: DetachedAgent.layer({ host, provider: "claude", dir: join(root, "hosts"), onScopeClose: "detach" }).pipe(Layer.provide(NodeServices.layer)),
     callMcp: (tool, input = {}, server = "fixture") => void mock.script.push({ name: `mcp__${server}__${tool}`, input }),
     callTool: (name, input) => void mock.script.push({ name, input }),
@@ -137,7 +137,7 @@ const turn = (options: RunOptions) =>
 const clerk = { allow: ["fixture/read_*"], deny: ["*/*send*"] }
 
 for (const p of providers) {
-  describe.skipIf(p.skip)(p.name, () => {
+  describe.skipIf(p.skip).each([p])("$name", () => {
     it.live(
       "with mcp, an allowed call runs, and a denied one is refused before it reaches the server",
       () =>

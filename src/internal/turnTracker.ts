@@ -65,7 +65,7 @@ export const make = (options: {
 }): TurnTracker => {
   const { provider } = options
   const limit = options.limit ?? 10_000
-  const error = (message: string) => new AgentError({ message, provider })
+  const error = (message: string) => AgentError.make({ message, provider })
 
   let running: TurnId | null = null
   let ended: { readonly error: AgentError | SessionClosed | null } | null = null
@@ -86,7 +86,7 @@ export const make = (options: {
     error(`message ${messageId} was ${reason} before it reached a turn`)
   const tooOld = (what: string, id: string) =>
     error(`${what} ${id} was settled too long ago to look up (the last ${limit} are kept)`)
-  const closed = (message: string) => new SessionClosed({ message, provider })
+  const closed = (message: string) => SessionClosed.make({ message, provider })
   const neverLanded = (messageId: string) => closed(`the session ended before message ${messageId} reached a turn`)
   const neverEnded = (turnId: string) => closed(`the session ended before turn ${turnId} did`)
 

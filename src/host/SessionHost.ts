@@ -24,11 +24,10 @@
  *
  * @since 0.1.0
  */
-import { Cause, Deferred, Effect, Exit, Logger, Schema, Stdio, Stream } from "effect"
+import { Cause, Deferred, Effect, Exit, type FileSystem, Logger, Path, Schema, Stdio, Stream, String as Str } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
-import { closeSync, openSync, renameSync, writeSync } from "node:fs"
-import { join } from "node:path"
 import { AgentError } from "../AgentError.ts"
+import { closeSync, openSync, renameSync, writeSync } from "../internal/node.ts"
 import { run as runHost } from "./Host.ts"
 import { ensureDir, HostSpec, logPath, ReadyLine } from "./HostSpec.ts"
 
@@ -38,32 +37,47 @@ import { ensureDir, HostSpec, logPath, ReadyLine } from "./HostSpec.ts"
  * @since 0.1.0
  * @category errors
  */
-export class HostFailed extends Schema.TaggedError<HostFailed>()("HostFailed", {
+export class HostFailed extends Schema.TaggedError<HostFailed, { readonly brand: unique symbol }>()("HostFailed", {
   message: Schema.String,
 }) {}
 
-const encodeReady = Schema.encodeSync(Schema.fromJsonString(ReadyLine))
+const encodeReady = Schema.encodeEffect(Schema.fromJsonString(ReadyLine))
 const describe = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 type Reason = "ended" | "stop" | "sigterm" | "orphan"
+
+const listen = (target: NodeJS.EventEmitter, event: string, listener: (...args: Array<any>) => void) =>
+  Effect.acquireRelease(
+    Effect.sync(() => target.on(event, listener)),
+    () => Effect.sync(() => target.off(event, listener)),
+  )
 
 /**
  * @since 0.1.0
  * @category running
  */
-export const run: Effect.Effect<void, HostFailed, Stdio.Stdio | ChildProcessSpawner.ChildProcessSpawner> = Effect.scoped(
+export const run: Effect.Effect<
+  void,
+  HostFailed,
+  Stdio.Stdio | ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+> = Effect.scoped(
   Effect.gen(function* () {
     const stdio = yield* Stdio.Stdio
+    const paths = yield* Path.Path
     // ---- log file: host-<pid>.log until the session id is known ----
     let logFd: number | null = null
     let logFile: string | null = null
     const write = (text: string) => {
       if (logFd === null) return
       try {
-        writeSync(logFd, text.endsWith("\n") ? text : `${text}\n`)
+        writeSync(logFd, Str.endsWith("\n")(text) ? text : `${text}\n`)
       } catch {
         // Disk full or similar; logging is best effort.
       }
+    }
+    const toLog = (chunk: unknown) => {
+      write(typeof chunk === "string" ? chunk : String(chunk))
+      return true
     }
 
     // ---- readiness: exactly one line on stdout, then stdout/stderr go to the log ----
@@ -73,33 +87,27 @@ export const run: Effect.Effect<void, HostFailed, Stdio.Stdio | ChildProcessSpaw
         if (readySent) return Effect.void
         readySent = true
         // The parent may be gone already; then there is nobody to tell.
-        return Stream.make(`${encodeReady(line)}\n`).pipe(Stream.run(stdio.stdout()), Effect.ignore)
+        return encodeReady(line).pipe(
+          Effect.flatMap((text) => Stream.run(Stream.make(`${text}\n`), stdio.stdout())),
+          Effect.ignore,
+        )
       }).pipe(
         Effect.andThen(
           Effect.sync(() => {
             // The parent closes its end once it has the line, so nothing else may
             // reach stdout or stderr: catch stray writes (e.g. from a dependency).
-            const toLog = (chunk: unknown) => {
-              write(typeof chunk === "string" ? chunk : String(chunk))
-              return true
-            }
-            process.stdout.write = toLog as typeof process.stdout.write
-            process.stderr.write = toLog as typeof process.stderr.write
+            process.stdout.write = toLog
+            process.stderr.write = toLog
           }),
         ),
       )
     const failed = (message: string) =>
-      ready({ _tag: "Failed", error: new AgentError({ message, provider: "host" }) }).pipe(
+      ready({ _tag: "Failed", error: AgentError.make({ message, provider: "host" }) }).pipe(
         Effect.andThen(Effect.sync(() => write(message))),
-        Effect.andThen(Effect.fail(new HostFailed({ message }))),
+        Effect.andThen(Effect.fail(HostFailed.make({ message }))),
       )
 
     // ---- process listeners, removed when `run` ends ----
-    const listen = (target: NodeJS.EventEmitter, event: string, listener: (...args: Array<any>) => void) =>
-      Effect.acquireRelease(
-        Effect.sync(() => target.on(event, listener)),
-        () => Effect.sync(() => target.off(event, listener)),
-      )
     yield* listen(process.stdout, "error", () => {})
     yield* listen(process.stderr, "error", () => {})
 
@@ -110,21 +118,24 @@ export const run: Effect.Effect<void, HostFailed, Stdio.Stdio | ChildProcessSpaw
       Effect.catch((e) => failed(`invalid host spec: ${describe(e)}`)),
     )
 
-    yield* Effect.acquireRelease(
+    const openLog = Effect.acquireRelease(
       Effect.try({
         try: () => {
-          ensureDir(spec.dir)
-          logFile = join(spec.dir, `host-${process.pid}.log`)
+          logFile = paths.join(spec.dir, `host-${process.pid}.log`)
           logFd = openSync(logFile, "a", 0o600)
         },
-        catch: (e) => e,
+        catch: (error) => HostFailed.make({ message: describe(error) }),
       }),
       () =>
         Effect.sync(() => {
           if (logFd !== null) closeSync(logFd)
           logFd = null
         }),
-    ).pipe(Effect.catch((e) => failed(`cannot use host directory ${spec.dir}: ${describe(e)}`)))
+    )
+    yield* ensureDir(spec.dir).pipe(
+      Effect.andThen(openLog),
+      Effect.catch((error) => failed(`cannot use host directory ${spec.dir}: ${error.message}`)),
+    )
 
     yield* listen(process, "uncaughtException", (e: unknown) =>
       write(`uncaught exception: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`),
@@ -164,12 +175,13 @@ export const run: Effect.Effect<void, HostFailed, Stdio.Stdio | ChildProcessSpaw
       Effect.catchCause((cause) => {
         const pretty = Cause.pretty(cause)
         write(`host failed: ${pretty}`)
-        return failed(`host failed: ${pretty.split("\n")[0]}`)
+        return failed(`host failed: ${Str.split(pretty, "\n")[0]}`)
       }),
-      Effect.provide(Logger.layer([fileLogger])),
+      Effect.provideService(Logger.CurrentLoggers, new Set([fileLogger])),
     )
 
     if (!readySent) return yield* failed("host exited before it was ready")
-    if (code !== 0) return yield* Effect.fail(new HostFailed({ message: `host exited with code ${code}` }))
+    if (code !== 0) return yield* HostFailed.make({ message: `host exited with code ${code}` })
+    return undefined
   }),
 )

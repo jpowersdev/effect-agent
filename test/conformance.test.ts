@@ -6,13 +6,13 @@ import { NodeServices } from "@effect/platform-node"
 import { afterAll, describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber, Layer, Option, Schema, Stream } from "effect"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ClaudeAgent, ClaudeReplay } from "../src/claude/index.ts"
 import { CodexAgent, CodexReplay } from "../src/codex/index.ts"
 import { DetachedAgent } from "../src/host/index.ts"
 import { AccountStatus, Agent, AgentEvent, type AgentSession, type RunOptions, SessionId } from "../src/index.ts"
 import { host } from "./support/hostCommand.ts"
+import { liveHosts, tmpRoot } from "./support/node.ts"
 
 type Scenario =
   | "simple"
@@ -92,7 +92,7 @@ const claude: Provider = {
   missingId: "33333333-3333-4333-8333-333333333333",
   spendCapUsd: 0.0001,
   get stored() {
-    const line = ClaudeReplay.load(fixture("claude", "history")).find((l) => l.dir === "history" && l.history !== null)
+    const line = ClaudeReplay.parse(readFileSync(fixture("claude", "history"), "utf8")).find((l) => l.dir === "history" && l.history !== null)
     if (line?.dir !== "history") throw new Error("no stored session in claude/history")
     return { sessionId: line.sessionId, cwd: line.cwd }
   },
@@ -100,7 +100,7 @@ const claude: Provider = {
     const name = claudeFixtures[scenario]
     // Skip the transcript precheck so the CLI's own "not found" path is exercised.
     const options = scenario === "resumeMissing" ? { knownSessions: "all" as const } : undefined
-    return ClaudeAgent.layer().pipe(Layer.provide(ClaudeReplay.layerFile(fixture("claude", name), options)))
+    return ClaudeAgent.layer().pipe(Layer.provide(ClaudeReplay.layerFile(fixture("claude", name), options)), Layer.provide(NodeServices.layer))
   },
 }
 
@@ -115,7 +115,7 @@ const codex: Provider = {
     const name = codexFixtures[scenario]
     return withPricing(
       scenario,
-      CodexAgent.layer().pipe(Layer.provide(CodexReplay.layer(readFileSync(fixture("codex", name), "utf8")))),
+      CodexAgent.layer().pipe(Layer.provide(CodexReplay.layer(readFileSync(fixture("codex", name), "utf8"))), Layer.provide(NodeServices.layer)),
     )
   },
 }
@@ -124,9 +124,9 @@ const codex: Provider = {
  * The same recordings, each session in its own host process (src/host/main.ts)
  * behind a unix socket. `status` and `history` delegate to a local provider.
  */
-const hostDir = mkdtempSync(join(tmpdir(), "ea-conf-"))
-afterAll(() => {
-  for (const host of DetachedAgent.listHosts(hostDir)) process.kill(host.pid, "SIGKILL")
+const hostDir = mkdtempSync(join(tmpRoot, "ea-conf-"))
+afterAll(async () => {
+  for (const live of await liveHosts(hostDir)) process.kill(live.pid, "SIGKILL")
   rmSync(hostDir, { recursive: true, force: true })
 })
 
@@ -148,7 +148,7 @@ const detached = (local: Provider): Provider => ({
 })
 
 const failureOf = <A, E>(exit: Exit.Exit<A, E>) =>
-  Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined
+  Exit.isFailure(exit) ? exit.cause.pipe(Cause.findErrorOption, Option.getOrUndefined) : undefined
 
 /** Subscribe eagerly (the point of `subscribe`) and collect into an array. */
 const collect = (session: AgentSession) =>
@@ -166,7 +166,7 @@ const collect = (session: AgentSession) =>
 const waitFor = (events: ReadonlyArray<AgentEvent>, tag: AgentEvent["_tag"], count = 1) =>
   Effect.gen(function* () {
     for (let i = 0; i < 2_000; i++) {
-      if (events.filter((e) => e._tag === tag).length >= count) return
+      if (events.filter((e) => e._tag === tag).length >= count) return undefined
       yield* Effect.sleep("1 millis")
     }
     return yield* Effect.die(new Error(`never saw ${count} × ${tag}`))
@@ -301,7 +301,8 @@ for (const provider of [claude, codex, detached(claude), detached(codex)]) {
       Effect.gen(function* () {
         const session = yield* (yield* Agent).open({ ...base, spendCapUsd: provider.spendCapUsd })
         const { events } = yield* collect(session)
-        const failure = failureOf(yield* session.turn("spend some money").pipe(Effect.exit))
+        const turnExit = yield* session.turn("spend some money").pipe(Effect.exit)
+        const failure = failureOf(turnExit)
         expect(failure).toMatchObject({ _tag: "SpendCapReached", capUsd: provider.spendCapUsd })
         yield* waitFor(events, "TurnEnded")
         checkStream(events, session.sessionId)
@@ -313,13 +314,18 @@ for (const provider of [claude, codex, detached(claude), detached(codex)]) {
       Effect.gen(function* () {
         const session = yield* (yield* Agent).open(base)
         const { events, fiber } = yield* collect(session)
-        const failure = failureOf(yield* session.turn("sleep").pipe(Effect.exit))
+        const turnExit = yield* session.turn("sleep").pipe(Effect.exit)
+        const failure = failureOf(turnExit)
         expect(failure?._tag).toBe("ProcessKilled")
-        expect(failureOf(yield* session.send("hello?").pipe(Effect.exit))?._tag).toBe("SessionClosed")
-        expect(failureOf(yield* session.interrupt.pipe(Effect.exit))?._tag).toBe("SessionClosed")
+        const sendExit = yield* session.send("hello?").pipe(Effect.exit)
+        expect(failureOf(sendExit)?._tag).toBe("SessionClosed")
+        const interruptExit = yield* session.interrupt.pipe(Effect.exit)
+        expect(failureOf(interruptExit)?._tag).toBe("SessionClosed")
         // Ending a session that died reports that it died.
-        expect(failureOf(yield* session.end.pipe(Effect.exit))?._tag).toBe("AgentError")
-        expect(failureOf(yield* Fiber.join(fiber))?._tag).toBe("AgentError")
+        const endExit = yield* session.end.pipe(Effect.exit)
+        expect(failureOf(endExit)?._tag).toBe("AgentError")
+        const fiberResult = yield* Fiber.join(fiber)
+        expect(failureOf(fiberResult)?._tag).toBe("AgentError")
         checkStream(events, session.sessionId)
         expect(outcomes(events)).toEqual(["ProcessKilled"])
       }).pipe(Effect.provide(provider.layer("killed"))),
@@ -329,7 +335,8 @@ for (const provider of [claude, codex, detached(claude), detached(codex)]) {
       Effect.gen(function* () {
         const session = yield* (yield* Agent).open(base)
         const { events } = yield* collect(session)
-        const failure = failureOf(yield* session.turn("hello").pipe(Effect.exit))
+        const turnExit = yield* session.turn("hello").pipe(Effect.exit)
+        const failure = failureOf(turnExit)
         expect(failure?._tag).toBe("UsageLimited")
         if (failure?._tag !== "UsageLimited") return
         expect(["five_hour", "weekly"]).toContain(failure.window)
@@ -342,7 +349,8 @@ for (const provider of [claude, codex, detached(claude), detached(codex)]) {
     it.live("resuming an unknown session fails open with SessionNotFound", () =>
       Effect.gen(function* () {
         const id = SessionId.make(provider.missingId)
-        const failure = failureOf(yield* (yield* Agent).open({ ...base, resume: id }).pipe(Effect.exit))
+        const openExit = yield* (yield* Agent).open({ ...base, resume: id }).pipe(Effect.exit)
+        const failure = failureOf(openExit)
         expect(failure).toMatchObject({ _tag: "SessionNotFound", sessionId: id })
       }).pipe(Effect.provide(provider.layer("resumeMissing"))),
     )
@@ -350,7 +358,7 @@ for (const provider of [claude, codex, detached(claude), detached(codex)]) {
     it.live("status reports sign-in, plan and limit windows without a turn", () =>
       Effect.gen(function* () {
         const status = yield* (yield* Agent).status()
-        Schema.encodeUnknownSync(AccountStatus)(status)
+        yield* Schema.encodeUnknownEffect(AccountStatus)(status)
         expect(status).toMatchObject({ provider: provider.kind, usable: true, reason: null })
         expect(status.plan).not.toBeNull()
         expect(status.windows.length).toBeGreaterThan(0)
@@ -372,7 +380,7 @@ for (const provider of [claude, codex, detached(claude), detached(codex)]) {
       Effect.gen(function* () {
         const { sessionId, cwd } = provider.stored
         const events = yield* (yield* Agent).history(SessionId.make(sessionId), { cwd })
-        for (const event of events) Schema.encodeUnknownSync(AgentEvent)(event)
+        for (const event of events) yield* Schema.encodeUnknownEffect(AgentEvent)(event)
         expect(events[0]?._tag).toBe("TurnStarted")
         let turn: string | null = null
         const calls = new Set<string>()
@@ -393,7 +401,8 @@ for (const provider of [claude, codex, detached(claude), detached(codex)]) {
     it.live("history of an unknown session fails SessionNotFound", () =>
       Effect.gen(function* () {
         const id = SessionId.make(provider.kind === "claude" ? "44444444-4444-4444-8444-444444444444" : provider.missingId)
-        const failure = failureOf(yield* (yield* Agent).history(id, { cwd: provider.cwd }).pipe(Effect.exit))
+        const historyExit = yield* (yield* Agent).history(id, { cwd: provider.cwd }).pipe(Effect.exit)
+        const failure = failureOf(historyExit)
         expect(failure).toMatchObject({ _tag: "SessionNotFound", sessionId: id })
       }).pipe(Effect.provide(provider.layer("historyMissing"))),
     )
@@ -402,7 +411,8 @@ for (const provider of [claude, codex, detached(claude), detached(codex)]) {
       Effect.gen(function* () {
         const session = yield* (yield* Agent).open({ ...base, watchdog: { idle: "30 seconds", toolIdle: "300 millis" } })
         const { events } = yield* collect(session)
-        const failure = failureOf(yield* session.turn("run a slow, silent command").pipe(Effect.exit))
+        const turnExit = yield* session.turn("run a slow, silent command").pipe(Effect.exit)
+        const failure = failureOf(turnExit)
         expect(failure).toMatchObject({ _tag: "Stalled", inTool: true })
         const next = yield* session.turn("Reply with just the word: pong")
         expect(next.finalText.length).toBeGreaterThan(0)
@@ -415,7 +425,8 @@ for (const provider of [claude, codex, detached(claude), detached(codex)]) {
     it.live("pid is none without a process", () =>
       Effect.gen(function* () {
         const session = yield* (yield* Agent).open(base)
-        expect(Option.isNone(yield* session.pid)).toBe(true)
+        const pid = yield* session.pid
+        expect(Option.isNone(pid)).toBe(true)
       }).pipe(Effect.provide(provider.layer("simple"))),
     )
 

@@ -23,7 +23,7 @@ const ops = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): Array<Op> => {
   for (let i = n - 1; i >= 0; i--) {
     for (let j = m - 1; j >= 0; j--) {
       lcs[i * (m + 1) + j] =
-        a[i] === b[j] ? lcs[(i + 1) * (m + 1) + j + 1]! + 1 : Math.max(lcs[(i + 1) * (m + 1) + j]!, lcs[i * (m + 1) + j + 1]!)
+        a[i] === b[j] ? lcs[(i + 1) * (m + 1) + j + 1] + 1 : Math.max(lcs[(i + 1) * (m + 1) + j], lcs[i * (m + 1) + j + 1])
     }
   }
   const out: Array<Op> = []
@@ -31,12 +31,12 @@ const ops = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): Array<Op> => {
   let j = 0
   while (i < n || j < m) {
     if (i < n && j < m && a[i] === b[j]) {
-      out.push({ kind: " ", line: a[i++]! })
+      out.push({ kind: " ", line: a[i++] })
       j++
-    } else if (j < m && (i === n || lcs[i * (m + 1) + j + 1]! > lcs[(i + 1) * (m + 1) + j]!)) {
-      out.push({ kind: "+", line: b[j++]! })
+    } else if (j < m && (i === n || lcs[i * (m + 1) + j + 1] > lcs[(i + 1) * (m + 1) + j])) {
+      out.push({ kind: "+", line: b[j++] })
     } else {
-      out.push({ kind: "-", line: a[i++]! })
+      out.push({ kind: "-", line: a[i++] })
     }
   }
   return out
@@ -64,7 +64,7 @@ export const unifiedDiff = (a: string, b: string, options: DiffOptions = {}): st
   }
   let k = 0
   while (k < all.length) {
-    if (all[k]!.kind === " ") {
+    if (all[k].kind === " ") {
       k++
       continue
     }
@@ -72,12 +72,12 @@ export const unifiedDiff = (a: string, b: string, options: DiffOptions = {}): st
     const start = Math.max(0, k - context)
     let end = k
     while (end < all.length) {
-      if (all[end]!.kind !== " ") {
+      if (all[end].kind !== " ") {
         end++
         continue
       }
       let next = end
-      while (next < all.length && all[next]!.kind === " ") next++
+      while (next < all.length && all[next].kind === " ") next++
       if (next < all.length && next - end <= 2 * context) end = next
       else break
     }
@@ -89,7 +89,7 @@ export const unifiedDiff = (a: string, b: string, options: DiffOptions = {}): st
     if (options.heading !== undefined) {
       // The last heading above the hunk's first change (its leading context included).
       for (let h = k - 1; h >= 0; h--) {
-        const o = all[h]!
+        const o = all[h]
         if (o.kind !== "+" && options.heading.test(o.line)) {
           heading = ` ${o.line}`
           break

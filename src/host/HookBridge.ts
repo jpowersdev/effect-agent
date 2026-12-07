@@ -16,7 +16,7 @@
  *   timeout.
  */
 import { type Cause, Deferred, Duration, Effect, Exit, Option, Queue, Stream } from "effect"
-import { randomUUID } from "node:crypto"
+import { SecureRandom } from "effect/crypto"
 import { type BeforeToolResult, refuseTool } from "../Agent.ts"
 import type { HookCall, HookName, HookRequest, HookStreamItem } from "./protocol.ts"
 
@@ -45,7 +45,7 @@ export const make = (options: {
   readonly dropDelivery?: () => boolean
 } = {}) =>
   Effect.gen(function* () {
-    const services = yield* Effect.context<never>()
+    const services = yield* Effect.context()
     const registrations = new Set<Registration>()
     const ranks = new Map<string, number>()
     const pending = new Map<string, Pending>()
@@ -69,7 +69,7 @@ export const make = (options: {
     const register = (answerer: Answerer): Stream.Stream<HookStreamItem> =>
       Stream.unwrap(
         Effect.gen(function* () {
-          if (closed) return Stream.empty as Stream.Stream<HookStreamItem>
+          if (closed) return Stream.empty
           const queue = yield* Queue.unbounded<HookRequest, Cause.Done>()
           let rank = ranks.get(answerer.clientId)
           if (rank === undefined) {
@@ -101,7 +101,7 @@ export const make = (options: {
       Effect.suspend(() => {
         const answerer = best(hook)
         if (closed || answerer === null) return Effect.succeedNone
-        const hookId = randomUUID()
+        const hookId = SecureRandom.uuidV4Unsafe()
         const p: Pending = { request: { _tag: "HookRequest", hookId, hook, call: input }, result: Deferred.makeUnsafe(), assigned: null }
         pending.set(hookId, p)
         deliver(p)

@@ -17,7 +17,7 @@
  */
 import { query } from "@anthropic-ai/claude-agent-sdk"
 import { NodeServices } from "@effect/platform-node"
-import { Effect, Layer, Stream } from "effect"
+import { Effect, Layer, Schema, Stream } from "effect"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
@@ -30,18 +30,24 @@ import { host } from "../test/support/hostCommand.ts"
 const fixture = join(import.meta.dirname, "..", "test", "support", "mcpServer.ts")
 
 class Check extends Error {}
-const check = (ok: unknown, message: string) => {
+const check: (ok: boolean, message: string) => asserts ok = (ok, message) => {
   if (!ok) throw new Check(message)
 }
 
+const Credentials = Schema.Struct({
+  claudeAiOauth: Schema.optionalKey(Schema.Struct({ accessToken: Schema.String, expiresAt: Schema.Finite })),
+})
+
 const auth = (): Record<string, string> => {
-  if (process.env["ANTHROPIC_API_KEY"]) return { ANTHROPIC_API_KEY: process.env["ANTHROPIC_API_KEY"] }
-  if (process.env["CLAUDE_CODE_OAUTH_TOKEN"]) return { CLAUDE_CODE_OAUTH_TOKEN: process.env["CLAUDE_CODE_OAUTH_TOKEN"] }
+  const apiKey = process.env["ANTHROPIC_API_KEY"]
+  if (apiKey !== undefined && apiKey !== "") return { ANTHROPIC_API_KEY: apiKey }
+  const token = process.env["CLAUDE_CODE_OAUTH_TOKEN"]
+  if (token !== undefined && token !== "") return { CLAUDE_CODE_OAUTH_TOKEN: token }
   const file = join(process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude"), ".credentials.json")
-  const oauth = (JSON.parse(readFileSync(file, "utf8")) as { claudeAiOauth?: { accessToken: string; expiresAt: number } }).claudeAiOauth
+  const oauth = Schema.decodeUnknownSync(Credentials)(JSON.parse(readFileSync(file, "utf8"))).claudeAiOauth
   check(oauth !== undefined, `no claudeAiOauth in ${file}; set ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN`)
-  check(oauth!.expiresAt > Date.now() + 10 * 60_000, "the stored access token expires within 10 minutes; run claude once to refresh it")
-  return { CLAUDE_CODE_OAUTH_TOKEN: oauth!.accessToken }
+  check(oauth.expiresAt > Date.now() + 10 * 60_000, "the stored access token expires within 10 minutes; run claude once to refresh it")
+  return { CLAUDE_CODE_OAUTH_TOKEN: oauth.accessToken }
 }
 
 const root = mkdtempSync(join(tmpdir(), "ea-live-mcp-"))
@@ -83,7 +89,7 @@ const prompt = [
 const preflight = Effect.promise(async () => {
   const abort = new AbortController()
   const options = ClaudeAgent.buildOptions(run, {}, SessionId.make(randomUUID()))
-  const q = query({ prompt: (async function* () { await new Promise(() => {}) })(), options: { ...options, abortController: abort, persistSession: false } })
+  const q = query({ prompt: (async function* () { await new Promise(() => {}); yield* [] })(), options: { ...options, abortController: abort, persistSession: false } })
   try {
     // claude.ai connectors arrive after startup, if at all: give them time to show up.
     await new Promise((r) => setTimeout(r, 5000))
@@ -94,7 +100,7 @@ const preflight = Effect.promise(async () => {
 }).pipe(
   Effect.tap((servers) => Effect.sync(() => console.log(`preflight: MCP servers loaded: ${servers.join(", ")}`))),
   Effect.flatMap((servers) =>
-    servers.length === 1 && servers[0]!.startsWith("fixture ") ? Effect.void : Effect.die(new Check(`expected only the fixture server, got: ${servers.join(", ")}; stopping before any prompt`)),
+    servers.length === 1 && servers[0].startsWith("fixture ") ? Effect.void : Effect.die(new Check(`expected only the fixture server, got: ${servers.join(", ")}; stopping before any prompt`)),
   ),
 )
 
@@ -124,7 +130,7 @@ const scenario = (name: string, layer: Layer.Layer<Agent | AgentHosts> | Layer.L
 
 const program = Effect.gen(function* () {
   yield* preflight
-  yield* scenario("local", ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer())))
+  yield* scenario("local", ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()), Layer.provide(NodeServices.layer)))
   yield* scenario("detached", DetachedAgent.layer({ host, provider: "claude", dir: join(root, "hosts") }).pipe(Layer.provide(NodeServices.layer)))
 })
 

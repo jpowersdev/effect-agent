@@ -4,9 +4,18 @@
  * behind a bearer token. A request without the token gets 401; `reached` lists
  * the tool calls that got through.
  */
-import { Effect, type Scope } from "effect"
+import { Effect, Schema, type Scope } from "effect"
 import { createServer } from "node:http"
-import type { AddressInfo } from "node:net"
+import { portOf } from "./port.ts"
+
+/** A JSON-RPC request or notification, as far as this server reads it. */
+const Request = Schema.fromJsonString(
+  Schema.Struct({
+    id: Schema.optional(Schema.Unknown),
+    method: Schema.String,
+    params: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  }),
+)
 
 export interface McpHttpServer {
   readonly url: string
@@ -38,7 +47,7 @@ export const make: Effect.Effect<McpHttpServer, never, Scope.Scope> = Effect.gen
     let body = ""
     req.on("data", (chunk) => (body += chunk))
     req.on("end", () => {
-      const msg = JSON.parse(body) as { readonly id?: unknown; readonly method: string; readonly params?: Record<string, unknown> }
+      const msg = Schema.decodeSync(Request)(body)
       if (msg.id === undefined) {
         res.writeHead(202).end()
         return
@@ -67,6 +76,5 @@ export const make: Effect.Effect<McpHttpServer, never, Scope.Scope> = Effect.gen
     Effect.callback<void>((resume) => void server.listen(0, "127.0.0.1", () => resume(Effect.void))),
     () => Effect.callback<void>((resume) => void server.close(() => resume(Effect.void))),
   )
-  const { port } = server.address() as AddressInfo
-  return { url: `http://127.0.0.1:${port}/mcp`, token, reached: () => [...reached], unauthorized: () => unauthorized }
+  return { url: `http://127.0.0.1:${portOf(server)}/mcp`, token, reached: () => [...reached], unauthorized: () => unauthorized }
 })

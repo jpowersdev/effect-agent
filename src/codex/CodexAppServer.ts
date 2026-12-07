@@ -22,9 +22,10 @@
  *
  * @since 0.1.0
  */
-import { Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Queue, Schema, Scope, Stream } from "effect"
+import { Array as Arr, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Layer, Option, Path, pipe, Predicate, Queue, Schema, Scope, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { AgentError } from "../AgentError.ts"
+import * as Json from "../internal/json.ts"
 import * as Recorder from "../internal/recorder.ts"
 import * as Launcher from "../Launcher.ts"
 import * as ProcessTree from "../ProcessTree.ts"
@@ -38,9 +39,9 @@ const provider = "codex"
  * @since 0.1.0
  * @category errors
  */
-export class CodexRpcError extends Schema.TaggedError<CodexRpcError>()("CodexRpcError", {
+export class CodexRpcError extends Schema.TaggedError<CodexRpcError, { readonly brand: unique symbol }>()("CodexRpcError", {
   method: Schema.String,
-  code: Schema.Number,
+  code: Schema.Finite,
   message: Schema.String,
   data: Schema.optional(Schema.Unknown),
 }) {}
@@ -156,7 +157,7 @@ export class CodexAppServer extends Context.Service<
     /** The codex version, without starting a session. */
     readonly version: Effect.Effect<string | null, AgentError>
   }
->()("effect-agent/codex/CodexAppServer") {}
+>()("@jpowersdev/effect-agent/codex/CodexAppServer") {}
 
 /**
  * Notifications we never use; opting out keeps recordings small and free of account metadata.
@@ -208,7 +209,7 @@ export const defaultServerRequestHandler = (request: P.ServerRequest): Effect.Ef
       return Effect.succeed<P.ElicitationDeclined>({ action: "decline", content: null, _meta: null })
     default:
       return Effect.fail(
-        new CodexRpcError({
+        CodexRpcError.make({
           method: request.method,
           code: P.METHOD_NOT_FOUND,
           message: `effect-agent does not handle ${request.method}`,
@@ -218,7 +219,7 @@ export const defaultServerRequestHandler = (request: P.ServerRequest): Effect.Ef
 }
 
 const agentError = (message: string, cause?: unknown) =>
-  new AgentError({ message, provider, ...(cause !== undefined ? { cause } : {}) })
+  AgentError.make({ message, provider, ...(cause !== undefined ? { cause } : {}) })
 
 /**
  * The plumbing shared by the live and replay transports: request/response
@@ -240,6 +241,7 @@ export const makeRpcCore = Effect.fnUntraced(function* (write: (msg: P.Message) 
       const all = [...pending.values()]
       pending.clear()
       return Effect.forEach(all, (p) => Deferred.fail(p.deferred, agentError(`${reason} (waiting for ${p.method})`)), {
+        concurrency: 1,
         discard: true,
       })
     })
@@ -271,7 +273,7 @@ export const makeRpcCore = Effect.fnUntraced(function* (write: (msg: P.Message) 
           msg.error !== undefined
             ? Deferred.fail(
                 p.deferred,
-                new CodexRpcError({
+                CodexRpcError.make({
                   method: p.method,
                   code: msg.error.code,
                   message: msg.error.message,
@@ -298,7 +300,7 @@ export const makeRpcCore = Effect.fnUntraced(function* (write: (msg: P.Message) 
 })
 
 const RpcErrorBody = Schema.Struct({
-  code: Schema.Number,
+  code: Schema.Finite,
   message: Schema.String,
   data: Schema.optionalKey(Schema.Unknown),
 })
@@ -308,12 +310,12 @@ const RpcErrorBody = Schema.Struct({
  * servers send alongside a result) counts as no error.
  */
 const WireMessage = Schema.Struct({
-  id: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
+  id: Schema.optionalKey(Schema.Union([Schema.String, Schema.Finite])),
   method: Schema.optionalKey(Schema.String),
   params: Schema.optionalKey(Schema.Unknown),
   result: Schema.optionalKey(Schema.Unknown),
-  error: Schema.optionalKey(Schema.NullOr(RpcErrorBody)),
-  emittedAtMs: Schema.optionalKey(Schema.Number),
+  error: RpcErrorBody.pipe(Schema.NullOr, Schema.optionalKey),
+  emittedAtMs: Schema.optionalKey(Schema.Finite),
 })
 const fromWire = ({ error, ...rest }: typeof WireMessage.Type): P.Message =>
   error === null || error === undefined ? rest : { ...rest, error }
@@ -341,7 +343,8 @@ const INTERNAL_ERROR = -32603
 const childEnv = (env: Readonly<Record<string, string | undefined>> | undefined) => ({ ...env })
 
 const signalOf = (error: unknown): string | null => {
-  const text = `${String(error)} ${String((error as { cause?: unknown })?.cause ?? "")}`
+  const cause: unknown = Predicate.hasProperty(error, "cause") ? (error.cause ?? "") : ""
+  const text = `${String(error)} ${String(cause)}`
   return /signal:? '?(SIG[A-Z0-9]+)/.exec(text)?.[1] ?? null
 }
 
@@ -354,18 +357,25 @@ const signalOf = (error: unknown): string | null => {
 export const make = (options: Options = {}) =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
+    /** The process sweeps read /proc with the layer's `FileSystem`, so a connection's effects need no services. */
+    const withFs = Effect.provideService(FileSystem.FileSystem, fs)
     const codexPath = options.codexPath ?? "codex"
     const forceKillAfter = options.forceKillAfter ?? Duration.seconds(10)
     // A Launcher provided to the layer applies when the caller doesn't provide its own.
-    const prepareWrap = Launcher.prepareWithFallback(yield* Effect.serviceOption(Launcher.Launcher))
+    const launcher = yield* Effect.serviceOption(Launcher.Launcher)
+    const prepareWrap = Launcher.prepareWithFallback(launcher)
 
     /** Whether a connection is recording; another one that starts meanwhile isn't. */
     let recording = false
 
     const version = yield* Effect.cached(
       spawner.string(ChildProcess.make(codexPath, ["--version"], { stderr: "ignore" })).pipe(
-        Effect.map((out) => /(\d+\.\d+\.\d+\S*)/.exec(out)?.[1] ?? null),
-        Effect.mapError((cause) => agentError(`could not run ${codexPath} --version`, cause)),
+        Effect.mapBoth({
+          onSuccess: (out) => /(\d+\.\d+\.\d+\S*)/.exec(out)?.[1] ?? null,
+          onFailure: (cause) => agentError(`could not run ${codexPath} --version`, cause),
+        }),
       ),
     )
 
@@ -392,6 +402,8 @@ export const make = (options: Options = {}) =>
         const recorder =
           owns && recordPath !== undefined
             ? yield* Recorder.make(recordPath, { truncate: true }).pipe(
+                withFs,
+                Effect.provideService(Path.Path, paths),
                 Effect.mapError((cause) => agentError(`cannot write recording ${recordPath}`, cause)),
               )
             : Recorder.none
@@ -423,13 +435,13 @@ export const make = (options: Options = {}) =>
           .pipe(Effect.mapError((cause) => agentError(`could not start ${command.command} (codex app-server)`, cause)))
         // Runs before the spawner's own kill (finalizers run in reverse): SIGTERM app-server
         // and everything carrying the marker, SIGKILL leftovers after the grace period.
-        const sweep = ProcessTree.kill(marker, { pid: handle.pid, grace: forceKillAfter })
+        const sweep = withFs(ProcessTree.kill(marker, { pid: handle.pid, grace: forceKillAfter }))
         yield* Effect.addFinalizer(() => sweep)
 
         const write = (msg: P.Message) =>
           Effect.suspend(() => {
             record("out", msg)
-            return Effect.asVoid(Queue.offer(stdinQueue, JSON.stringify(msg) + "\n"))
+            return Effect.asVoid(Queue.offer(stdinQueue, Json.stringify(msg) + "\n"))
           })
         const core = yield* makeRpcCore(write)
 
@@ -490,11 +502,11 @@ export const make = (options: Options = {}) =>
           Effect.flatMap((exit) => {
             const info: ProcessExit = Exit.isSuccess(exit)
               ? { exitCode: exit.value, signal: null }
-              : { exitCode: null, signal: signalOf(Cause.squash(exit.cause)) }
+              : { exitCode: null, signal: exit.cause.pipe(Cause.squash, signalOf) }
             const ended = Effect.gen(function* () {
               yield* core.failPending(
                 `codex app-server exited (${info.signal ?? `code ${info.exitCode}`})${
-                  stderrTail.length > 0 ? `: ${stderrTail.slice(-3).join(" | ")}` : ""
+                  stderrTail.length > 0 ? `: ${pipe(stderrTail, Arr.takeRight(3), Arr.join(" | "))}` : ""
                 }`,
               )
               yield* core.endIncoming
@@ -502,7 +514,7 @@ export const make = (options: Options = {}) =>
             })
             return Effect.gen(function* () {
               // Whatever still carries the marker is an orphan of a dead app-server.
-              yield* ProcessTree.kill(marker, { grace: Duration.seconds(2) }).pipe(Effect.forkScoped)
+              yield* ProcessTree.kill(marker, { grace: Duration.seconds(2) }).pipe(withFs, Effect.forkScoped)
               // Let the reader drain what's left; however it ends, the connection ends with it.
               yield* Fiber.await(reader).pipe(Effect.timeoutOption(Duration.seconds(2)))
             }).pipe(Effect.ensuring(ended))
@@ -519,7 +531,7 @@ export const make = (options: Options = {}) =>
         const kill = Effect.gen(function* () {
           yield* core.failPending("connection killed")
           yield* Effect.ignore(handle.kill({ killSignal: "SIGTERM", forceKillAfter: Duration.seconds(2) }))
-          yield* ProcessTree.kill(marker, { pid: handle.pid, grace: Duration.seconds(2) })
+          yield* withFs(ProcessTree.kill(marker, { pid: handle.pid, grace: Duration.seconds(2) }))
           yield* flush
         })
 
@@ -527,7 +539,7 @@ export const make = (options: Options = {}) =>
           Effect.timeout(Duration.seconds(30)),
           Effect.mapError((cause) =>
             agentError(
-              `codex app-server initialize failed${stderrTail.length > 0 ? `: ${stderrTail.join(" | ")}` : ""}`,
+              `codex app-server initialize failed${stderrTail.length > 0 ? `: ${Arr.join(stderrTail, " | ")}` : ""}`,
               cause,
             ),
           ),
@@ -541,7 +553,7 @@ export const make = (options: Options = {}) =>
           incoming: core.incomingStream,
           exit: Deferred.await(core.exitSignal),
           exited: Deferred.isDone(core.exitSignal).pipe(
-            Effect.flatMap((done) => (done ? Effect.map(Deferred.await(core.exitSignal), Option.some) : Effect.succeedNone)),
+            Effect.flatMap((done) => (done ? core.exitSignal.pipe(Deferred.await, Effect.asSome) : Effect.succeedNone)),
           ),
           close,
           kill,
@@ -555,5 +567,7 @@ export const make = (options: Options = {}) =>
  * @since 0.1.0
  * @category layers
  */
-export const layer = (options: Options = {}): Layer.Layer<CodexAppServer, never, ChildProcessSpawner.ChildProcessSpawner> =>
+export const layer = (
+  options: Options = {},
+): Layer.Layer<CodexAppServer, never, ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path> =>
   Layer.effect(CodexAppServer, make(options))

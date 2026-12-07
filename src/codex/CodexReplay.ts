@@ -18,7 +18,7 @@
  *
  * @since 0.1.0
  */
-import { Deferred, Effect, Layer, Option, Schema } from "effect"
+import { Array as Arr, Deferred, Effect, Layer, Option, pipe, Predicate, Record, Schema, String as Str } from "effect"
 import { AgentError } from "../AgentError.ts"
 import { CodexAppServer, type Connection, decodeMessageValue, makeRpcCore, parseUserAgentVersion, type ProcessExit } from "./CodexAppServer.ts"
 import * as P from "./protocol.ts"
@@ -35,7 +35,7 @@ export type Frame =
 
 const RecordingLine = Schema.Union([
   Schema.Struct({ dir: Schema.Literals(["out", "in"]), msg: Schema.Unknown }),
-  Schema.Struct({ dir: Schema.Literal("exit"), exitCode: Schema.NullOr(Schema.Number), signal: Schema.NullOr(Schema.String) }),
+  Schema.Struct({ dir: Schema.Literal("exit"), exitCode: Schema.NullOr(Schema.Finite), signal: Schema.NullOr(Schema.String) }),
 ])
 const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(RecordingLine))
 
@@ -46,17 +46,17 @@ const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(RecordingLin
  * @category testing
  */
 export const parseRecording = (jsonl: string): ReadonlyArray<Frame> =>
-  jsonl.split("\n").flatMap((line, i): Array<Frame> => {
-    if (line.trim() === "") return []
+  Arr.flatMap(Str.split(jsonl, "\n"), (line, i): Array<Frame> => {
+    if (Str.trim(line) === "") return []
     const fail = () => {
-      throw new Error(`line ${i + 1} of the recording is not a recording line: ${line.slice(0, 200)}`)
+      throw new Error(`line ${i + 1} of the recording is not a recording line: ${Str.slice(0, 200)(line)}`)
     }
     const decoded = Option.getOrElse(decodeLine(line), fail)
     if (decoded.dir === "exit") return [decoded]
     return [{ dir: decoded.dir, msg: Option.getOrElse(decodeMessageValue(decoded.msg), fail) }]
   })
 
-const agentError = (message: string) => new AgentError({ message, provider: "codex" })
+const agentError = (message: string) => AgentError.make({ message, provider: "codex" })
 
 const isOutRequest = (f: Frame): f is { dir: "out"; msg: P.Message } =>
   f.dir === "out" && f.msg.method !== undefined && f.msg.id !== undefined
@@ -65,14 +65,29 @@ const isOutRequest = (f: Frame): f is { dir: "out"; msg: P.Message } =>
 const rewrite = (value: unknown, map: ReadonlyMap<string, string>): unknown => {
   if (map.size === 0) return value
   if (typeof value === "string") return map.get(value) ?? value
-  if (Array.isArray(value)) return value.map((v) => rewrite(v, map))
-  if (value !== null && typeof value === "object") {
+  if (Arr.isArray(value)) return Arr.map(value, (v) => rewrite(v, map))
+  if (Predicate.isObject(value)) {
     const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value)) out[k] = rewrite(v, map)
+    for (const [k, v] of Record.toEntries(value)) out[k] = rewrite(v, map)
     return out
   }
   return value
 }
+
+/**
+ * Whether a rewritten frame is still one. `rewrite` keeps a frame's shape
+ * (strings stay strings), so this holds; it checks the fields the RPC core reads.
+ */
+const isMessage = (value: unknown): value is P.Message =>
+  Predicate.isObject(value) &&
+  (!("id" in value) || value.id === undefined || typeof value.id === "string" || typeof value.id === "number") &&
+  (!("method" in value) || value.method === undefined || typeof value.method === "string") &&
+  (!("error" in value) || value.error === undefined || Predicate.isObject(value.error))
+
+const clientUserMessageIdOf = (params: unknown): unknown =>
+  Predicate.hasProperty(params, "clientUserMessageId") ? params.clientUserMessageId : undefined
+
+const ignore = (): Effect.Effect<void> => Effect.void
 
 const connect = (frames: ReadonlyArray<Frame>) =>
   Effect.gen(function* () {
@@ -84,35 +99,42 @@ const connect = (frames: ReadonlyArray<Frame>) =>
     let exited = false
 
     // Assigned below; `write` needs `core` to deliver responses.
-    let deliver: (msg: P.Message) => Effect.Effect<void> = () => Effect.void
-    let onExit: (exit: ProcessExit) => Effect.Effect<void> = () => Effect.void
+    let deliver: (msg: P.Message) => Effect.Effect<void> = ignore
+    let onExit: (exit: ProcessExit) => Effect.Effect<void> = ignore
 
     const write = (msg: P.Message): Effect.Effect<void> =>
       Effect.gen(function* () {
         if (msg.method === undefined || msg.id === undefined) return // notifications and responses to server requests
         if (exited) return
         let i = cursor
-        while (i < frames.length && !(isOutRequest(frames[i]!) && (frames[i] as { msg: P.Message }).msg.method === msg.method)) i++
-        if (i >= frames.length) {
-          return yield* deliver({
+        let recorded: P.Message | undefined
+        while (i < frames.length && recorded === undefined) {
+          const frame = frames[i]
+          if (isOutRequest(frame) && frame.msg.method === msg.method) recorded = frame.msg
+          else i++
+        }
+        if (recorded === undefined) {
+          yield* deliver({
             id: msg.id,
             error: { code: -32000, message: `replay: no recorded ${msg.method} request left` },
           })
+          return
         }
-        const recorded = (frames[i] as { msg: P.Message }).msg
         ids.set(recorded.id!, msg.id)
-        const recordedClientId = (recorded.params as { clientUserMessageId?: unknown } | undefined)?.clientUserMessageId
-        const clientId = (msg.params as { clientUserMessageId?: unknown } | undefined)?.clientUserMessageId
+        const recordedClientId = clientUserMessageIdOf(recorded.params)
+        const clientId = clientUserMessageIdOf(msg.params)
         if (typeof recordedClientId === "string" && typeof clientId === "string") strings.set(recordedClientId, clientId)
         cursor = i + 1
-        while (cursor < frames.length && !isOutRequest(frames[cursor]!)) {
-          const frame = frames[cursor++]!
+        while (cursor < frames.length && !isOutRequest(frames[cursor])) {
+          const frame = frames[cursor++]
           if (frame.dir === "exit") {
             exited = true
-            return yield* onExit({ exitCode: frame.exitCode, signal: frame.signal })
+            yield* onExit({ exitCode: frame.exitCode, signal: frame.signal })
+            return
           }
           if (frame.dir !== "in") continue
-          const m = rewrite(frame.msg, strings) as P.Message
+          const m = rewrite(frame.msg, strings)
+          if (!isMessage(m)) continue
           if (P.isResponse(m)) {
             const id = ids.get(m.id!)
             if (id !== undefined) yield* deliver({ ...m, id })
@@ -152,7 +174,7 @@ const connect = (frames: ReadonlyArray<Frame>) =>
       incoming: core.incomingStream,
       exit: Deferred.await(core.exitSignal),
       exited: Deferred.isDone(core.exitSignal).pipe(
-        Effect.flatMap((done) => (done ? Effect.map(Deferred.await(core.exitSignal), Option.some) : Effect.succeedNone)),
+        Effect.flatMap((done) => (done ? core.exitSignal.pipe(Deferred.await, Effect.asSome) : Effect.succeedNone)),
       ),
       close,
       kill: stop("SIGKILL"),
@@ -167,10 +189,13 @@ const connect = (frames: ReadonlyArray<Frame>) =>
  */
 export const layer = (recording: string | ReadonlyArray<Frame>): Layer.Layer<CodexAppServer> => {
   const frames = typeof recording === "string" ? parseRecording(recording) : recording
-  const init = frames.find(
-    (f, i) => f.dir === "in" && P.isResponse(f.msg) && i > 0 && frames.slice(0, i).some((g) => g.dir === "out" && g.msg.method === "initialize"),
+  const init = pipe(
+    frames,
+    Arr.findFirst((f, i) => f.dir === "in" && P.isResponse(f.msg) && i > 0 && Arr.some(Arr.take(frames, i), (g) => g.dir === "out" && g.msg.method === "initialize")),
+    Option.flatMap((f) => (f.dir === "exit" ? Option.none() : Option.some(f.msg.result))),
+    Option.getOrUndefined,
   )
-  const userAgent = ((init as { msg?: P.Message } | undefined)?.msg?.result as P.InitializeResponse | undefined)?.userAgent
+  const userAgent = Predicate.hasProperty(init, "userAgent") && typeof init.userAgent === "string" ? init.userAgent : undefined
   return Layer.succeed(
     CodexAppServer,
     CodexAppServer.of({

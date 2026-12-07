@@ -14,10 +14,10 @@ import { Schema } from "effect"
  * @category models
  */
 export const TokenUsage = Schema.Struct({
-  inputTokens: Schema.Number,
-  cachedInputTokens: Schema.Number,
-  outputTokens: Schema.Number,
-  reasoningTokens: Schema.NullOr(Schema.Number),
+  inputTokens: Schema.Finite,
+  cachedInputTokens: Schema.Finite,
+  outputTokens: Schema.Finite,
+  reasoningTokens: Schema.NullOr(Schema.Finite),
 })
 
 /**
@@ -31,7 +31,7 @@ export type TokenUsage = typeof TokenUsage.Type
  * @category models
  */
 export const Cost = Schema.Struct({
-  usd: Schema.Number,
+  usd: Schema.Finite,
   /** `reported` by the provider, or `estimated` from tokens and a price table. */
   source: Schema.Literals(["reported", "estimated"]),
 })

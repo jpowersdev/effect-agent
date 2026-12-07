@@ -9,13 +9,13 @@ import { NodeServices } from "@effect/platform-node"
 import { afterAll, describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Option } from "effect"
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Agent, type Hooks, refuseTool } from "../src/Agent.ts"
 import { ClaudeAgent, ClaudeSdk } from "../src/claude/index.ts"
 import { DetachedAgent } from "../src/host/index.ts"
 import { host } from "./support/hostCommand.ts"
 import * as MockMessages from "./support/mockMessages.ts"
+import { tmpRoot } from "./support/node.ts"
 
 const timeout = 60_000
 
@@ -26,7 +26,7 @@ afterAll(() => {
 
 const world = Effect.gen(function* () {
   const mock = yield* MockMessages.make
-  const root = mkdtempSync(join(tmpdir(), "ea-refuse-"))
+  const root = mkdtempSync(join(tmpRoot, "ea-refuse-"))
   roots.push(root)
   const cwd = join(root, "work")
   const home = join(root, "home")
@@ -43,7 +43,7 @@ const world = Effect.gen(function* () {
   return {
     mock,
     cwd,
-    local: ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer())),
+    local: ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()), Layer.provide(NodeServices.layer)),
     detached: DetachedAgent.layer({ host, provider: "claude", dir: join(root, "hosts"), onScopeClose: "detach" }).pipe(Layer.provide(NodeServices.layer)),
     turn: (hooks: Hooks) =>
       Effect.gen(function* () {

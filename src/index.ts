@@ -102,3 +102,11 @@ export * as ProcessTree from "./ProcessTree.ts"
  * @category modules
  */
 export * as Watchdog from "./Watchdog.ts"
+
+/**
+ * Git worktrees for sessions: make, list with what would be lost, remove.
+ *
+ * @since 0.10.0
+ * @category modules
+ */
+export * as Worktree from "./Worktree.ts"

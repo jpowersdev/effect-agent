@@ -31,7 +31,7 @@ export const LimitWindowStatus = Schema.Struct({
   /** Provider's own name for the window, e.g. `seven_day` or `primary`. */
   label: Schema.String,
   /** 0 to 100. */
-  usedPercent: Schema.NullOr(Schema.Number),
+  usedPercent: Schema.NullOr(Schema.Finite),
   resetsAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
   /**
    * The model family this window caps, lowercase (e.g. `opus`, `fable`);

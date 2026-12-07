@@ -16,7 +16,8 @@
  *
  * @internal
  */
-import { Glob } from "effect"
+import { Array as Arr, Glob, Option, Record, String as Str } from "effect"
+import * as Json from "./json.ts"
 import type { RunSettings } from "../Agent.ts"
 
 /**
@@ -25,9 +26,19 @@ import type { RunSettings } from "../Agent.ts"
  * @internal
  */
 export interface Policy {
-  readonly allow: ReadonlyArray<Glob.Glob>
-  readonly deny: ReadonlyArray<Glob.Glob>
+  readonly allow: ReadonlyArray<Pattern>
+  readonly deny: ReadonlyArray<Pattern>
 }
+
+// The three uses of `effect/Glob`, which Effect marks experimental. Effect has
+// no stable glob matcher, and writing one here would be worse than tracking
+// its changes, so the rule is off for these lines only.
+// oxlint-disable-next-line effecttsgo/experimental-api-usage
+type Pattern = Glob.Glob
+// oxlint-disable-next-line effecttsgo/experimental-api-usage
+const compile = (pattern: string): Pattern => Glob.make(pattern, { dot: true })
+// oxlint-disable-next-line effecttsgo/experimental-api-usage
+const matches = (reading: string) => (glob: Pattern): boolean => Glob.match(glob, reading)
 
 /**
  * Compiles `RunSettings.mcp`. Wildcards match names that start with `.`, so a
@@ -36,8 +47,8 @@ export interface Policy {
  * @internal
  */
 export const policy = (mcp: NonNullable<RunSettings["mcp"]>): Policy => ({
-  allow: mcp.allow.map((pattern) => Glob.make(pattern, { dot: true })),
-  deny: (mcp.deny ?? []).map((pattern) => Glob.make(pattern, { dot: true })),
+  allow: Arr.map(mcp.allow, compile),
+  deny: Arr.map(mcp.deny ?? [], compile),
 })
 
 /**
@@ -48,9 +59,9 @@ export const policy = (mcp: NonNullable<RunSettings["mcp"]>): Policy => ({
 export const serverNameProblem = (mcpServers: RunSettings["mcpServers"], provider: "claude" | "codex"): string | null => {
   // The characters each provider keeps in a server name; any other becomes `_`.
   const [keeps, kept] = provider === "claude" ? [/^[A-Za-z0-9_-]+$/, "[A-Za-z0-9_-]"] : [/^[A-Za-z0-9_]+$/, "[A-Za-z0-9_]"]
-  const name = Object.keys(mcpServers ?? {}).find((n) => !keeps.test(n))
-  if (name === undefined) return null
-  return `mcpServers: ${provider === "claude" ? "Claude" : "Codex"} would rename the server ${JSON.stringify(name)}, so mcp globs couldn't match it; use only ${kept}`
+  const name = Arr.findFirst(Record.keys(mcpServers ?? {}), (n) => !keeps.test(n))
+  if (Option.isNone(name)) return null
+  return `mcpServers: ${provider === "claude" ? "Claude" : "Codex"} would rename the server ${Json.stringify(name.value)}, so mcp globs couldn't match it; use only ${kept}`
 }
 
 /**
@@ -58,7 +69,7 @@ export const serverNameProblem = (mcpServers: RunSettings["mcpServers"], provide
  *
  * @internal
  */
-export const isMcpTool = (name: string): boolean => name.startsWith("mcp__")
+export const isMcpTool = (name: string): boolean => Str.startsWith("mcp__")(name)
 
 /**
  * Every `server/tool` a provider-native name can be read as, the provider's own
@@ -76,12 +87,13 @@ export const isMcpTool = (name: string): boolean => name.startsWith("mcp__")
  */
 export const readings = (name: string): ReadonlyArray<string> => {
   if (!isMcpTool(name)) return []
-  const rest = name.slice("mcp__".length)
-  if (rest.includes("/")) return []
+  const rest = Str.slice("mcp__".length)(name)
+  if (Str.includes("/")(rest)) return []
   const out: Array<string> = []
-  for (let at = rest.indexOf("__"); at >= 0; at = rest.indexOf("__", at + 1)) {
-    const server = rest.slice(0, at)
-    const tool = rest.slice(at + 2)
+  for (let at = 0; at < rest.length; at++) {
+    if (!Str.startsWith("__", at)(rest)) continue
+    const server = Str.slice(0, at)(rest)
+    const tool = Str.slice(at + 2)(rest)
     if (server !== "" && tool !== "" && !isDots(server) && !isDots(tool)) out.push(`${server}/${tool}`)
   }
   return out
@@ -94,15 +106,15 @@ const isDots = (segment: string) => segment === "." || segment === ".."
  *
  * @internal
  */
-export const refusal = (policy: Policy, name: string): string | null => {
+export const refusal = (rules: Policy, name: string): string | null => {
   const names = readings(name)
   if (names.length === 0) return `${name} can't be read as server/tool, so no mcp.allow pattern matches it`
   for (const reading of names) {
-    const denied = policy.deny.find((glob) => Glob.match(glob, reading))
-    if (denied !== undefined) return `${reading} matches mcp.deny pattern ${denied.pattern}`
+    const denied = Arr.findFirst(rules.deny, matches(reading))
+    if (Option.isSome(denied)) return `${reading} matches mcp.deny pattern ${denied.value.pattern}`
   }
-  const missing = names.find((reading) => !policy.allow.some((glob) => Glob.match(glob, reading)))
-  return missing === undefined ? null : `${missing} is not in mcp.allow`
+  const missing = Arr.findFirst(names, (reading) => !Arr.some(rules.allow, matches(reading)))
+  return Option.isNone(missing) ? null : `${missing.value} is not in mcp.allow`
 }
 
 /**

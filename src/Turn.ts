@@ -28,7 +28,7 @@ export type TurnId = typeof TurnId.Type
  * @since 0.1.0
  * @category errors
  */
-export class AgentFailed extends Schema.TaggedError<AgentFailed>()("AgentFailed", {
+export class AgentFailed extends Schema.TaggedError<AgentFailed, { readonly brand: unique symbol }>()("AgentFailed", {
   message: Schema.String,
   /** Provider's own classification (e.g. Claude `terminal_reason`, Codex `codexErrorInfo`). */
   kind: Schema.NullOr(Schema.String),
@@ -40,7 +40,7 @@ export class AgentFailed extends Schema.TaggedError<AgentFailed>()("AgentFailed"
  * @since 0.1.0
  * @category errors
  */
-export class UsageLimited extends Schema.TaggedError<UsageLimited>()("UsageLimited", {
+export class UsageLimited extends Schema.TaggedError<UsageLimited, { readonly brand: unique symbol }>()("UsageLimited", {
   message: Schema.String,
   window: LimitWindow,
   resetsAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
@@ -54,16 +54,16 @@ export class UsageLimited extends Schema.TaggedError<UsageLimited>()("UsageLimit
  * @since 0.1.0
  * @category errors
  */
-export class Throttled extends Schema.TaggedError<Throttled>()("Throttled", {
+export class Throttled extends Schema.TaggedError<Throttled, { readonly brand: unique symbol }>()("Throttled", {
   message: Schema.String,
-  retriesLeft: Schema.NullOr(Schema.Number),
+  retriesLeft: Schema.NullOr(Schema.Finite),
 }) {}
 
 /**
  * @since 0.1.0
  * @category errors
  */
-export class AuthFailed extends Schema.TaggedError<AuthFailed>()("AuthFailed", {
+export class AuthFailed extends Schema.TaggedError<AuthFailed, { readonly brand: unique symbol }>()("AuthFailed", {
   message: Schema.String,
 }) {}
 
@@ -73,11 +73,11 @@ export class AuthFailed extends Schema.TaggedError<AuthFailed>()("AuthFailed", {
  * @since 0.1.0
  * @category errors
  */
-export class SpendCapReached extends Schema.TaggedError<SpendCapReached>()("SpendCapReached", {
+export class SpendCapReached extends Schema.TaggedError<SpendCapReached, { readonly brand: unique symbol }>()("SpendCapReached", {
   message: Schema.String,
   /** Null when the provider enforced its own budget without saying what it was. */
-  capUsd: Schema.NullOr(Schema.Number),
-  spentUsd: Schema.NullOr(Schema.Number),
+  capUsd: Schema.NullOr(Schema.Finite),
+  spentUsd: Schema.NullOr(Schema.Finite),
   estimated: Schema.Boolean,
 }) {}
 
@@ -85,7 +85,7 @@ export class SpendCapReached extends Schema.TaggedError<SpendCapReached>()("Spen
  * @since 0.1.0
  * @category errors
  */
-export class ContextExhausted extends Schema.TaggedError<ContextExhausted>()("ContextExhausted", {
+export class ContextExhausted extends Schema.TaggedError<ContextExhausted, { readonly brand: unique symbol }>()("ContextExhausted", {
   message: Schema.String,
 }) {}
 
@@ -95,10 +95,10 @@ export class ContextExhausted extends Schema.TaggedError<ContextExhausted>()("Co
  * @since 0.1.0
  * @category errors
  */
-export class ProcessKilled extends Schema.TaggedError<ProcessKilled>()("ProcessKilled", {
+export class ProcessKilled extends Schema.TaggedError<ProcessKilled, { readonly brand: unique symbol }>()("ProcessKilled", {
   message: Schema.String,
   signal: Schema.NullOr(Schema.String),
-  exitCode: Schema.NullOr(Schema.Number),
+  exitCode: Schema.NullOr(Schema.Finite),
 }) {}
 
 /**
@@ -107,9 +107,9 @@ export class ProcessKilled extends Schema.TaggedError<ProcessKilled>()("ProcessK
  * @since 0.1.0
  * @category errors
  */
-export class Stalled extends Schema.TaggedError<Stalled>()("Stalled", {
+export class Stalled extends Schema.TaggedError<Stalled, { readonly brand: unique symbol }>()("Stalled", {
   message: Schema.String,
-  idleMs: Schema.Number,
+  idleMs: Schema.Finite,
   /** Whether a tool call was running (so `toolIdle` applied). */
   inTool: Schema.Boolean,
 }) {}
@@ -120,9 +120,25 @@ export class Stalled extends Schema.TaggedError<Stalled>()("Stalled", {
  * @since 0.1.0
  * @category errors
  */
-export class Interrupted extends Schema.TaggedError<Interrupted>()("Interrupted", {
+export class Interrupted extends Schema.TaggedError<Interrupted, { readonly brand: unique symbol }>()("Interrupted", {
   message: Schema.String,
 }) {}
+
+/**
+ * The session has `RunOptions.outputSchema`, and the turn ended without an
+ * answer that fits it: the model gave none after the provider's retries
+ * (Claude), or its last message was not JSON (Codex). What the turn did
+ * before that stands.
+ *
+ * @since 0.10.0
+ * @category errors
+ */
+export class StructuredOutputFailed extends Schema.TaggedError<StructuredOutputFailed, { readonly brand: unique symbol }>()(
+  "StructuredOutputFailed",
+  {
+    message: Schema.String,
+  },
+) {}
 
 /**
  * Every way a turn can fail: the error of `AgentSession.turn`, and the failed `TurnEnded` outcomes.
@@ -140,6 +156,7 @@ export const TurnFailure = Schema.Union([
   ProcessKilled,
   Stalled,
   Interrupted,
+  StructuredOutputFailed,
 ])
 
 /**
@@ -157,6 +174,13 @@ export type TurnFailure = typeof TurnFailure.Type
 export const TurnSucceeded = Schema.TaggedStruct("Succeeded", {
   turnId: TurnId,
   finalText: Schema.String,
+  /**
+   * The turn's answer as a JSON value fitting `RunOptions.outputSchema`.
+   * Present exactly when the session has one.
+   *
+   * @since 0.10.0
+   */
+  structured: Schema.optionalKey(Schema.Json),
 })
 
 /**

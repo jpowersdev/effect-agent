@@ -8,11 +8,12 @@
  * Uses claude-haiku-5-5 in /tmp/effect-agent-live/claude/<scenario>; each
  * scenario costs a fraction of a cent (`status*` scenarios run no turn).
  */
+import { NodeServices } from "@effect/platform-node"
 import { Cause, Effect, Exit, Fiber, Layer, Option, Ref, Stream } from "effect"
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { Agent, type AgentEvent, type AgentSession, Launcher, SessionId } from "../src/index.ts"
+import { Agent, type AgentError, type AgentEvent, type AgentSession, Launcher, type SessionError, SessionId, type SessionNotFound, type TurnFailure } from "../src/index.ts"
 import { ClaudeAgent, ClaudeSdk } from "../src/claude/index.ts"
 
 const model = "claude-haiku-5-5"
@@ -24,9 +25,12 @@ const updateFixtures = args.includes("--fixtures")
 const only = args.filter((a) => !a.startsWith("--"))
 
 class Check extends Error {}
-const check = (ok: unknown, message: string) => {
+const check = (ok: boolean, message: string) => {
   if (!ok) throw new Check(message)
 }
+
+/** A field of a raw frame, if it is an object that has it. */
+const field = (raw: unknown, key: string): unknown => (typeof raw === "object" && raw !== null ? Reflect.get(raw, key) : undefined)
 
 /** Run `session.events` in the background from now on; read with `get`. */
 const collect = (session: AgentSession) =>
@@ -81,14 +85,14 @@ const pgrep = (pattern: string) => {
 }
 
 const failureOf = <A, E>(exit: Exit.Exit<A, E>) =>
-  Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined
+  Exit.isFailure(exit) ? exit.cause.pipe(Cause.findErrorOption, Option.getOrUndefined) : undefined
 
 const pretty = <A, E>(exit: Exit.Exit<A, E>) => (Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "succeeded")
 
 const layerFor = (name: string, options: ClaudeAgent.ClaudeAgentOptions = {}) => {
   const path = join(recordings, `${name}.jsonl`)
   rmSync(path, { force: true })
-  return ClaudeAgent.layer({ model, ...options }).pipe(Layer.provide(ClaudeSdk.layer({ record: path })))
+  return ClaudeAgent.layer({ model, ...options }).pipe(Layer.provide(ClaudeSdk.layer({ record: path })), Layer.provide(NodeServices.layer))
 }
 
 const cwdFor = (name: string) => {
@@ -97,7 +101,7 @@ const cwdFor = (name: string) => {
   return dir
 }
 
-type Scenario = Effect.Effect<void, unknown, Agent>
+type Scenario = Effect.Effect<void, AgentError | SessionError | SessionNotFound | TurnFailure, Agent>
 
 const scenarios: Record<string, { readonly run: Scenario; readonly options?: ClaudeAgent.ClaudeAgentOptions }> = {
   "simple-turn": {
@@ -113,8 +117,8 @@ const scenarios: Record<string, { readonly run: Scenario; readonly options?: Cla
           check(/pong/i.test(done.finalText), `finalText was ${done.finalText}`)
           const started = events[0]
           check(started?._tag === "SessionStarted" && started.sessionId === session.sessionId, "SessionStarted id")
-          const init = started?.raw as { mcp_servers?: unknown }
-          check(Array.isArray(init.mcp_servers) && init.mcp_servers.length === 0, `mcp_servers ${JSON.stringify(init.mcp_servers)}`)
+          const mcpServers = field(started?.raw, "mcp_servers")
+          check(Array.isArray(mcpServers) && mcpServers.length === 0, `mcp_servers ${JSON.stringify(mcpServers)}`)
           const ended = events.find((e) => e._tag === "TurnEnded")
           check(ended?._tag === "TurnEnded" && ended.cost?.source === "reported" && ended.usage !== null, "TurnEnded cost/usage")
           check(Option.isSome(session.location), "location")
@@ -143,8 +147,8 @@ const scenarios: Record<string, { readonly run: Scenario; readonly options?: Cla
         check(result?._tag === "ToolResult" && !result.isError, "ToolResult")
         // The parent's session id must not leak into the child (the CLI sets its own for tools, or none).
         check(result?._tag === "ToolResult" && !result.output.includes(process.env.CLAUDE_CODE_SESSION_ID ?? "\0"), `host session id leaked: ${result?._tag === "ToolResult" ? result.output : ""}`)
-        const init = events.find((e) => e._tag === "SessionStarted")?.raw as { tools?: ReadonlyArray<string> }
-        check(!init.tools?.includes("AskUserQuestion") && !init.tools?.includes("Agent"), `disabled tools present: ${init.tools}`)
+        const tools = field(events.find((e) => e._tag === "SessionStarted")?.raw, "tools")
+        check(!(Array.isArray(tools) && (tools.includes("AskUserQuestion") || tools.includes("Agent"))), `disabled tools present: ${String(tools)}`)
         console.log("  events:", tags(events).join(" "))
         console.log("  output:", result?._tag === "ToolResult" ? result.output.trim() : "")
       }),
@@ -186,7 +190,7 @@ const scenarios: Record<string, { readonly run: Scenario; readonly options?: Cla
         const second = yield* session.send("Reply with just: two")
         yield* waitFor(events, (e) => e._tag === "TurnEnded" && String(e.turnId) === second, "second turn to end")
         const starts = events.filter((e) => e._tag === "TurnStarted").map((e) => (e._tag === "TurnStarted" ? e.turnId : ""))
-        check(String(starts[0]) === first && String(starts[1]) === second, `turns ${starts}`)
+        check(String(starts[0]) === first && String(starts[1]) === second, `turns ${starts.join(",")}`)
         yield* session.end
         console.log("  events:", tags(events).join(" "))
       }),
@@ -335,10 +339,10 @@ const scenarios: Record<string, { readonly run: Scenario; readonly options?: Cla
       const pid = yield* Effect.scoped(
         Effect.gen(function* () {
           const session = yield* agent.open({ cwd: cwdFor("launcher") })
-          const pid = yield* session.pid
-          check(Option.isSome(pid), "pid reported")
-          const cmdline = readFileSync(`/proc/${Option.getOrThrow(pid)}/cmdline`, "utf8")
-          check(cmdline.includes("claude"), `pid ${Option.getOrThrow(pid)} is not the CLI: ${cmdline}`)
+          const reported = yield* session.pid
+          check(Option.isSome(reported), "pid reported")
+          const cmdline = readFileSync(`/proc/${Option.getOrThrow(reported)}/cmdline`, "utf8")
+          check(cmdline.includes("claude"), `pid ${Option.getOrThrow(reported)} is not the CLI: ${cmdline}`)
           const { events } = yield* collect(session)
           yield* session.turn(
             `Use the Bash tool once to run exactly: echo "launched=\${EA_LAUNCHED:-no}"; (sleep ${marker} &); echo started\nThen reply with just: done`,
@@ -347,9 +351,9 @@ const scenarios: Record<string, { readonly run: Scenario; readonly options?: Cla
           check(result?._tag === "ToolResult" && result.output.includes("launched=1"), `wrapped env not seen: ${result?._tag === "ToolResult" ? result.output : "no result"}`)
           const sleepers = pgrep(`sleep ${marker}`)
           check(sleepers.length > 0, "background sleep is running before close")
-          const pgid = execFileSync("ps", ["-o", "pgid=", "-p", sleepers[0]!], { encoding: "utf8" }).trim()
-          console.log(`  pid ${Option.getOrThrow(pid)}, background sleep pid ${sleepers[0]} in group ${pgid}`)
-          return Option.getOrThrow(pid)
+          const pgid = execFileSync("ps", ["-o", "pgid=", "-p", sleepers[0]], { encoding: "utf8" }).trim()
+          console.log(`  pid ${Option.getOrThrow(reported)}, background sleep pid ${sleepers[0]} in group ${pgid}`)
+          return Option.getOrThrow(reported)
         }),
       ).pipe(Effect.provide(launcher))
       check(wrapped === 1, `launcher wrapped ${wrapped} commands`)
@@ -416,7 +420,8 @@ const scenarios: Record<string, { readonly run: Scenario; readonly options?: Cla
       check(events.some((e) => e._tag === "ToolResult" && e.output.includes("history-marker")), "ToolResult")
       check(events.some((e) => e._tag === "Text" && /second/i.test(e.text)), "Text")
       check(events.some((e) => e._tag === "Compacted"), "Compacted")
-      const missing = failureOf(yield* agent.history(SessionId.make(crypto.randomUUID()), { cwd }).pipe(Effect.exit))
+      const missingExit = yield* agent.history(SessionId.make(crypto.randomUUID()), { cwd }).pipe(Effect.exit)
+      const missing = failureOf(missingExit)
       check(missing?._tag === "SessionNotFound", `missing id: ${missing?._tag}`)
     }),
   },
@@ -429,27 +434,27 @@ const scenarios: Record<string, { readonly run: Scenario; readonly options?: Cla
         Effect.gen(function* () {
           const session = yield* agent.open({ cwd })
           const { events } = yield* collect(session)
-          const first = yield* session.send(
+          const firstId = yield* session.send(
             "Use the Bash tool twice, one call per message: `sleep 2 && echo one`, then `sleep 2 && echo two`. Then reply in one line.",
           )
           yield* waitFor(events, (e) => e._tag === "ToolCall", "first ToolCall")
           const steer = yield* session.steer("Also end your reply with the word BANANA.")
           check(steer._tag === "Landed", `steer ${steer._tag}`)
           yield* waitFor(events, (e) => e._tag === "TurnEnded", "first turn to end")
-          const second = yield* session.send("Use the Bash tool to run `sleep 20 && echo slept`, then reply with just: slept")
-          yield* waitFor(events, (e) => e._tag === "ToolCall" && String(e.turnId) === second, "second ToolCall")
+          const secondId = yield* session.send("Use the Bash tool to run `sleep 20 && echo slept`, then reply with just: slept")
+          yield* waitFor(events, (e) => e._tag === "ToolCall" && String(e.turnId) === secondId, "second ToolCall")
           yield* session.interrupt
-          yield* waitFor(events, (e) => e._tag === "TurnEnded" && String(e.turnId) === second, "second turn to end")
+          yield* waitFor(events, (e) => e._tag === "TurnEnded" && String(e.turnId) === secondId, "second turn to end")
           // (The CLI exits 1 if input ends right after an interrupted turn, so finish with a short one.)
           yield* session.turn("Reply with just: ok")
           yield* session.end
-          return { id: session.sessionId, first, steered: steer.messageId, second }
+          return { id: session.sessionId, first: firstId, steered: steer.messageId, second: secondId }
         }),
       )
       const events = yield* agent.history(id, { cwd })
       console.log("  history:", events.map((e) => (e._tag === "TurnEnded" ? `TurnEnded(${e.outcome._tag})` : e._tag)).join(" "))
       const starts = events.flatMap((e) => (e._tag === "TurnStarted" ? [String(e.turnId)] : []))
-      check(starts.length === 3 && starts[0] === first && starts[1] === second, `turn ids ${starts} vs ${first} ${second}`)
+      check(starts.length === 3 && starts[0] === first && starts[1] === second, `turn ids ${starts.join(",")} vs ${first} ${second}`)
       const steerMessage = events.find((e) => e._tag === "UserMessage" && e.messageId === steered)
       check(steerMessage?._tag === "UserMessage" && String(steerMessage.turnId) === first, "steer is in the first turn")
       const ended = events.filter((e) => e._tag === "TurnEnded")

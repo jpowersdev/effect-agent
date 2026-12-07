@@ -6,8 +6,8 @@
  *
  * @internal
  */
-import { Duration, Effect, type Scope, type Stream } from "effect"
-import { randomUUID } from "node:crypto"
+import { Duration, Effect, Schema, type Scope, type Stream } from "effect"
+import { SecureRandom } from "effect/crypto"
 import type { RunOptions } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import { SessionClosed } from "../AgentSession.ts"
@@ -25,7 +25,15 @@ import * as TurnTracker from "./turnTracker.ts"
 export const agentError =
   (provider: string) =>
   (message: string, cause?: unknown): AgentError =>
-    new AgentError({ message, provider, ...(cause !== undefined && { cause }) })
+    AgentError.make({ message, provider, ...(cause !== undefined && { cause }) })
+
+/**
+ * Why `open` refuses these options whatever the provider, or null.
+ *
+ * @internal
+ */
+export const optionsProblem = (run: { readonly resume?: unknown; readonly fork?: boolean }): string | null =>
+  run.fork === true && run.resume === undefined ? "fork: there is no session to fork; set resume to the session to copy" : null
 
 /**
  * The `cause` of the `AgentError` from an `open` that failed, before starting
@@ -33,7 +41,12 @@ export const agentError =
  *
  * @internal
  */
-export class HooksNotRun extends Error {}
+export class HooksNotRun extends Schema.TaggedError<HooksNotRun, { readonly brand: unique symbol }>()("HooksNotRun", {
+  message: Schema.String,
+}) {}
+
+/** @internal */
+export const isHooksNotRun = Schema.is(HooksNotRun)
 
 /**
  * A `SessionClosed` from `provider`.
@@ -43,14 +56,14 @@ export class HooksNotRun extends Error {}
 export const sessionClosed =
   (provider: string) =>
   (message: string): SessionClosed =>
-    new SessionClosed({ message, provider })
+    SessionClosed.make({ message, provider })
 
 /**
  * A fresh client-side `MessageId`.
  *
  * @internal
  */
-export const newMessageId = (): MessageId => MessageId.make(randomUUID())
+export const newMessageId = (): MessageId => MessageId.make(SecureRandom.uuidV4Unsafe())
 
 /**
  * How long a request to an agent process (an RPC, a status read) may take.
@@ -136,7 +149,7 @@ export const make = Effect.fnUntraced(function* (options: {
   const runtime: SessionRuntime = {
     turns,
     emit,
-    emitAll: (events) => Effect.forEach(events, emit, { discard: true }),
+    emitAll: (events) => Effect.forEach(events, emit, { concurrency: 1, discard: true }),
     end,
     ended: hub.ended,
     subscribe: hub.subscribe,

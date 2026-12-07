@@ -8,10 +8,9 @@
  *
  * @since 0.1.0
  */
-import { Duration, Schema } from "effect"
-import { chmodSync, mkdirSync, statSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { Duration, Effect, FileSystem, type PlatformError, Schema, String as Str } from "effect"
+import * as Env from "../internal/env.ts"
+import { tmpdir } from "../internal/node.ts"
 import { RunSettings } from "../Agent.ts"
 import { CodexSandbox } from "../codex/CodexSandboxSchema.ts"
 import { AgentError } from "../AgentError.ts"
@@ -51,10 +50,10 @@ export type EnvSpec = typeof EnvSpec.Type
  * @category models
  */
 export const ClaudeOptionsSpec = Schema.Struct({
-  settingSources: Schema.optionalKey(Schema.Array(Schema.Literals(["user", "project", "local"]))),
+  settingSources: Schema.Literals(["user", "project", "local"]).pipe(Schema.Array, Schema.optionalKey),
   pathToClaudeCodeExecutable: Schema.optionalKey(Schema.String),
   permissionMode: Schema.optionalKey(Schema.Literals(["bypassPermissions", "dontAsk", "settings"])),
-  allowedTools: Schema.optionalKey(Schema.Array(Schema.String)),
+  allowedTools: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   model: Schema.optionalKey(Schema.String),
   checkResume: Schema.optionalKey(Schema.Boolean),
   env: Schema.optionalKey(EnvSpec),
@@ -67,10 +66,10 @@ export const ClaudeOptionsSpec = Schema.Struct({
 export type ClaudeOptionsSpec = typeof ClaudeOptionsSpec.Type
 
 const ModelPrice = Schema.Struct({
-  input: Schema.Number,
-  cachedInput: Schema.optionalKey(Schema.Number),
-  output: Schema.Number,
-  reasoning: Schema.optionalKey(Schema.Number),
+  input: Schema.Finite,
+  cachedInput: Schema.optionalKey(Schema.Finite),
+  output: Schema.Finite,
+  reasoning: Schema.optionalKey(Schema.Finite),
 })
 
 /**
@@ -80,11 +79,11 @@ const ModelPrice = Schema.Struct({
  * @category models
  */
 export const CodexOptionsSpec = Schema.Struct({
-  config: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  config: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
   stallGrace: Schema.optionalKey(DurationSpec),
   sandbox: Schema.optionalKey(CodexSandbox),
   codexPath: Schema.optionalKey(Schema.String),
-  args: Schema.optionalKey(Schema.Array(Schema.String)),
+  args: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   forceKillAfter: Schema.optionalKey(DurationSpec),
 })
 /**
@@ -174,7 +173,7 @@ export const HostSpec = Schema.Struct({
    * Internal, tests only: drop every client connection right before replying
    * to the first call of each of these RPCs (after the host has acted on it).
    */
-  testDropBeforeReply: Schema.optionalKey(Schema.Array(Schema.String)),
+  testDropBeforeReply: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   /** Internal, tests only: serve the `TestInvokeHook` RPC. */
   testInvokeHook: Schema.optionalKey(Schema.Boolean),
   /** End an idle session no client has been attached to for this long. Default 30 minutes. */
@@ -192,27 +191,34 @@ export type HostSpec = typeof HostSpec.Type
 // Files
 // ---------------------------------------------------------------------------
 
+/** `name` in `dir`. Hosts are reached over unix sockets, so paths here are POSIX ones. */
+const inDir = (dir: string, name: string): string => (Str.endsWith("/")(dir) ? `${dir}${name}` : `${dir}/${name}`)
+
 /**
- * `$XDG_RUNTIME_DIR/effect-agent`, or `<tmpdir>/effect-agent-<uid>`.
+ * `$XDG_RUNTIME_DIR/effect-agent`, or `<tmpdir>/effect-agent-<uid>`. The
+ * variable is read through `Config`, so a `ConfigProvider` can supply it.
  *
  * @since 0.1.0
  * @category utils
  */
-export const defaultDir = (): string => {
-  const runtime = process.env["XDG_RUNTIME_DIR"]
-  if (runtime !== undefined && runtime !== "") return join(runtime, "effect-agent")
-  return join(tmpdir(), `effect-agent-${process.getuid?.() ?? "user"}`)
-}
+export const defaultDir: Effect.Effect<string> = Effect.map(Env.variable("XDG_RUNTIME_DIR"), (runtime) =>
+  runtime !== undefined && runtime !== ""
+    ? inDir(runtime, "effect-agent")
+    : inDir(tmpdir(), `effect-agent-${process.getuid?.() ?? "user"}`),
+)
 
 /**
  * Create `dir` (mode 0700), or make an existing one 0700: it holds sockets and full transcripts.
  *
  * @internal
  */
-export const ensureDir = (dir: string): void => {
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
-  if ((statSync(dir).mode & 0o077) !== 0) chmodSync(dir, 0o700)
-}
+export const ensureDir = (dir: string): Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 })
+    const info = yield* fs.stat(dir)
+    if ((info.mode & 0o077) !== 0) yield* fs.chmod(dir, 0o700)
+  })
 
 /**
  * The session's unix socket in `dir`.
@@ -220,28 +226,28 @@ export const ensureDir = (dir: string): void => {
  * @since 0.1.0
  * @category utils
  */
-export const socketPath = (dir: string, sessionId: string) => join(dir, `${sessionId}.sock`)
+export const socketPath = (dir: string, sessionId: string): string => inDir(dir, `${sessionId}.sock`)
 /**
  * The session's `Manifest` file in `dir`.
  *
  * @since 0.1.0
  * @category utils
  */
-export const manifestPath = (dir: string, sessionId: string) => join(dir, `${sessionId}.json`)
+export const manifestPath = (dir: string, sessionId: string): string => inDir(dir, `${sessionId}.json`)
 /**
  * The session's host log in `dir`.
  *
  * @since 0.1.0
  * @category utils
  */
-export const logPath = (dir: string, sessionId: string) => join(dir, `${sessionId}.log`)
+export const logPath = (dir: string, sessionId: string): string => inDir(dir, `${sessionId}.log`)
 /**
  * The session's events file in `dir`.
  *
  * @since 0.1.0
  * @category utils
  */
-export const eventsPath = (dir: string, sessionId: string) => join(dir, `${sessionId}.events.jsonl`)
+export const eventsPath = (dir: string, sessionId: string): string => inDir(dir, `${sessionId}.events.jsonl`)
 
 /**
  * What a running host records in `<dir>/<sessionId>.json`, for `attach` and `list` to find it.
@@ -254,7 +260,7 @@ export const Manifest = Schema.Struct({
   provider: Provider,
   socket: Schema.String,
   /** The host process's pid. */
-  pid: Schema.Number,
+  pid: Schema.Finite,
   cwd: Schema.String,
   startedAt: Schema.DateTimeUtcFromMillis,
 })
@@ -276,7 +282,7 @@ export type Manifest = typeof Manifest.Type
 export const Ready = Schema.TaggedStruct("Ready", {
   sessionId: SessionId,
   socket: Schema.String,
-  pid: Schema.Number,
+  pid: Schema.Finite,
 })
 
 /**

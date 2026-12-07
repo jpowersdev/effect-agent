@@ -57,7 +57,7 @@ export class Launcher extends Context.Service<
      */
     readonly prepare: (context: LaunchContext) => Effect.Effect<Wrap, AgentError, Scope.Scope>
   }
->()("effect-agent/Launcher") {}
+>()("@jpowersdev/effect-agent/Launcher") {}
 
 /**
  * A `Launcher` layer from its `prepare` function.
@@ -77,9 +77,9 @@ const identity: Wrap = (command) => command
  * @category utils
  */
 export const prepare = (context: LaunchContext): Effect.Effect<Wrap, AgentError, Scope.Scope> =>
-  Effect.flatMap(
-    Effect.serviceOption(Launcher),
-    Option.match({ onNone: () => Effect.succeed(identity), onSome: (launcher) => launcher.prepare(context) }),
+  Launcher.pipe(
+    Effect.serviceOption,
+    Effect.flatMap(Option.match({ onNone: () => Effect.succeed(identity), onSome: (launcher) => launcher.prepare(context) })),
   )
 
 /**
@@ -92,8 +92,11 @@ export const prepare = (context: LaunchContext): Effect.Effect<Wrap, AgentError,
 export const prepareWithFallback =
   (fallback: Option.Option<Launcher["Service"]>) =>
   (context: LaunchContext): Effect.Effect<Wrap, AgentError, Scope.Scope> =>
-    Effect.flatMap(Effect.serviceOption(Launcher), (caller) =>
-      Option.isNone(caller) && Option.isSome(fallback)
-        ? Effect.provideService(prepare(context), Launcher, fallback.value)
-        : prepare(context),
+    Launcher.pipe(
+      Effect.serviceOption,
+      Effect.flatMap((caller) =>
+        Option.isNone(caller) && Option.isSome(fallback)
+          ? Effect.provideService(prepare(context), Launcher, fallback.value)
+          : prepare(context),
+      ),
     )

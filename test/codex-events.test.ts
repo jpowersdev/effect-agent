@@ -1,10 +1,11 @@
 import { describe, expect, it } from "@effect/vitest"
 import { DateTime, Option, Schema } from "effect"
-import { AccountStatus, AgentEvent, MessageId, ProcessKilled, TurnId } from "../src/index.ts"
+import { AccountStatus, AgentEvent, MessageId, ProcessKilled, SessionId, TurnId } from "../src/index.ts"
 import { ClaudeAgent } from "../src/claude/index.ts"
 import { CodexAgent, CodexAppServer } from "../src/codex/index.ts"
 import * as CodexEvents from "../src/codex/CodexEvents.ts"
 import type * as P from "../src/codex/protocol.ts"
+import { record } from "./support/fixture.ts"
 
 const turn = (status: P.TurnStatus, error: P.TurnError | null = null): P.Turn => ({ id: "t-1", items: [], status, error })
 const ctx = (over: Partial<CodexEvents.OutcomeContext> = {}): CodexEvents.OutcomeContext => ({
@@ -22,9 +23,30 @@ const err = (codexErrorInfo: P.CodexErrorInfo | null, message = "boom"): P.TurnE
   additionalDetails: null,
 })
 
+const failedWith = (info: P.CodexErrorInfo | null) => CodexEvents.classifyOutcome(turn("failed", err(info)), ctx({ capUsd: 5 }))
+const window = (usedPercent: number, windowDurationMins: number, resetsAt: number) => ({ usedPercent, windowDurationMins, resetsAt })
+
 describe("classifyOutcome", () => {
   it("completed -> Succeeded with the final text", () => {
     expect(CodexEvents.classifyOutcome(turn("completed"), ctx())).toEqual({ _tag: "Succeeded", turnId: "t-1", finalText: "done" })
+  })
+
+  it("a turn started with an outputSchema: its final text parsed, or StructuredOutputFailed", () => {
+    expect(CodexEvents.classifyOutcome(turn("completed"), ctx({ structured: true, finalText: '{"ok":true}' }))).toEqual({
+      _tag: "Succeeded",
+      turnId: "t-1",
+      finalText: '{"ok":true}',
+      structured: { ok: true },
+    })
+    expect(CodexEvents.classifyOutcome(turn("completed"), ctx({ structured: true, finalText: "I can't help with that." }))).toMatchObject({
+      _tag: "StructuredOutputFailed",
+      message: expect.stringContaining("I can't help with that."),
+    })
+    expect(CodexEvents.classifyOutcome(turn("completed"), ctx({ structured: true, finalText: "" }))._tag).toBe("StructuredOutputFailed")
+    // A turn that didn't complete fails as it would have.
+    expect(CodexEvents.classifyOutcome(turn("interrupted"), ctx({ structured: true, interruptRequested: true }))._tag).toBe("Interrupted")
+    // Without a schema, JSON-looking text is only text.
+    expect(CodexEvents.classifyOutcome(turn("completed"), ctx({ finalText: '{"ok":true}' }))).not.toHaveProperty("structured")
   })
 
   it("interrupted: ours, spend cap, process death, unrequested", () => {
@@ -37,20 +59,18 @@ describe("classifyOutcome", () => {
   })
 
   it("maps codexErrorInfo", () => {
-    const failed = (info: P.CodexErrorInfo | null) => CodexEvents.classifyOutcome(turn("failed", err(info)), ctx({ capUsd: 5 }))
-    expect(failed("unauthorized")._tag).toBe("AuthFailed")
-    expect(failed("contextWindowExceeded")._tag).toBe("ContextExhausted")
-    expect(failed("sessionBudgetExceeded")).toMatchObject({ _tag: "SpendCapReached", estimated: false, capUsd: 5, spentUsd: null })
-    expect(failed("rateLimitExceeded")).toMatchObject({ _tag: "Throttled", retriesLeft: 0 })
-    expect(failed("serverOverloaded")._tag).toBe("Throttled")
-    expect(failed({ responseStreamDisconnected: { httpStatusCode: 502 } })._tag).toBe("Throttled")
-    expect(failed("cyberPolicy")).toMatchObject({ _tag: "AgentFailed", kind: "cyberPolicy", message: "boom" })
-    expect(failed({ httpConnectionFailed: { httpStatusCode: null } })).toMatchObject({ _tag: "AgentFailed", kind: "httpConnectionFailed" })
-    expect(failed(null)).toMatchObject({ _tag: "AgentFailed", kind: null })
+    expect(failedWith("unauthorized")._tag).toBe("AuthFailed")
+    expect(failedWith("contextWindowExceeded")._tag).toBe("ContextExhausted")
+    expect(failedWith("sessionBudgetExceeded")).toMatchObject({ _tag: "SpendCapReached", estimated: false, capUsd: 5, spentUsd: null })
+    expect(failedWith("rateLimitExceeded")).toMatchObject({ _tag: "Throttled", retriesLeft: 0 })
+    expect(failedWith("serverOverloaded")._tag).toBe("Throttled")
+    expect(failedWith({ responseStreamDisconnected: { httpStatusCode: 502 } })._tag).toBe("Throttled")
+    expect(failedWith("cyberPolicy")).toMatchObject({ _tag: "AgentFailed", kind: "cyberPolicy", message: "boom" })
+    expect(failedWith({ httpConnectionFailed: { httpStatusCode: null } })).toMatchObject({ _tag: "AgentFailed", kind: "httpConnectionFailed" })
+    expect(failedWith(null)).toMatchObject({ _tag: "AgentFailed", kind: null })
   })
 
   it("usageLimitExceeded takes the exhausted window from account/rateLimits/read", () => {
-    const window = (usedPercent: number, windowDurationMins: number, resetsAt: number) => ({ usedPercent, windowDurationMins, resetsAt })
     const limits: P.GetAccountRateLimitsResponse = {
       ordinaryUsageAllowed: false,
       rateLimits: {
@@ -71,23 +91,24 @@ describe("classifyOutcome", () => {
   })
 })
 
-describe("mapNotification", () => {
-  const state = () => CodexEvents.makeMapState()
-  const n = (method: string, params: unknown): P.Notification => ({ method, params })
-  const cmd = (status: string, exitCode: number | null, aggregatedOutput: string | null) => ({
-    type: "commandExecution",
-    id: "exec-1",
-    command: "/bin/zsh -lc 'echo hi'",
-    cwd: "/tmp",
-    processId: "1",
-    status,
-    commandActions: [{ type: "unknown", command: "echo hi" }],
-    aggregatedOutput,
-    exitCode,
-  })
+const mapState = () => CodexEvents.makeMapState()
+const n = (method: string, params: unknown): P.Notification => ({ method, params })
 
+const cmd = (status: string, exitCode: number | null, aggregatedOutput: string | null) => ({
+  type: "commandExecution",
+  id: "exec-1",
+  command: "/bin/zsh -lc 'echo hi'",
+  cwd: "/tmp",
+  processId: "1",
+  status,
+  commandActions: [{ type: "unknown", command: "echo hi" }],
+  aggregatedOutput,
+  exitCode,
+})
+
+describe("mapNotification", () => {
   it("maps a command to ToolCall on start and ToolResult on completion", () => {
-    const s = state()
+    const s = mapState()
     const [call] = CodexEvents.mapNotification(n("item/started", { threadId: "th", turnId: "t-1", item: cmd("inProgress", null, null) }), s, 0)
     expect(call).toMatchObject({ _tag: "ToolCall", turnId: "t-1", callId: "exec-1", name: "shell", summary: "echo hi" })
     const done = CodexEvents.mapNotification(n("item/completed", { threadId: "th", turnId: "t-1", item: cmd("completed", 0, "hi\n") }), s, 0)
@@ -99,7 +120,7 @@ describe("mapNotification", () => {
   })
 
   it("maps file changes, MCP, web search and dynamic tools", () => {
-    const s = state()
+    const s = mapState()
     const file = CodexEvents.mapNotification(
       n("item/completed", { turnId: "t", item: { type: "fileChange", id: "f", status: "completed", changes: [{ path: "/a.ts", kind: { type: "add" }, diff: "+x" }] } }),
       s,
@@ -132,7 +153,7 @@ describe("mapNotification", () => {
   })
 
   it("Text, Compacted, Retrying, Other", () => {
-    const s = state()
+    const s = mapState()
     expect(
       CodexEvents.mapNotification(n("item/completed", { turnId: "t", item: { type: "agentMessage", id: "a", text: "hi", phase: "final_answer" } }), s, 0)[0],
     ).toMatchObject({ _tag: "Text", text: "hi", turnId: "t" })
@@ -146,19 +167,19 @@ describe("mapNotification", () => {
     expect(CodexEvents.mapNotification(n("error", { turnId: "t", willRetry: false, error: err("other") }), s, 0)[0]?._tag).toBe("Other")
     expect(CodexEvents.mapNotification(n("thread/status/changed", {}), s, 0)[0]?._tag).toBe("Other")
     const raw = n("thread/name/updated", { x: 1 })
-    expect((CodexEvents.mapNotification(raw, s, 0)[0] as Extract<AgentEvent, { _tag: "Other" }>).raw).toBe(raw)
+    expect(CodexEvents.mapNotification(raw, s, 0)[0].raw).toBe(raw)
   })
 
   it("throttles heartbeats to one per second", () => {
-    const s = state()
+    const s = mapState()
     const delta = n("item/agentMessage/delta", { turnId: "t", delta: "x" })
     const at = (ms: number) => CodexEvents.mapNotification(delta, s, ms).length
     expect([at(0), at(500), at(999), at(1000), at(1500), at(2100)]).toEqual([1, 0, 0, 1, 0, 1])
   })
 
   it("merges sparse rate-limit updates", () => {
-    const s = state()
-    const first = CodexEvents.mapNotification(
+    const s = mapState()
+    const [first] = CodexEvents.mapNotification(
       n("account/rateLimits/updated", {
         rateLimits: {
           limitId: "codex",
@@ -170,22 +191,26 @@ describe("mapNotification", () => {
       }),
       s,
       0,
-    )[0] as Extract<AgentEvent, { _tag: "LimitsUpdated" }>
+    )
+    if (first._tag !== "LimitsUpdated") throw new Error(`expected LimitsUpdated, got ${first._tag}`)
     expect(first.windows.map((w) => [w.window, w.label, w.usedPercent])).toEqual([
       ["weekly", "primary", 17],
       ["five_hour", "secondary", 3],
     ])
-    expect(DateTime.toEpochMillis(first.windows[0]!.resetsAt!)).toBe(1793803680_000)
-    const sparse = CodexEvents.mapNotification(
+    expect(DateTime.toEpochMillis(first.windows[0].resetsAt!)).toBe(1793803680_000)
+    const [sparse] = CodexEvents.mapNotification(
       n("account/rateLimits/updated", {
         rateLimits: { limitId: "codex", primary: { usedPercent: 18, windowDurationMins: 10080, resetsAt: 1793803680 }, secondary: null, credits: null, rateLimitReachedType: null },
       }),
       s,
       0,
-    )[0] as Extract<AgentEvent, { _tag: "LimitsUpdated" }>
+    )
+    if (sparse._tag !== "LimitsUpdated") throw new Error(`expected LimitsUpdated, got ${sparse._tag}`)
     expect(sparse.windows.map((w) => w.usedPercent)).toEqual([18, 3])
   })
 })
+
+const rpc = (message: string) => CodexAppServer.CodexRpcError.make({ method: "m", code: -32600, message })
 
 describe("helpers", () => {
   it("token usage keeps reasoning out of output", () => {
@@ -238,6 +263,34 @@ describe("helpers", () => {
     expect(decode({ mode: "read-only", mcpServerTools: "approve" })._tag).toBe("Success")
   })
 
+  it("opens with thread/start, thread/resume or thread/fork, each with the same overrides", () => {
+    const overrides = CodexAgent.threadOverrides({ cwd: "/w", model: "gpt-x" })
+    const thread = SessionId.make("thread-1")
+    expect(CodexAgent.threadRequest({}, overrides)).toEqual({ method: "thread/start", params: { ...overrides, ephemeral: false } })
+    expect(CodexAgent.threadRequest({ resume: thread }, overrides)).toEqual({
+      method: "thread/resume",
+      params: { threadId: thread, excludeTurns: true, ...overrides },
+    })
+    expect(CodexAgent.threadRequest({ resume: thread, fork: true }, overrides)).toEqual({
+      method: "thread/fork",
+      params: { threadId: thread, excludeTurns: true, ...overrides },
+    })
+    expect(CodexAgent.threadRequest({ resume: thread, fork: false }, overrides).method).toBe("thread/resume")
+    // Rejected before this by `open`; if it got here it would start, not fork nothing.
+    expect(CodexAgent.threadRequest({ fork: true }, overrides).method).toBe("thread/start")
+  })
+
+  it("turn/start carries the session's outputSchema on every turn, and nothing for a session without one", () => {
+    const message = { input: "go", messageId: MessageId.make("m-1") }
+    expect(CodexAgent.turnStartParams({}, "thread-1", message)).toEqual({
+      threadId: "thread-1",
+      input: [{ type: "text", text: "go", text_elements: [] }],
+      clientUserMessageId: "m-1",
+    })
+    const outputSchema = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false }
+    expect(CodexAgent.turnStartParams({ effort: "max", outputSchema }, "thread-1", message)).toMatchObject({ effort: "xhigh", outputSchema })
+  })
+
   it("builds thread overrides", () => {
     const overrides = CodexAgent.threadOverrides({
       cwd: "/w",
@@ -277,7 +330,7 @@ describe("helpers", () => {
     // Codex hands its env to every command it runs, so Claude's token stays out of it.
     expect(CodexAgent.sessionEnv(host)).toEqual({ AI_AGENT: undefined, CLAUDE_CODE_SESSION_ID: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined })
     // Claude Code signs in with it.
-    expect(Object.keys(ClaudeAgent.buildEnv(host)).sort()).toEqual(["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR", "ENABLE_CLAUDEAI_MCP_SERVERS"])
+    expect(Object.keys(ClaudeAgent.buildEnv(host)).toSorted()).toEqual(["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR", "ENABLE_CLAUDEAI_MCP_SERVERS"])
     // An override wins over removal.
     expect(CodexAgent.sessionEnv(host, { AI_AGENT: "mine", CLAUDE_CODE_OAUTH_TOKEN: "on purpose" })).toMatchObject({
       AI_AGENT: "mine",
@@ -294,7 +347,6 @@ describe("helpers", () => {
   })
 
   it("recognizes session-not-found and stale-steer errors", () => {
-    const rpc = (message: string) => new CodexAppServer.CodexRpcError({ method: "m", code: -32600, message })
     expect(CodexAgent.isSessionNotFoundError(rpc("no rollout found for thread id 019a"))).toBe(true)
     expect(CodexAgent.isSessionNotFoundError(rpc("invalid session id: invalid character"))).toBe(true)
     expect(CodexAgent.isSessionNotFoundError(rpc("thread not loaded: 019a0000-0000-7000-8000-000000000000"))).toBe(true)
@@ -329,44 +381,48 @@ describe("stall classification", () => {
   })
 })
 
+const snapshot = (over: Partial<P.RateLimitSnapshot> = {}): P.RateLimitSnapshot => ({
+  limitId: "codex",
+  limitName: null,
+  primary: { usedPercent: 17, windowDurationMins: 10080, resetsAt: 1793803680 },
+  secondary: null,
+  credits: { hasCredits: true, unlimited: false, balance: "100" },
+  spendControlReached: false,
+  planType: "pro",
+  rateLimitReachedType: null,
+  ...over,
+})
+
+const limits = (over: Partial<P.RateLimitSnapshot> = {}, ordinaryUsageAllowed: boolean | null = true): P.GetAccountRateLimitsResponse => ({
+  ordinaryUsageAllowed,
+  rateLimits: snapshot(over),
+  rateLimitsByLimitId: { codex: snapshot(over) },
+})
+
+const statusOf = (account: P.GetAccountResponse, l: P.GetAccountRateLimitsResponse | null) => {
+  const s = CodexEvents.accountStatus(account, l, 1_793_300_000_000)
+  Schema.encodeUnknownSync(AccountStatus)(s)
+  return s
+}
+
 describe("accountStatus", () => {
   const signedIn: P.GetAccountResponse = { account: { type: "chatgpt", email: "user@example.com", planType: "pro" }, requiresOpenaiAuth: true }
-  const snapshot = (over: Partial<P.RateLimitSnapshot> = {}): P.RateLimitSnapshot => ({
-    limitId: "codex",
-    limitName: null,
-    primary: { usedPercent: 17, windowDurationMins: 10080, resetsAt: 1793803680 },
-    secondary: null,
-    credits: { hasCredits: true, unlimited: false, balance: "100" },
-    spendControlReached: false,
-    planType: "pro",
-    rateLimitReachedType: null,
-    ...over,
-  })
-  const limits = (over: Partial<P.RateLimitSnapshot> = {}, ordinaryUsageAllowed: boolean | null = true): P.GetAccountRateLimitsResponse => ({
-    ordinaryUsageAllowed,
-    rateLimits: snapshot(over),
-    rateLimitsByLimitId: { codex: snapshot(over) },
-  })
-  const status = (account: P.GetAccountResponse, l: P.GetAccountRateLimitsResponse | null) => {
-    const s = CodexEvents.accountStatus(account, l, 1_793_300_000_000)
-    Schema.encodeUnknownSync(AccountStatus)(s)
-    return s
-  }
 
   it("maps the audit's sample", () => {
-    const s = status(signedIn, limits())
+    const s = statusOf(signedIn, limits())
     expect(s).toMatchObject({ provider: "codex", usable: true, reason: null, plan: "pro" })
     expect(s.windows).toHaveLength(1)
     expect(s.windows[0]).toMatchObject({ window: "weekly", label: "primary", usedPercent: 17 })
-    expect(DateTime.toEpochMillis(s.windows[0]!.resetsAt!)).toBe(1793803680_000)
+    expect(DateTime.toEpochMillis(s.windows[0].resetsAt!)).toBe(1793803680_000)
     expect(DateTime.toEpochMillis(s.checkedAt)).toBe(1_793_300_000_000)
   })
 
   it("maps window durations", () => {
-    const s = status(signedIn, limits({
+    const s = statusOf(signedIn, limits({
       primary: { usedPercent: 5, windowDurationMins: 300, resetsAt: null },
       secondary: { usedPercent: 1, windowDurationMins: 1440, resetsAt: 1 },
     }))
+
     expect(s.windows.map((w) => [w.window, w.label, w.resetsAt === null])).toEqual([
       ["five_hour", "primary", true],
       ["other", "secondary", false],
@@ -376,73 +432,76 @@ describe("accountStatus", () => {
   it("reports other limit buckets with their id in the label", () => {
     const l = limits()
     const other = snapshot({ limitId: "codex_other", primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1 } })
-    const s = status(signedIn, { ...l, rateLimitsByLimitId: { ...l.rateLimitsByLimitId, codex_other: other } })
+    const s = statusOf(signedIn, { ...l, rateLimitsByLimitId: { ...l.rateLimitsByLimitId, codex_other: other } })
     expect(s.windows.map((w) => w.label)).toEqual(["primary", "codex_other.primary"])
     expect(s.usable).toBe(true) // only the codex bucket decides
   })
 
   it("no account is unauthenticated", () => {
-    expect(status({ account: null, requiresOpenaiAuth: true }, null)).toMatchObject({ usable: false, reason: "unauthenticated", plan: null, windows: [] })
+    expect(statusOf({ account: null, requiresOpenaiAuth: true }, null)).toMatchObject({ usable: false, reason: "unauthenticated", plan: null, windows: [] })
     // a provider that needs no OpenAI sign-in
-    expect(status({ account: null, requiresOpenaiAuth: false }, null)).toMatchObject({ usable: true, reason: null })
+    expect(statusOf({ account: null, requiresOpenaiAuth: false }, null)).toMatchObject({ usable: true, reason: null })
   })
 
   it("usage_limited: reached type, an exhausted window, or ordinary usage refused; credits don't help", () => {
-    expect(status(signedIn, limits({ rateLimitReachedType: "rate_limit_reached" }))).toMatchObject({ usable: false, reason: "usage_limited" })
+    expect(statusOf(signedIn, limits({ rateLimitReachedType: "rate_limit_reached" }))).toMatchObject({ usable: false, reason: "usage_limited" })
     const full = { usedPercent: 100, windowDurationMins: 300, resetsAt: 1 }
-    expect(status(signedIn, limits({ secondary: full, credits: { hasCredits: true, unlimited: true, balance: null } }))).toMatchObject({
+    expect(statusOf(signedIn, limits({ secondary: full, credits: { hasCredits: true, unlimited: true, balance: null } }))).toMatchObject({
       usable: false,
       reason: "usage_limited",
     })
-    expect(status(signedIn, limits({}, false))).toMatchObject({ usable: false, reason: "usage_limited" })
-    expect(status(signedIn, limits({}, null)).usable).toBe(true) // unknown is not limited
+    expect(statusOf(signedIn, limits({}, false))).toMatchObject({ usable: false, reason: "usage_limited" })
+    expect(statusOf(signedIn, limits({}, null)).usable).toBe(true) // unknown is not limited
   })
 
   it("spend_limited when spend control is reached", () => {
-    expect(status(signedIn, limits({ spendControlReached: true }))).toMatchObject({ usable: false, reason: "spend_limited" })
-    expect(status(signedIn, limits({ spendControlReached: null })).usable).toBe(true)
+    expect(statusOf(signedIn, limits({ spendControlReached: true }))).toMatchObject({ usable: false, reason: "spend_limited" })
+    expect(statusOf(signedIn, limits({ spendControlReached: null })).usable).toBe(true)
   })
 
   it("an API-key account without subscription limits is usable", () => {
-    expect(status({ account: { type: "apiKey" }, requiresOpenaiAuth: true }, null)).toMatchObject({ usable: true, plan: null, windows: [] })
+    expect(statusOf({ account: { type: "apiKey" }, requiresOpenaiAuth: true }, null)).toMatchObject({ usable: true, plan: null, windows: [] })
   })
+})
+
+const user = (id: string, text: string, clientId: string | null = null): P.ThreadItem => ({
+  type: "userMessage",
+  id,
+  clientId,
+  content: [{ type: "text", text, text_elements: [] }],
+})
+
+const agentText = (id: string, text: string, phase: P.MessagePhase | null = "final_answer"): P.ThreadItem => ({ type: "agentMessage", id, text, phase })
+
+const command = (id: string, status: "completed" | "failed" | "inProgress", exitCode: number | null, output: string | null): P.ThreadItem => ({
+  type: "commandExecution",
+  id,
+  command: "/bin/zsh -lc 'echo hi'",
+  cwd: "/w",
+  processId: "1",
+  status,
+  commandActions: [{ type: "unknown", command: "echo hi" }],
+  aggregatedOutput: output,
+  exitCode,
+})
+
+const stored = (id: string, status: P.TurnStatus, items: ReadonlyArray<P.ThreadItem>, error: P.TurnError | null = null): P.Turn => ({
+  id,
+  items,
+  itemsView: "full",
+  status,
+  error,
 })
 
 describe("historyEvents", () => {
   it("skips user-message content that isn't a text block, null included", () => {
-    const turn: P.Turn = {
+    const oddContent: P.Turn = {
       id: "t-1",
       items: [{ type: "userMessage", id: "u-1", clientId: null, content: [null, 7, { type: "image" }, { type: "text", text: "kept" }] }],
       status: "inProgress",
       error: null,
     }
-    expect(CodexEvents.historyEvents([turn])).toMatchObject([{ _tag: "TurnStarted" }, { _tag: "UserMessage", text: "kept" }])
-  })
-
-  const user = (id: string, text: string, clientId: string | null = null): P.ThreadItem => ({
-    type: "userMessage",
-    id,
-    clientId,
-    content: [{ type: "text", text, text_elements: [] }],
-  })
-  const agentText = (id: string, text: string, phase: P.MessagePhase | null = "final_answer"): P.ThreadItem => ({ type: "agentMessage", id, text, phase })
-  const command = (id: string, status: "completed" | "failed" | "inProgress", exitCode: number | null, output: string | null): P.ThreadItem => ({
-    type: "commandExecution",
-    id,
-    command: "/bin/zsh -lc 'echo hi'",
-    cwd: "/w",
-    processId: "1",
-    status,
-    commandActions: [{ type: "unknown", command: "echo hi" }],
-    aggregatedOutput: output,
-    exitCode,
-  })
-  const stored = (id: string, status: P.TurnStatus, items: ReadonlyArray<P.ThreadItem>, error: P.TurnError | null = null): P.Turn => ({
-    id,
-    items,
-    itemsView: "full",
-    status,
-    error,
+    expect(CodexEvents.historyEvents([oddContent])).toMatchObject([{ _tag: "TurnStarted" }, { _tag: "UserMessage", text: "kept" }])
   })
 
   it("maps turns, items and outcomes", () => {
@@ -472,13 +531,21 @@ describe("historyEvents", () => {
     const ends = events.filter((e): e is Extract<AgentEvent, { _tag: "TurnEnded" }> => e._tag === "TurnEnded")
     expect(ends.map((e) => e.outcome._tag)).toEqual(["Succeeded", "Interrupted", "UsageLimited"])
     expect(ends[0]).toMatchObject({ usage: null, cost: null, outcome: { finalText: "done" } })
-    expect(ends[1]!.outcome).toMatchObject({ message: "interrupted" })
+
+    expect(ends[1].outcome).toMatchObject({ message: "interrupted" })
     expect(events[11]).toMatchObject({ _tag: "ToolResult", isError: true })
     expect(events[9]).toMatchObject({ messageId: null })
     // raw keeps the stored turn, without duplicating its items
-    expect(events[0]!.raw).toMatchObject({ id: "t1", status: "completed" })
-    expect((events[0]!.raw as any).items).toBeUndefined()
+    expect(events[0].raw).toMatchObject({ id: "t1", status: "completed" })
+    expect(record(events[0].raw).items).toBeUndefined()
   })
+})
+
+const note = (method: string, params: unknown): P.Incoming => ({ method, params })
+
+const usage = (input: number) => ({
+  total: { totalTokens: input, inputTokens: input, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 },
+  last: { totalTokens: input, inputTokens: input, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 },
 })
 
 describe("CodexAgent.step", () => {
@@ -490,25 +557,20 @@ describe("CodexAgent.step", () => {
     mapState: CodexEvents.makeMapState(),
     cap,
   })
-  const note = (method: string, params: unknown): P.Incoming => ({ method, params })
   const messageId = MessageId.make("m-1")
   const running = (state = CodexAgent.initialState) => {
     const claimed = CodexAgent.startRun(state, messageId)
     return CodexAgent.runStarted(claimed, claimed.run!.seq, "t-1")
   }
-  const usage = (input: number) => ({
-    total: { totalTokens: input, inputTokens: input, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 },
-    last: { totalTokens: input, inputTokens: input, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 },
-  })
 
   it("announces the turn once and lands its message from the userMessage item", () => {
-    const ctx = stepCtx()
-    const started = CodexAgent.step(ctx, running(), note("turn/started", { threadId, turn: turn("inProgress") }))
+    const stepping = stepCtx()
+    const started = CodexAgent.step(stepping, running(), note("turn/started", { threadId, turn: turn("inProgress") }))
     expect(started.events).toMatchObject([{ _tag: "TurnStarted", turnId: "t-1" }])
-    const again = CodexAgent.step(ctx, started.state, note("turn/started", { threadId, turn: turn("inProgress") }))
+    const again = CodexAgent.step(stepping, started.state, note("turn/started", { threadId, turn: turn("inProgress") }))
     expect(again.events).toMatchObject([{ _tag: "Other" }])
     const item = { type: "userMessage", id: "i-1", clientId: messageId, content: [] }
-    const landed = CodexAgent.step(ctx, started.state, note("item/started", { threadId, turnId: "t-1", item }))
+    const landed = CodexAgent.step(stepping, started.state, note("item/started", { threadId, turnId: "t-1", item }))
     expect(landed.events).toMatchObject([{ _tag: "MessageLanded", messageId, turnId: "t-1" }])
     expect(landed.state.run?.unlanded).toEqual([])
   })
@@ -528,7 +590,7 @@ describe("CodexAgent.step", () => {
     const done = CodexAgent.completeTurn({ cap: null }, completed.state, {
       seq: completed.state.run!.seq,
       turn: turn("completed"),
-      raw: null as never,
+      raw: note("turn/completed", { threadId, turn: turn("completed") }),
       price: undefined,
       rateLimits: null,
       processExit: null,
@@ -538,15 +600,15 @@ describe("CodexAgent.step", () => {
   })
 
   it("interrupts the turn once the estimated spend reaches the cap", () => {
-    const ctx = stepCtx({ capUsd: 1, price })
-    const under = CodexAgent.step(ctx, running(), note("thread/tokenUsage/updated", { threadId, turnId: "t-1", tokenUsage: usage(0) }))
+    const capped = stepCtx({ capUsd: 1, price })
+    const under = CodexAgent.step(capped, running(), note("thread/tokenUsage/updated", { threadId, turnId: "t-1", tokenUsage: usage(0) }))
     expect(under.commands).toEqual([])
-    const over = CodexAgent.step(ctx, under.state, note("thread/tokenUsage/updated", { threadId, turnId: "t-1", tokenUsage: usage(2) }))
+    const over = CodexAgent.step(capped, under.state, note("thread/tokenUsage/updated", { threadId, turnId: "t-1", tokenUsage: usage(2) }))
     expect(over.commands).toEqual([{ _tag: "Interrupt", turnId: "t-1" }])
     expect(over.state.capReached).toBeGreaterThanOrEqual(1)
     expect(CodexAgent.steerable(over.state.run)).toBe(false)
     // Only once.
-    const later = CodexAgent.step(ctx, over.state, note("thread/tokenUsage/updated", { threadId, turnId: "t-1", tokenUsage: usage(3) }))
+    const later = CodexAgent.step(capped, over.state, note("thread/tokenUsage/updated", { threadId, turnId: "t-1", tokenUsage: usage(3) }))
     expect(later.commands).toEqual([])
   })
 
@@ -557,7 +619,7 @@ describe("CodexAgent.step", () => {
     expect(marked.marked).toBe(true)
     expect(CodexAgent.markStalled(marked.state, TurnId.make("t-1"), stall).marked).toBe(false)
     expect(CodexAgent.markStalled(state, TurnId.make("other"), stall).marked).toBe(false)
-    const dead = new ProcessKilled({ message: "gone", signal: "SIGKILL", exitCode: null })
+    const dead = ProcessKilled.make({ message: "gone", signal: "SIGKILL", exitCode: null })
     const exited = CodexAgent.stepExit(marked.state, dead, { exitCode: null, signal: "SIGKILL" }, undefined)
     expect(exited.events).toMatchObject([{ _tag: "TurnEnded", outcome: { _tag: "Stalled", inTool: true } }])
   })
@@ -573,7 +635,7 @@ describe("CodexAgent.step", () => {
 
   it("completeTurn only ends the run it was issued for", () => {
     const state = running()
-    const input = { turn: turn("completed"), raw: null as never, price: undefined, rateLimits: null, processExit: null }
+    const input = { turn: turn("completed"), raw: note("turn/completed", { threadId, turn: turn("completed") }), price: undefined, rateLimits: null, processExit: null }
     expect(CodexAgent.completeTurn({ cap: null }, state, { ...input, seq: state.run!.seq + 1 })).toEqual({ state, events: [] })
     expect(CodexAgent.completeTurn({ cap: null }, state, { ...input, seq: state.run!.seq }).events).toHaveLength(1)
   })

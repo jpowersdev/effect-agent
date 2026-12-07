@@ -49,12 +49,10 @@ import {
   type SpawnedProcess,
   type SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk"
-import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Option, Queue, Schema, Scope, Stream } from "effect"
-import { type ChildProcess, spawn as nodeSpawn } from "node:child_process"
-import { existsSync, readFileSync, realpathSync } from "node:fs"
-import { homedir } from "node:os"
-import { dirname, join, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
+import { Array as Arr, Cause, Context, Duration, Effect, Exit, Fiber, FileSystem, Layer, Option, Path, pipe, Predicate, Queue, Record, Schema, Scope, Stream, String as Str } from "effect"
+import * as Env from "../internal/env.ts"
+import * as Json from "../internal/json.ts"
+import { type ChildProcess, homedir, spawn as nodeSpawn } from "../internal/node.ts"
 import * as Recorder from "../internal/recorder.ts"
 import type * as Launcher from "../Launcher.ts"
 import * as ProcessTree from "../ProcessTree.ts"
@@ -113,9 +111,6 @@ const isLifecycle = Schema.is(CommandLifecycle)
  */
 export const decodeLifecycle = (frame: unknown): CommandLifecycle | undefined => (isLifecycle(frame) ? frame : undefined)
 
-/** Any JSON text, parsed; none if it isn't JSON. */
-const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
-
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
@@ -126,14 +121,16 @@ const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknow
  * @since 0.1.0
  * @category errors
  */
-export class ClaudeSdkError extends Schema.TaggedError<ClaudeSdkError>()("ClaudeSdkError", {
+export class ClaudeSdkError extends Schema.TaggedError<ClaudeSdkError, { readonly brand: unique symbol }>()("ClaudeSdkError", {
   operation: Schema.String,
   message: Schema.String,
   /** The SDK's own tag, e.g. `process_killed_by_signal`, `process_exited_nonzero`, `error_result`. */
   errorClass: Schema.NullOr(Schema.String),
   signal: Schema.NullOr(Schema.String),
-  exitCode: Schema.NullOr(Schema.Number),
+  exitCode: Schema.NullOr(Schema.Finite),
 }) {}
+
+const isSdkError = Schema.is(ClaudeSdkError)
 
 /**
  * Map whatever `operation` threw to a `ClaudeSdkError`; a `ClaudeSdkError` passes through.
@@ -143,9 +140,9 @@ export class ClaudeSdkError extends Schema.TaggedError<ClaudeSdkError>()("Claude
 export const toSdkError =
   (operation: string) =>
   (cause: unknown): ClaudeSdkError => {
-    if (cause instanceof ClaudeSdkError) return cause
-    const c = (typeof cause === "object" && cause !== null ? cause : {}) as Record<string, unknown>
-    return new ClaudeSdkError({
+    if (isSdkError(cause)) return cause
+    const c: { readonly [key: PropertyKey]: unknown } = Predicate.isObject(cause) ? cause : {}
+    return ClaudeSdkError.make({
       operation,
       message: cause instanceof Error ? cause.message : String(cause),
       errorClass: typeof c.errorClass === "string" ? c.errorClass : null,
@@ -235,33 +232,38 @@ export const errorLine = (e: ClaudeSdkError): RecordLine => ({
  * @internal
  */
 export const encodeProjectDir = (cwd: string): string => {
-  const encoded = cwd.replace(/[^a-zA-Z0-9]/g, "-")
+  const encoded = Str.replace(/[^a-zA-Z0-9]/g, "-")(cwd)
   if (encoded.length <= 200) return encoded
   let hash = 0
-  for (let i = 0; i < cwd.length; i++) hash = ((hash << 5) - hash + cwd.charCodeAt(i)) | 0
-  return `${encoded.slice(0, 200)}-${Math.abs(hash).toString(36)}`
+  for (let i = 0; i < cwd.length; i++) hash = ((hash << 5) - hash + Option.getOrElse(Str.charCodeAt(cwd, i), () => 0)) | 0
+  return `${Str.slice(0, 200)(encoded)}-${Math.abs(hash).toString(36)}`
 }
 
-const canonicalCwd = (cwd: string): string => {
-  try {
-    return realpathSync(cwd)
-  } catch {
-    return resolve(cwd)
-  }
-}
+/**
+ * `$CLAUDE_CONFIG_DIR`, if set (read through `Config`, so a `ConfigProvider` can supply it).
+ *
+ * @internal
+ */
+export const configDirFromEnv: Effect.Effect<string | undefined> = Env.variable("CLAUDE_CONFIG_DIR")
 
 /**
  * The transcript file the CLI writes for a session. `configDir` defaults to `$CLAUDE_CONFIG_DIR` or `~/.claude`.
  *
  * @internal
  */
-export const transcriptPath = (cwd: string, sessionId: string, configDir?: string): string =>
-  join(
-    (configDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude")).normalize("NFC"),
-    "projects",
-    encodeProjectDir(canonicalCwd(cwd)),
-    `${sessionId}.jsonl`,
-  )
+export const transcriptPath = (
+  cwd: string,
+  sessionId: string,
+  configDir?: string,
+): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
+    const fromEnv = configDir === undefined ? yield* configDirFromEnv : undefined
+    const root = configDir ?? fromEnv ?? paths.join(homedir(), ".claude")
+    const canonicalCwd = yield* fs.realPath(cwd).pipe(Effect.orElseSucceed(() => paths.resolve(cwd)))
+    return paths.join(Str.normalize("NFC")(root), "projects", encodeProjectDir(canonicalCwd), `${sessionId}.jsonl`)
+  })
 
 const decodeManifest = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ version: Schema.String })))
 
@@ -270,12 +272,13 @@ const decodeManifest = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.S
  *
  * @internal
  */
-export const bundledVersion: Effect.Effect<string | null> = Effect.try(() =>
-  readFileSync(join(dirname(fileURLToPath(import.meta.resolve("@anthropic-ai/claude-agent-sdk"))), "manifest.json"), "utf8"),
-).pipe(
-  Effect.map((text) => Option.getOrNull(Option.map(decodeManifest(text), (m) => m.version))),
-  Effect.orElseSucceed(() => null),
-)
+export const bundledVersion: Effect.Effect<string | null, never, FileSystem.FileSystem | Path.Path> = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const paths = yield* Path.Path
+  const entry = yield* paths.fromFileUrl(new URL(import.meta.resolve("@anthropic-ai/claude-agent-sdk")))
+  const text = yield* fs.readFileString(paths.join(paths.dirname(entry), "manifest.json"))
+  return decodeManifest(text).pipe(Option.map((m) => m.version), Option.getOrNull)
+}).pipe(Effect.catchCause(() => Effect.succeed(null)))
 
 // ---------------------------------------------------------------------------
 // Process
@@ -320,25 +323,30 @@ export const makeSpawner = (launch: Launch) => {
     })
     child.stderr?.setEncoding("utf8")
     child.stderr?.on("data", (chunk: string) => {
-      stderr = (stderr + chunk).slice(-stderrTailBytes)
+      stderr = Str.slice(-stderrTailBytes)(stderr + chunk)
     })
     // The SDK listens for `error` too; this keeps an unhandled one from crashing us.
     child.on("error", () => {})
+    // Node's ChildProcess has everything the SDK's SpawnedProcess asks for, but the two declare
+    // their event listeners differently, so the types don't line up.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     return child as unknown as SpawnedProcess
   }
   return {
     spawn,
     marker,
     pid: (): number | undefined => child?.pid,
-    stderr: (): string => stderr.trim(),
-    /** Resolves when the process has exited (immediately if it never started). */
-    exited: (): Promise<void> =>
-      new Promise((resolve) => {
-        if (child === undefined || child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
-          return resolve()
-        }
-        child.once("exit", () => resolve())
-      }),
+    stderr: (): string => Str.trim(stderr),
+    /** Completes when the process has exited (at once if it never started). */
+    exited: Effect.callback<void>((resume) => {
+      const started = child
+      if (started === undefined || started.pid === undefined || started.exitCode !== null || started.signalCode !== null) {
+        return resume(Effect.void)
+      }
+      const onExit = () => resume(Effect.void)
+      started.once("exit", onExit)
+      return Effect.sync(() => started.off("exit", onExit))
+    }),
   }
 }
 
@@ -381,7 +389,7 @@ const compactBoundary = (entry: Record<string, unknown>) => entry.type === "syst
  * @internal
  */
 export const bridgeCompactions = (entries: ReadonlyArray<SessionStoreEntry>): Array<SessionStoreEntry> =>
-  entries.map((entry) =>
+  Arr.map(entries, (entry) =>
     compactBoundary(entry)
       ? {
           ...entry,
@@ -402,15 +410,15 @@ export const restoreSystemFields = (
   messages: ReadonlyArray<SessionMessage>,
   entries: ReadonlyArray<SessionStoreEntry>,
 ): Array<SessionMessage> => {
-  const byUuid = new Map(entries.flatMap((e) => (typeof e.uuid === "string" && e.type === "system" ? [[e.uuid, e]] : [])))
-  return messages.map((m) => {
+  const byUuid = new Map(Arr.flatMap(entries, (e) => (typeof e.uuid === "string" && e.type === "system" ? [[e.uuid, e]] : [])))
+  return Arr.map(messages, (m) => {
     const entry = m.type === "system" ? byUuid.get(m.uuid) : undefined
     if (entry === undefined) return m
     return {
       ...m,
       ...(typeof entry.subtype === "string" && { subtype: entry.subtype }),
       ...(entry.compactMetadata !== undefined && { compact_metadata: entry.compactMetadata }),
-    } as SessionMessage
+    }
   })
 }
 
@@ -422,10 +430,10 @@ const isEntry = Schema.is(Schema.Struct({ type: Schema.String }))
  * @internal
  */
 export const parseTranscript = (text: string): Array<SessionStoreEntry> =>
-  text.split("\n").flatMap((line) => {
+  Arr.flatMap(Str.split(text, "\n"), (line) => {
     // Blank, or cut off by a crash mid-write.
-    const entry = Option.getOrUndefined(parseJson(line))
-    return isEntry(entry) ? [entry as SessionStoreEntry] : []
+    const entry = Option.getOrUndefined(Json.parse(line))
+    return isEntry(entry) ? [entry] : []
   })
 
 // ---------------------------------------------------------------------------
@@ -493,7 +501,7 @@ export class ClaudeSdk extends Context.Service<
     /** A stored session's transcript; null if the CLI has no record of it in `cwd`. */
     readonly history: (lookup: SessionLookup) => Effect.Effect<HistorySnapshot | null, ClaudeSdkError>
   }
->()("effect-agent/claude/ClaudeSdk") {}
+>()("@jpowersdev/effect-agent/claude/ClaudeSdk") {}
 
 /**
  * @since 0.1.0
@@ -506,13 +514,19 @@ export interface LayerOptions {
 
 /** Add the process's stderr to a process-death error, as the SDK does for processes it spawns. */
 const withStderr = (error: ClaudeSdkError, stderr: string): ClaudeSdkError =>
-  stderr === "" || error.message.includes("stderr:") || (error.signal === null && error.exitCode === null)
+  stderr === "" || Str.includes("stderr:")(error.message) || (error.signal === null && error.exitCode === null)
     ? error
-    : new ClaudeSdkError({ ...error, message: `${error.message}. stderr: ${stderr.slice(-1000)}` })
+    : ClaudeSdkError.make({
+        operation: error.operation,
+        message: `${error.message}. stderr: ${Str.slice(-1000)(stderr)}`,
+        errorClass: error.errorClass,
+        signal: error.signal,
+        exitCode: error.exitCode,
+      })
 
 /** After the SDK's own close: wait for the process, then clear out its process group. */
 const reap = (spawner: ReturnType<typeof makeSpawner>, wait: Duration.Input, grace: Duration.Input) =>
-  Effect.promise(() => spawner.exited()).pipe(
+  spawner.exited.pipe(
     Effect.timeoutOption(wait),
     Effect.andThen(
       Effect.suspend(() => {
@@ -528,28 +542,35 @@ const recordHooks = (
   record: (line: RecordLine) => void,
   position: () => number,
 ): NonNullable<Options["hooks"]> =>
-  Object.fromEntries(
-    Object.entries(hooks).map(([event, matchers]) => [
+  pipe(
+    Record.toEntries<string, Array<HookCallbackMatcher> | undefined>(hooks),
+    Arr.map(([event, matchers]): [string, Array<HookCallbackMatcher>] => [
       event,
-      (matchers ?? []).map(
+      Arr.map(
+        matchers ?? [],
         (matcher): HookCallbackMatcher => ({
           ...matcher,
-          hooks: matcher.hooks.map((callback) => async (input, toolUseId, opts) => {
+          hooks: Arr.map(matcher.hooks, (callback) => (input, toolUseId, opts) => {
             const at = position()
-            const output = await callback(input, toolUseId, opts)
-            record({ dir: "hook", event: event as HookEvent, position: at, input, output })
-            return output
+            return callback(input, toolUseId, opts).then((output) => {
+              record({ dir: "hook", event: input.hook_event_name, position: at, input, output })
+              return output
+            })
           }),
         }),
       ),
     ]),
+    Record.fromEntries,
   )
 
 const openQuery = Effect.fnUntraced(function* (
   options: Options,
   launch: Launch,
   recorder: Recorder.Recorder | null,
+  /** For the process sweeps, which read /proc: the query's own effects then need no services. */
+  fs: FileSystem.FileSystem,
 ) {
+  const withFs = Effect.provideService(FileSystem.FileSystem, fs)
   const record = (line: RecordLine) => recorder?.record(line)
   const recording = recorder !== null
   const spawner = makeSpawner(launch)
@@ -578,21 +599,21 @@ const openQuery = Effect.fnUntraced(function* (
       const found = Cause.findErrorOption(exit.cause)
       if (Option.isSome(found)) {
         const error = withStderr(found.value, spawner.stderr())
-        record(errorLine(error))
+        error.pipe(errorLine, record)
         Queue.failCauseUnsafe(output, Cause.fail(error))
       } else {
         // A bug on our side (e.g. the recording can't be written): the reader sees the defect.
         Queue.failCauseUnsafe(output, exit.cause)
       }
       // Either way the frames stop here: whatever still carries the marker is an orphan.
-      return ProcessTree.kill(spawner.marker, { pid: spawner.pid(), grace: Duration.seconds(2) })
+      return withFs(ProcessTree.kill(spawner.marker, { pid: spawner.pid(), grace: Duration.seconds(2) }))
     })
 
   // Spawn the CLI and start its pump in one uninterruptible step, so an
   // interrupt can't leave a process with nothing to stop it.
   const { query } = yield* Effect.acquireRelease(
     Effect.gen(function* () {
-      const query = yield* Effect.try({
+      const opened = yield* Effect.try({
         try: () =>
           sdkQuery({
             prompt: Stream.toAsyncIterable(Stream.fromQueue(input)),
@@ -606,7 +627,7 @@ const openQuery = Effect.fnUntraced(function* (
       })
       // Pump the SDK generator into a queue so readers can come and go without
       // calling `return()` on the generator (which would end the session).
-      const pump = yield* Stream.fromAsyncIterable(query as AsyncIterable<Frame>, toSdkError("frames")).pipe(
+      const pump = yield* Stream.fromAsyncIterable(opened as AsyncIterable<Frame>, toSdkError("frames")).pipe(
         Stream.runForEach((frame) =>
           Effect.sync(() => {
             frames++
@@ -617,19 +638,19 @@ const openQuery = Effect.fnUntraced(function* (
         Effect.onExit(pumpEnded),
         Effect.forkDetach,
       )
-      return { query, pump }
+      return { query: opened, pump }
     }),
     // Close the query (the SDK ends stdin, then force-kills after a grace
     // period), give the pump time to observe the exit, then kill whatever is
     // left in the process group (commands the agent started in the background).
-    ({ query, pump }) =>
+    ({ query: opened, pump }) =>
       Effect.sync(() => {
         Queue.endUnsafe(input)
-        query.close()
+        opened.close()
       }).pipe(
         Effect.andThen(Fiber.await(pump).pipe(Effect.timeoutOption(Duration.seconds(10)))),
         Effect.andThen(Fiber.interrupt(pump)),
-        Effect.andThen(reap(spawner, Duration.seconds(5), Duration.seconds(3))),
+        Effect.andThen(withFs(reap(spawner, Duration.seconds(5), Duration.seconds(3)))),
         Effect.andThen(recorder?.flush ?? Effect.void),
       ),
   )
@@ -647,7 +668,7 @@ const openQuery = Effect.fnUntraced(function* (
           accepted
             ? Effect.void
             : Effect.fail(
-                new ClaudeSdkError({
+                ClaudeSdkError.make({
                   operation: "send",
                   message: "input has ended",
                   errorClass: null,
@@ -670,10 +691,9 @@ const openQuery = Effect.fnUntraced(function* (
       query.close()
     }),
     pid: Option.fromNullishOr(spawner.pid()),
-    kill: Effect.sync(() => {
+    kill: Effect.suspend(() => {
       const pid = spawner.pid()
-      if (pid === undefined) return
-      ProcessTree.killNow(spawner.marker, pid)
+      return pid === undefined ? Effect.void : withFs(ProcessTree.killNow(spawner.marker, pid))
     }),
   }
   return result
@@ -681,7 +701,7 @@ const openQuery = Effect.fnUntraced(function* (
 
 /** An input stream that never yields: the CLI starts and initializes, but no turn runs. */
 const idleInput = (): AsyncIterable<SDKUserMessage> => ({
-  [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<SDKUserMessage>>(() => {}) }),
+  [Symbol.asyncIterator]: () => ({ next: () => Effect.runPromise(Effect.never) }),
 })
 
 const statusQuery = (options: Options, launch: Launch) =>
@@ -694,7 +714,7 @@ const statusQuery = (options: Options, launch: Launch) =>
           try: () => sdkQuery({ prompt: idleInput(), options: { ...options, spawnClaudeCodeProcess: spawner.spawn } }),
           catch: toSdkError("status"),
         }),
-        (query) => Effect.sync(() => query.close()).pipe(Effect.andThen(reap(spawner, Duration.seconds(1), Duration.seconds(1)))),
+        (q) => Effect.sync(() => q.close()).pipe(Effect.andThen(reap(spawner, Duration.seconds(1), Duration.seconds(1)))),
       )
       yield* Effect.tryPromise({ try: () => query.initializationResult(), catch: toSdkError("initialize") })
       const account = yield* Effect.tryPromise({ try: () => query.accountInfo(), catch: toSdkError("accountInfo") })
@@ -710,25 +730,40 @@ const statusQuery = (options: Options, launch: Launch) =>
     }),
   )
 
-const readHistory = ({ sessionId, cwd, transcript }: SessionLookup) =>
-  Effect.tryPromise({
-    try: async (): Promise<HistorySnapshot | null> => {
-      const info = (await getSessionInfo(sessionId, { dir: cwd }).catch(() => undefined)) ?? null
-      const text = existsSync(transcript) ? readFileSync(transcript, "utf8") : null
-      if (info === null && text === null) return null
-      const plain = () => getSessionMessages(sessionId, { dir: cwd, includeSystemMessages: true })
-      if (text === null) return { info, messages: await plain() }
-      const entries = parseTranscript(text)
-      const bridged = bridgeCompactions(entries)
-      // `sessionStore` is an alpha SDK option; without it, history starts at the last compaction.
-      const store: SessionStore = {
-        append: async () => {},
-        load: async (key) => (key.subpath === undefined ? bridged : null),
-      }
-      const messages = await getSessionMessages(sessionId, { dir: cwd, includeSystemMessages: true, sessionStore: store }).catch(plain)
-      return { info, messages: restoreSystemFields(messages, entries) }
-    },
-    catch: toSdkError("history"),
+/** The SDK's record of a session, or undefined if it has none (or can't say). */
+const sessionInfo = (sessionId: string, cwd: string): Effect.Effect<SDKSessionInfo | undefined> =>
+  Effect.tryPromise({ try: () => getSessionInfo(sessionId, { dir: cwd }), catch: () => undefined }).pipe(
+    Effect.orElseSucceed(() => undefined),
+  )
+
+const readHistory = ({ sessionId, cwd, transcript }: SessionLookup, fs: FileSystem.FileSystem) =>
+  Effect.gen(function* () {
+    const failed = toSdkError("history")
+    const info = (yield* sessionInfo(sessionId, cwd)) ?? null
+    const there = yield* fs.exists(transcript).pipe(Effect.orElseSucceed(() => false))
+    const text = there ? yield* fs.readFileString(transcript).pipe(Effect.mapError(failed)) : null
+    if (info === null && text === null) return null
+    const plain = Effect.tryPromise({
+      try: () => getSessionMessages(sessionId, { dir: cwd, includeSystemMessages: true }),
+      catch: failed,
+    })
+    if (text === null) {
+      const snapshot: HistorySnapshot = { info, messages: yield* plain }
+      return snapshot
+    }
+    const entries = parseTranscript(text)
+    const bridged = bridgeCompactions(entries)
+    // `sessionStore` is an alpha SDK option; without it, history starts at the last compaction.
+    const store: SessionStore = {
+      append: () => Promise.resolve(),
+      load: (key) => Promise.resolve(key.subpath === undefined ? bridged : null),
+    }
+    const messages = yield* Effect.tryPromise({
+      try: () => getSessionMessages(sessionId, { dir: cwd, includeSystemMessages: true, sessionStore: store }),
+      catch: failed,
+    }).pipe(Effect.catch(() => plain))
+    const snapshot: HistorySnapshot = { info, messages: restoreSystemFields(messages, entries) }
+    return snapshot
   })
 
 /**
@@ -737,10 +772,12 @@ const readHistory = ({ sessionId, cwd, transcript }: SessionLookup) =>
  * @since 0.1.0
  * @category layers
  */
-export const layer = (options: LayerOptions = {}): Layer.Layer<ClaudeSdk> =>
+export const layer = (options: LayerOptions = {}): Layer.Layer<ClaudeSdk, never, FileSystem.FileSystem | Path.Path> =>
   Layer.effect(
     ClaudeSdk,
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const paths = yield* Path.Path
       const recorder =
         options.record !== undefined
           ? yield* Recorder.make(options.record, { truncate: false }).pipe(
@@ -750,16 +787,19 @@ export const layer = (options: LayerOptions = {}): Layer.Layer<ClaudeSdk> =>
           : null
       const record = (line: RecordLine) => recorder?.record(line)
       return ClaudeSdk.of({
-        open: (sdkOptions, launch = noLaunch) => openQuery(sdkOptions, launch, recorder),
+        open: (sdkOptions, launch = noLaunch) => openQuery(sdkOptions, launch, recorder, fs),
         sessionExists: ({ sessionId, cwd, transcript }) =>
-          Effect.promise(() => getSessionInfo(sessionId, { dir: cwd }).catch(() => undefined)).pipe(
-            Effect.map((info) => info !== undefined || existsSync(transcript)),
+          Effect.flatMap(sessionInfo(sessionId, cwd), (info) =>
+            info !== undefined ? Effect.succeed(true) : fs.exists(transcript).pipe(Effect.orElseSucceed(() => false)),
           ),
-        version: bundledVersion,
+        version: bundledVersion.pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.provideService(Path.Path, paths)),
         status: (sdkOptions, launch = noLaunch) =>
-          statusQuery(sdkOptions, launch).pipe(Effect.tap((status) => Effect.sync(() => record({ dir: "status", status })))),
+          statusQuery(sdkOptions, launch).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.tap((status) => Effect.sync(() => record({ dir: "status", status }))),
+          ),
         history: (lookup) =>
-          readHistory(lookup).pipe(
+          readHistory(lookup, fs).pipe(
             Effect.tap((history) =>
               Effect.sync(() => record({ dir: "history", sessionId: lookup.sessionId, cwd: lookup.cwd, history })),
             ),

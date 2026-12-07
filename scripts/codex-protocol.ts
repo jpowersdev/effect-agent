@@ -136,6 +136,8 @@ const local: Readonly<Record<string, string>> = {
   isServerRequest: "JSON-RPC framing",
   isNotification: "JSON-RPC framing",
   isItem: "a type guard over ThreadItem; the ThreadItem tags themselves are checked",
+  KnownNotification: "the notifications of NotificationMethod with their params; the methods and params types are checked",
+  isKnownNotification: "a type guard over KnownNotification",
   METHOD_NOT_FOUND: "JSON-RPC error code",
   INVALID_REQUEST: "JSON-RPC error code (its messages are covered by the steer-stale fixture)",
   UserInput: "alias of TextInput",
@@ -150,11 +152,11 @@ const local: Readonly<Record<string, string>> = {
 // ---------------------------------------------------------------------------
 
 const protocolSource = readFileSync(protocolPath, "utf8")
-const exportsOf = (source: string) => [...source.matchAll(/^export (?:interface|type|const) (\w+)/gm)].map((m) => m[1]!)
+const exportsOf = (source: string) => [...source.matchAll(/^export (?:interface|type|const) (\w+)/gm)].map((m) => m[1])
 const clientRequestsBlock = /^export interface ClientRequests \{\n([\s\S]*?)\n\}/m.exec(protocolSource)?.[1] ?? ""
 /** Methods we call, in protocol.ts order. */
-const clientMethods = [...clientRequestsBlock.matchAll(/^ {2}readonly (?:"([^"]+)"|(\w+)): \{/gm)].map((m) => m[1] ?? m[2]!)
-const clientRequestTypes = new Set([...clientRequestsBlock.matchAll(/(?:params|result): (\w+)/g)].map((m) => m[1]!))
+const clientMethods = [...clientRequestsBlock.matchAll(/^ {2}readonly (?:"([^"]+)"|(\w+)): \{/gm)].map((m) => m[1] ?? m[2])
+const clientRequestTypes = new Set([...clientRequestsBlock.matchAll(/(?:params|result): (\w+)/g)].map((m) => m[1]))
 
 // ---------------------------------------------------------------------------
 // Generate
@@ -168,7 +170,7 @@ run(codex, ["app-server", "generate-json-schema", "--experimental", "--out", joi
 run(codex, ["app-server", "generate-ts", "--experimental", "--out", join(out, "ts")])
 
 type Schema = { readonly [key: string]: any }
-const bundle = JSON.parse(readFileSync(join(out, "schema", "codex_app_server_protocol.schemas.json"), "utf8")) as Schema
+const bundle: Schema = JSON.parse(readFileSync(join(out, "schema", "codex_app_server_protocol.schemas.json"), "utf8"))
 /** Root and `v2` definitions in one namespace (v2 wins on a clash, as in the TS bindings below). */
 const defs: Record<string, Schema> = { ...bundle["definitions"], ...bundle["definitions"]["v2"] }
 delete defs["v2"]
@@ -189,12 +191,14 @@ interface MethodInfo {
   readonly params: string | null
   readonly paramsRequired: boolean
 }
-const methodsOf = (union: string): Array<MethodInfo> =>
-  ((defs[union]?.["oneOf"] ?? []) as Array<Schema>).map((v) => ({
-    method: v["properties"]["method"]["enum"][0] as string,
-    params: firstRef(v["properties"]["params"]),
-    paramsRequired: ((v["required"] ?? []) as Array<string>).includes("params"),
-  }))
+const methodsOf = (union: string): Array<MethodInfo> => {
+  const variants: Array<Schema> = defs[union]?.["oneOf"] ?? []
+  return variants.map((v) => {
+    const method: string = v["properties"]["method"]["enum"][0]
+    const required: Array<string> = v["required"] ?? []
+    return { method, params: firstRef(v["properties"]["params"]), paramsRequired: required.includes("params") }
+  })
+}
 const clientRequestMethods = methodsOf("ClientRequest")
 
 /**
@@ -204,8 +208,8 @@ const clientRequestMethods = methodsOf("ClientRequest")
  */
 const tsMethodsOf = (union: string): Array<{ readonly method: string; readonly params: string; readonly optional: boolean }> =>
   [...readFileSync(join(out, "ts", `${union}.ts`), "utf8").matchAll(/\{ "method": "([^"]+)",[^}]*?"?params"?(\?)?: (\w+)/g)].map((m) => ({
-    method: m[1]!,
-    params: m[3]!,
+    method: m[1],
+    params: m[3],
     optional: m[2] === "?",
   }))
 const responseOf = (m: MethodInfo): string | null => {
@@ -248,7 +252,7 @@ const typeText = (s: Schema): string => {
 const fieldsOf = (s: Schema) => {
   const required = new Set<string>(s["required"] ?? [])
   return Object.keys(s["properties"] ?? {})
-    .sort()
+    .toSorted()
     .map((name) => ({
       name,
       optional: !required.has(name),
@@ -298,16 +302,16 @@ const renderMethods = (union: string): Array<string> => [
   `${union} methods`,
   ...tsMethodsOf(union)
     .map((m) => `  ${m.method}${m.params === "undefined" ? "" : `  (${m.params}${m.optional ? ", optional" : ""})`}`)
-    .sort(),
+    .toSorted(),
 ]
 
-const theirsNames = (expr: string) => [...expr.matchAll(/\bG\.(\w+)/g)].map((m) => m[1]!)
+const theirsNames = (expr: string) => [...expr.matchAll(/\bG\.(\w+)/g)].map((m) => m[1])
 const methodUnions = new Set(["ClientRequest", "ServerNotification", "ServerRequest"])
 
 const surface = (): string => {
   const names = new Set<string>()
   for (const c of checks) for (const n of theirsNames(c.theirs)) if (!methodUnions.has(n)) names.add(n)
-  for (const m of clientRequestMethods.filter((m) => clientMethods.includes(m.method))) {
+  for (const m of clientRequestMethods.filter((r) => clientMethods.includes(r.method))) {
     if (m.params !== null) names.add(m.params)
     const response = responseOf(m)
     if (response !== null) names.add(response)
@@ -316,7 +320,7 @@ const surface = (): string => {
     [`# ${version}: codex app-server generate-json-schema --experimental, the part protocol.ts depends on.`],
     ["# Written by `node scripts/codex-protocol.ts --update`; don't edit."],
     ...[...methodUnions].map(renderMethods),
-    ...[...names].sort().map(renderDef),
+    ...[...names].toSorted().map(renderDef),
   ]
   return blocks.map((b) => b.join("\n")).join("\n\n") + "\n"
 }
@@ -387,7 +391,8 @@ const labelOf = (c: Check) => c.label ?? `${c.ours.replace(/^P\./, "")}${c.their
 const requiredOf = (name: string, variant?: string): Array<string> => {
   const s = defs[name]
   if (s === undefined) return []
-  const target = variant === undefined ? s : ((s["oneOf"] ?? s["anyOf"] ?? []) as Array<Schema>).find((v) => tagOf(v) === variant)
+  const variants: Array<Schema> = s["oneOf"] ?? s["anyOf"] ?? []
+  const target = variant === undefined ? s : variants.find((v) => tagOf(v) === variant)
   return target?.["required"] ?? []
 }
 const union = (keys: ReadonlyArray<string>) => (keys.length === 0 ? "never" : keys.map(quote).join(" | "))
@@ -416,8 +421,8 @@ const literalsOf = (s: Schema | undefined, seen = new Set<string>()): { names: A
 /** Codex's literals for a `known` check, as a TS type. */
 const knownLiterals = (theirs: string): string => {
   const methods = /^G\.(\w+)\["method"\]$/.exec(theirs)
-  if (methods !== null) return union(tsMethodsOf(methods[1]!).map((m) => m.method))
-  const { names, open } = literalsOf(defs[theirsNames(theirs)[0]!])
+  if (methods !== null) return union(tsMethodsOf(methods[1]).map((m) => m.method))
+  const { names, open } = literalsOf(defs[theirsNames(theirs)[0]])
   return names.length === 0 && open ? "string" : union([...new Set(names)])
 }
 
@@ -435,8 +440,10 @@ const checkLines = (): Array<string> => {
         return `Known<${n}, ${ours}, ${knownLiterals(c.theirs)}>`
       case "out": {
         const t = c.variant === undefined ? theirs : `Extract<${theirs}, { type: ${quote(c.variant)} }>`
-        return `Out<${n}, ${ours}, ${t}, ${union(requiredOf(theirsNames(c.theirs)[0]!, c.variant))}>`
+        return `Out<${n}, ${ours}, ${t}, ${union(requiredOf(theirsNames(c.theirs)[0], c.variant))}>`
       }
+      default:
+        return c.kind satisfies never
     }
   })
   for (const method of clientMethods) {
@@ -458,8 +465,8 @@ const canary = `In<"canary", { readonly field: string }, {}>`
 
 const conformance = (): { readonly issues: Array<string>; readonly setupErrors: Array<string> } => {
   const lines = [...checkLines(), canary]
-  const used = new Set(["ClientRequest", ...lines.flatMap((l) => [...l.matchAll(/\bG_(\w+)/g)].map((m) => m[1]!))])
-  const imports = [...used].sort().map((name) => {
+  const used = new Set(["ClientRequest", ...lines.flatMap((l) => [...l.matchAll(/\bG_(\w+)/g)].map((m) => m[1]))])
+  const imports = [...used].toSorted().map((name) => {
     const path = existsSync(join(out, "ts", "v2", `${name}.ts`)) ? `./ts/v2/${name}` : `./ts/${name}`
     return `import type { ${name} as G_${name} } from ${quote(path)}`
   })
@@ -492,7 +499,7 @@ const conformance = (): { readonly issues: Array<string>; readonly setupErrors: 
   try {
     run(join(repo, "node_modules", ".bin", "tsc"), ["-p", join(out, "tsconfig.json"), "--pretty", "false"])
   } catch (e) {
-    output = String((e as { stdout?: unknown }).stdout ?? e)
+    output = String((typeof e === "object" && e !== null && "stdout" in e ? e.stdout : undefined) ?? e)
   }
   // One diagnostic per `file(line,col): error ...` line, with its indented continuation lines.
   const diagnostics = output.split(/\n(?=\S)/).filter((d) => /\): error TS\d+/.test(d))
@@ -504,7 +511,7 @@ const conformance = (): { readonly issues: Array<string>; readonly setupErrors: 
       setupErrors.push(d)
       continue
     }
-    const messages = [...d.matchAll(/"([^"]+: [^"]+)"/g)].map((m) => m[1]!)
+    const messages = [...d.matchAll(/"([^"]+: [^"]+)"/g)].map((m) => m[1])
     if (messages.length === 0) setupErrors.push(d)
     for (const m of messages) {
       if (m.startsWith("canary")) sawCanary = true
@@ -512,7 +519,7 @@ const conformance = (): { readonly issues: Array<string>; readonly setupErrors: 
     }
   }
   if (!sawCanary) setupErrors.push("the canary check passed: the conformance check is not running")
-  return { issues: [...issues].sort(), setupErrors }
+  return { issues: [...issues].toSorted(), setupErrors }
 }
 
 // ---------------------------------------------------------------------------
@@ -523,7 +530,7 @@ const exported = exportsOf(protocolSource)
 const covered = new Set([
   ...Object.keys(local),
   ...clientRequestTypes,
-  ...checks.flatMap((c) => [...c.ours.matchAll(/\bP\.(\w+)/g)].map((m) => m[1]!)),
+  ...checks.flatMap((c) => [...c.ours.matchAll(/\bP\.(\w+)/g)].map((m) => m[1])),
 ])
 const uncovered = exported.filter((name) => !covered.has(name))
 

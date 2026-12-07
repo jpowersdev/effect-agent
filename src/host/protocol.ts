@@ -23,12 +23,12 @@ import { TurnFailure, TurnId, TurnSucceeded } from "../Turn.ts"
  * @since 0.1.0
  * @category errors
  */
-export class EventsTrimmed extends Schema.TaggedError<EventsTrimmed>()("EventsTrimmed", {
+export class EventsTrimmed extends Schema.TaggedError<EventsTrimmed, { readonly brand: unique symbol }>()("EventsTrimmed", {
   message: Schema.String,
   /** The `fromSeq` asked for. */
-  requested: Schema.Number,
+  requested: Schema.Finite,
   /** The oldest sequence number still kept. */
-  oldest: Schema.Number,
+  oldest: Schema.Finite,
 }) {}
 
 /**
@@ -37,7 +37,7 @@ export class EventsTrimmed extends Schema.TaggedError<EventsTrimmed>()("EventsTr
  * @since 0.1.0
  * @category models
  */
-export const SeqEvent = Schema.Struct({ seq: Schema.Number, event: AgentEvent })
+export const SeqEvent = Schema.Struct({ seq: Schema.Finite, event: AgentEvent })
 /**
  * @since 0.1.0
  * @category models
@@ -55,14 +55,14 @@ export const HostInfo = Schema.Struct({
   provider: Schema.String,
   location: Schema.NullOr(Schema.String),
   /** The agent process's pid, when it has one. */
-  pid: Schema.NullOr(Schema.Number),
+  pid: Schema.NullOr(Schema.Finite),
   /** The host process's pid. */
-  hostPid: Schema.Number,
+  hostPid: Schema.Finite,
   capabilities: Capabilities,
   /** The last event's sequence number; -1 before the first event. */
-  lastSeq: Schema.Number,
+  lastSeq: Schema.Finite,
   /** The oldest sequence number `Subscribe` can still serve (0 while the events file is kept). */
-  oldestSeq: Schema.Number,
+  oldestSeq: Schema.Finite,
   /** The session has ended (the host is about to exit). */
   ended: Schema.Boolean,
 })
@@ -153,7 +153,7 @@ export class HostRpcs extends RpcGroup.make(
    * to `Info.lastSeq + 1`, and sets `live` unless the session had ended).
    */
   Rpc.make("Subscribe", {
-    payload: { fromSeq: Schema.Number, live: Schema.Boolean },
+    payload: { fromSeq: Schema.Finite, live: Schema.Boolean },
     success: SeqEvent,
     error: Schema.Union([EventsTrimmed, SessionError]),
     stream: true,
@@ -177,7 +177,7 @@ export class HostRpcs extends RpcGroup.make(
    * kept); `timeoutMs` bounds each call the host sends it.
    */
   Rpc.make("HookRequests", {
-    payload: { clientId: Schema.String, hooks: Schema.Array(HookName), timeoutMs: Schema.Number },
+    payload: { clientId: Schema.String, hooks: Schema.Array(HookName), timeoutMs: Schema.Finite },
     success: HookStreamItem,
     stream: true,
   }),

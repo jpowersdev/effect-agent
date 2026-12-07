@@ -41,7 +41,7 @@ jobs:
               - "!.github/workflows/docs.yml"
 
   node:
-    name: Typecheck, test, build
+    name: Typecheck, lint, test, build
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -54,6 +54,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm typecheck
+      - run: pnpm lint
       - run: pnpm test
         env:
           EFFECT_AGENT_OOM_TESTS: "1"

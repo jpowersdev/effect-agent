@@ -10,15 +10,16 @@
  * - Every `exports` entry is in the tarball and imports by package name.
  */
 import { execFileSync } from "node:child_process"
+import { Schema } from "effect"
 import { readFileSync } from "node:fs"
 
-const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
-  readonly name: string
-  readonly exports: Record<string, string>
-}
-const packed = JSON.parse(execFileSync("pnpm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { encoding: "utf8" })) as {
-  readonly files: ReadonlyArray<{ readonly path: string }>
-}
+const Package = Schema.Struct({ name: Schema.String, exports: Schema.Record(Schema.String, Schema.String) })
+const Packed = Schema.Struct({ files: Schema.Array(Schema.Struct({ path: Schema.String })) })
+
+const pkg = Schema.decodeUnknownSync(Package)(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")))
+const packed = Schema.decodeUnknownSync(Packed)(
+  JSON.parse(execFileSync("pnpm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { encoding: "utf8" }))
+)
 const files = new Set(packed.files.map((file) => file.path))
 const problems: Array<string> = []
 

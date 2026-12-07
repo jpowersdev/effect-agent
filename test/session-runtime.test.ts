@@ -8,6 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import * as EventHub from "../src/internal/eventHub.ts"
 import * as Recorder from "../src/internal/recorder.ts"
+import { liveNode } from "./support/node.ts"
 import * as TurnTracker from "../src/internal/turnTracker.ts"
 import { type AgentEvent, AgentError, MessageId, SessionId, TurnId } from "../src/index.ts"
 
@@ -51,7 +52,7 @@ describe("EventHub", () => {
     Effect.gen(function* () {
       const hub = yield* EventHub.make
       yield* hub.publish(sessionStarted)
-      const error = new AgentError({ message: "died", provider: "test" })
+      const error = AgentError.make({ message: "died", provider: "test" })
       yield* hub.end(error)
       yield* hub.end(null)
       const exit = yield* hub.subscribe.pipe(Effect.flatMap(Stream.runCollect), Effect.exit)
@@ -70,13 +71,17 @@ describe("TurnTracker", () => {
       const landing = yield* turns.landing("m-1").pipe(Effect.forkChild)
       turns.observe(started)
       turns.observe(landed("m-1"))
-      expect(yield* Fiber.join(landing)).toBe(turnId)
+      const landedOn = yield* Fiber.join(landing)
+      expect(landedOn).toBe(turnId)
       const outcome = yield* turns.outcome(turnId).pipe(Effect.forkChild)
       turns.observe(ended)
-      expect(yield* Fiber.join(outcome)).toMatchObject({ _tag: "Succeeded", finalText: "ok" })
+      const result = yield* Fiber.join(outcome)
+      expect(result).toMatchObject({ _tag: "Succeeded", finalText: "ok" })
       // Asked again later: answered from memory.
-      expect(yield* turns.outcome(turnId)).toMatchObject({ _tag: "Succeeded" })
-      expect(yield* turns.landing("m-1")).toBe(turnId)
+      const remembered = yield* turns.outcome(turnId)
+      expect(remembered).toMatchObject({ _tag: "Succeeded" })
+      const rememberedLanding = yield* turns.landing("m-1")
+      expect(rememberedLanding).toBe(turnId)
       expect(turns.busy()).toBe(false)
     }),
   )
@@ -105,7 +110,8 @@ describe("TurnTracker", () => {
         turns.observe({ ...ended, turnId: TurnId.make(id) })
       }
       expect((yield* turns.outcome("c"))._tag).toBe("Succeeded")
-      expect(yield* turns.landing("m-b")).toBe("b")
+      const landing = yield* turns.landing("m-b")
+      expect(landing).toBe("b")
       // Still running, so waiting would be forever: it fails instead.
       expect((yield* Effect.flip(turns.outcome("a"))).message).toMatch(/turn a was settled too long ago/)
       expect((yield* Effect.flip(turns.landing("m-a"))).message).toMatch(/message m-a was settled too long ago/)
@@ -123,19 +129,20 @@ describe("TurnTracker", () => {
 })
 
 describe("Recorder", () => {
-  it.live("a write in flight when the scope closes finishes before the last one", () =>
+  liveNode("a write in flight when the scope closes finishes before the last one", () =>
     Effect.gen(function* () {
       const path = join(mkdtempSync(join(tmpdir(), "ea-rec-")), "rec.jsonl")
       const writes: Array<string> = []
       let first = true
       // The first write is slow; a later one must still land after it.
-      const append = async (_path: string, data: string) => {
-        if (first) {
-          first = false
-          await new Promise((resolve) => setTimeout(resolve, 300))
-        }
-        writes.push(data)
-      }
+      const append = (_path: string, data: string) =>
+        Effect.gen(function* () {
+          if (first) {
+            first = false
+            yield* Effect.sleep("300 millis")
+          }
+          writes.push(data)
+        })
       yield* Effect.scoped(
         Effect.gen(function* () {
           const recorder = yield* Recorder.make(path, { truncate: true, append })
@@ -150,7 +157,7 @@ describe("Recorder", () => {
     }),
   )
 
-  it.live("writes lines in order, truncating first, and flushes when its scope closes", () =>
+  liveNode("writes lines in order, truncating first, and flushes when its scope closes", () =>
     Effect.gen(function* () {
       const path = join(mkdtempSync(join(tmpdir(), "ea-rec-")), "nested", "rec.jsonl")
       yield* Effect.scoped(
@@ -165,7 +172,7 @@ describe("Recorder", () => {
       expect(lines).toEqual(Array.from({ length: 101 }, (_, i) => i))
       // Truncated by the next recorder; appended to without `truncate`.
       writeFileSync(path, '{"i":-1}\n')
-      yield* Effect.scoped(Effect.map(Recorder.make(path, { truncate: false }), (r) => r.record({ i: 0 })))
+      yield* Recorder.make(path, { truncate: false }).pipe(Effect.map((r) => r.record({ i: 0 })), Effect.scoped)
       expect(readFileSync(path, "utf8")).toBe('{"i":-1}\n{"i":0}\n')
     }),
   )

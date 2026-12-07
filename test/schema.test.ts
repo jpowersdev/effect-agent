@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { DateTime, Duration, Option, Schema } from "effect"
+import { DateTime, Duration, Effect, Option, Schema } from "effect"
 import {
   type AccountStatus,
   AgentEvent,
@@ -15,6 +15,18 @@ import {
   usableFor,
 } from "../src/index.ts"
 
+const window = (label: string, usedPercent: number, model: Option.Option<string>) =>
+  ({ window: model._tag === "None" ? "weekly" : "other", label, usedPercent, resetsAt: null, model }) as const
+
+const status = (usable: boolean, windows: AccountStatus["windows"]): AccountStatus => ({
+  provider: "claude",
+  usable,
+  reason: usable ? null : "usage_limited",
+  windows,
+  plan: "max",
+  checkedAt: DateTime.makeUnsafe(0),
+})
+
 describe("schemas", () => {
   it("RunSettings: RunOptions without hooks, through JSON", () => {
     const run: RunOptions = {
@@ -25,7 +37,7 @@ describe("schemas", () => {
       mcp: { allow: ["claude_ai_Slack/slack_read_*"], deny: ["*/*send*"] },
       resume: SessionId.make("s-1"),
       watchdog: { idle: "30 seconds", grace: Duration.seconds(2) },
-      hooks: { beforeStop: () => null as never },
+      hooks: { beforeStop: () => Effect.succeedNone },
     }
     const json = Schema.encodeSync(Schema.fromJsonString(RunSettings))(settingsOf(run))
     expect(JSON.parse(json)).toEqual({
@@ -37,19 +49,19 @@ describe("schemas", () => {
       resume: "s-1",
       watchdog: { idle: 30_000, grace: 2_000 },
     })
-    const back = Schema.decodeUnknownSync(Schema.fromJsonString(RunSettings))(json)
+    const back = Schema.decodeSync(Schema.fromJsonString(RunSettings))(json)
     // Strict: `DROP` must still be there (as undefined), or the host variable wouldn't be removed.
     expect(back.env).toStrictEqual({ KEEP: "1", DROP: undefined })
     expect(Duration.toMillis(Duration.fromInputUnsafe(back.watchdog!.idle))).toBe(30_000)
     // Infinite durations survive JSON too (JSON has no Infinity: they encode as text).
     for (const [idle, millis] of [[Duration.infinity, Infinity], ["Infinity", Infinity], ["-Infinity", -Infinity]] as const) {
       const text = Schema.encodeSync(Schema.fromJsonString(RunSettings))({ cwd: "/w", watchdog: { idle } })
-      const decoded = Schema.decodeUnknownSync(Schema.fromJsonString(RunSettings))(text)
+      const decoded = Schema.decodeSync(Schema.fromJsonString(RunSettings))(text)
       expect(Duration.toMillis(Duration.fromInputUnsafe(decoded.watchdog!.idle))).toBe(millis)
     }
     // Text durations decode too; nonsense doesn't.
-    expect(Schema.decodeUnknownSync(RunSettings)({ cwd: "/w", watchdog: { idle: "5 minutes" } }).watchdog).toBeDefined()
-    expect(() => Schema.decodeUnknownSync(RunSettings)({ cwd: "/w", watchdog: { idle: "soonish" } })).toThrow()
+    expect(Schema.decodeSync(RunSettings)({ cwd: "/w", watchdog: { idle: "5 minutes" } }).watchdog).toBeDefined()
+    expect(() => Schema.decodeSync(RunSettings)({ cwd: "/w", watchdog: { idle: "soonish" } })).toThrow(`["watchdog"]["idle"]`)
   })
 
   it("round-trips a TurnEnded with a typed usage-limit outcome through JSON", () => {
@@ -57,7 +69,7 @@ describe("schemas", () => {
     const event: AgentEvent = {
       _tag: "TurnEnded",
       turnId: TurnId.make("turn-1"),
-      outcome: new UsageLimited({ message: "limit", window: "weekly", resetsAt, overageAvailable: false }),
+      outcome: UsageLimited.make({ message: "limit", window: "weekly", resetsAt, overageAvailable: false }),
       usage: { inputTokens: 10, cachedInputTokens: 4, outputTokens: 2, reasoningTokens: null },
       cost: { usd: 0.01, source: "estimated" },
       raw: { anything: true },
@@ -65,7 +77,7 @@ describe("schemas", () => {
     const json = Schema.encodeUnknownSync(Schema.fromJsonString(AgentEvent))(event)
     expect(JSON.parse(json).outcome).toMatchObject({ _tag: "UsageLimited", window: "weekly", resetsAt: 1793803680_000 })
 
-    const decoded = Schema.decodeUnknownSync(Schema.fromJsonString(AgentEvent))(json)
+    const decoded = Schema.decodeSync(Schema.fromJsonString(AgentEvent))(json)
     expect(decoded._tag).toBe("TurnEnded")
     if (decoded._tag !== "TurnEnded") return
     expect(decoded.outcome).toBeInstanceOf(UsageLimited)
@@ -91,21 +103,10 @@ describe("schemas", () => {
     const base = { window: "weekly", label: "seven_day", usedPercent: 25, resetsAt: null } as const
     expect(encode({ ...base, model: Option.none() })).toMatchObject({ model: null })
     expect(encode({ ...base, label: "seven_day_opus", model: Option.some("opus") })).toMatchObject({ model: "opus" })
-    expect(Schema.decodeUnknownSync(LimitWindowStatus)({ ...base, model: null }).model).toEqual(Option.none())
+    expect(Schema.decodeSync(LimitWindowStatus)({ ...base, model: null }).model).toEqual(Option.none())
   })
 
   describe("usableFor", () => {
-    const window = (label: string, usedPercent: number, model: Option.Option<string>) =>
-      ({ window: model._tag === "None" ? "weekly" : "other", label, usedPercent, resetsAt: null, model }) as const
-    const status = (usable: boolean, windows: AccountStatus["windows"]): AccountStatus => ({
-      provider: "claude",
-      usable,
-      reason: usable ? null : "usage_limited",
-      windows,
-      plan: "max",
-      checkedAt: DateTime.makeUnsafe(0),
-    })
-
     it("a full per-model window stops only that model", () => {
       const s = status(true, [window("seven_day", 40, Option.none()), window("model_scoped:Fable", 100, Option.some("fable"))])
       expect(usableFor(s, "claude-fable-5-1")).toBe(false)

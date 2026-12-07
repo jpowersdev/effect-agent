@@ -4,8 +4,9 @@
  * (then a plain "done" message) and is kept, so a test can read the tools the
  * model was offered and the input it was sent.
  */
-import { Effect, Scope } from "effect"
+import { Effect, Schema, Scope } from "effect"
 import { createServer } from "node:http"
+import { portOf } from "./port.ts"
 
 /** A tool call or message, as the API streams it. */
 export type ResponseItem = Readonly<Record<string, unknown>>
@@ -19,13 +20,28 @@ export const functionCall = (name: string, args: unknown, options: { readonly ca
   arguments: JSON.stringify(args),
 })
 
+/** A final assistant message. */
+export const message = (text: string): ResponseItem => ({ type: "message", role: "assistant", id: "m_scripted", content: [{ type: "output_text", text }] })
+
 export const applyPatch = (input: string): ResponseItem => ({ type: "custom_tool_call", id: "ct1", call_id: "call_1", name: "apply_patch", input })
 
-interface Tool {
-  readonly name?: string
-  readonly type?: string
-  readonly tools?: ReadonlyArray<Tool>
-}
+/** A tool as a request offers it: one tool, or a namespace of them. */
+const Tool = Schema.Struct({
+  name: Schema.optional(Schema.String),
+  type: Schema.optional(Schema.String),
+  tools: Schema.Array(Schema.Struct({ name: Schema.optional(Schema.String) })).pipe(Schema.optional),
+})
+type Tool = typeof Tool.Type
+const Tools = Schema.Array(Tool)
+
+/** What the mock reads of a request's body. */
+const RequestBody = Schema.fromJsonString(
+  Schema.Struct({
+    tools: Schema.optional(Tools),
+    input: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)).pipe(Schema.optional),
+    text: Schema.optional(Schema.Unknown),
+  }),
+)
 
 const toolNames = (tool: Tool): ReadonlyArray<string> =>
   tool.tools !== undefined ? tool.tools.map((t) => `${tool.name}/${t.name}`) : [tool.name ?? tool.type ?? "?"]
@@ -34,6 +50,8 @@ export interface ModelRequest {
   /** `namespace/name` for a tool in a namespace. */
   readonly tools: ReadonlyArray<string>
   readonly input: ReadonlyArray<Record<string, unknown>>
+  /** The request's `text`: where an output schema goes (`text.format`). */
+  readonly text: unknown
 }
 
 export interface MockResponses {
@@ -63,15 +81,15 @@ export const make: Effect.Effect<MockResponses, never, Scope.Scope> = Effect.acq
       let body = ""
       req.on("data", (d) => (body += d))
       req.on("end", () => {
-        if (!req.url?.includes("/responses")) {
+        if (req.url?.includes("/responses") !== true) {
           res.writeHead(200, { "content-type": "application/json" })
           res.end(`{"models":[]}`)
           return
         }
-        const parsed = JSON.parse(body) as { tools?: ReadonlyArray<Tool>; input?: ModelRequest["input"] }
+        const parsed = Schema.decodeSync(RequestBody)(body)
         // A model whose catalog entry sets `use_responses_lite` is sent its tools in the input instead.
-        const additional = (parsed.input ?? []).flatMap((item) => (item.type === "additional_tools" ? (item.tools as ReadonlyArray<Tool>) : []))
-        requests.push({ tools: [...(parsed.tools ?? []), ...additional].flatMap(toolNames), input: parsed.input ?? [] })
+        const additional = (parsed.input ?? []).flatMap((item) => (item.type === "additional_tools" ? Schema.decodeUnknownSync(Tools)(item.tools) : []))
+        requests.push({ tools: [...(parsed.tools ?? []), ...additional].flatMap(toolNames), input: parsed.input ?? [], text: parsed.text })
         const id = `r${requests.length}`
         const item = script.shift() ?? { type: "message", role: "assistant", id: `m${requests.length}`, content: [{ type: "output_text", text: "done" }] }
         res.writeHead(200, { "content-type": "text/event-stream" })
@@ -85,7 +103,7 @@ export const make: Effect.Effect<MockResponses, never, Scope.Scope> = Effect.acq
       })
     })
     server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as { readonly port: number }
+      const port = portOf(server)
       const args = [
         "-c",
         `model_provider="mock"`,

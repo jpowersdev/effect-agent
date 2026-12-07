@@ -7,9 +7,8 @@
  *
  * @internal
  */
-import { Effect, Schedule, Semaphore } from "effect"
-import { appendFile, mkdir, writeFile } from "node:fs/promises"
-import { dirname } from "node:path"
+import { Array as Arr, Effect, FileSystem, Path, type PlatformError, Schedule, Semaphore } from "effect"
+import * as Json from "./json.ts"
 
 /** @internal */
 export interface Recorder {
@@ -32,29 +31,27 @@ export const make = Effect.fnUntraced(function* (
   options: {
     readonly truncate: boolean
     /** Appends `data` to the file. Tests use it to slow a write down. */
-    readonly append?: (path: string, data: string) => Promise<void>
+    readonly append?: (path: string, data: string) => Effect.Effect<void, PlatformError.PlatformError>
   },
 ) {
-  const append = options.append ?? appendFile
-  yield* Effect.tryPromise(async () => {
-    await mkdir(dirname(path), { recursive: true })
-    if (options.truncate) await writeFile(path, "")
-  })
+  const fs = yield* FileSystem.FileSystem
+  const paths = yield* Path.Path
+  const append = options.append ?? ((file: string, data: string) => fs.writeFileString(file, data, { flag: "a" }))
+  yield* fs.makeDirectory(paths.dirname(path), { recursive: true })
+  if (options.truncate) yield* fs.writeFileString(path, "")
   let buffer: Array<string> = []
   // One write at a time, so concurrent flushes can't reorder lines. A write,
   // once its lines are taken from the buffer, finishes before the next one
   // starts, even if its flush is interrupted (as the periodic one is when the
-  // Scope closes): the promise would run on regardless.
+  // Scope closes): it is uninterruptible.
   const lock = yield* Semaphore.make(1)
   const flush = lock.withPermit(
     Effect.uninterruptible(
       Effect.suspend(() => {
         if (buffer.length === 0) return Effect.void
-        const data = buffer.join("")
+        const data = Arr.join(buffer, "")
         buffer = []
-        return Effect.tryPromise(() => append(path, data)).pipe(
-          Effect.catch((error) => Effect.logError(`cannot write recording ${path}`, error)),
-        )
+        return append(path, data).pipe(Effect.catch((error) => Effect.logError(`cannot write recording ${path}`, error)))
       }),
     ),
   )
@@ -62,7 +59,7 @@ export const make = Effect.fnUntraced(function* (
   yield* flush.pipe(Effect.repeat(Schedule.spaced("200 millis")), Effect.forkScoped)
   const recorder: Recorder = {
     record: (line) => {
-      buffer.push(`${JSON.stringify(line)}\n`)
+      buffer.push(`${Json.stringify(line)}\n`)
     },
     flush,
   }

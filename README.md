@@ -25,6 +25,7 @@ pnpm add @effect/platform-node   # or @effect/platform-bun; see Platform
 ```
 
 ```ts
+import { NodeServices } from "@effect/platform-node"
 import { Agent } from "@jpowersdev/effect-agent"
 import { ClaudeAgent, ClaudeSdk } from "@jpowersdev/effect-agent/claude"
 import { Effect, Layer, Stream } from "effect"
@@ -42,7 +43,14 @@ const program = Effect.scoped(
     const result = yield* session.turn("Fix the failing test")
     //    ^ fails with UsageLimited | AuthFailed | SpendCapReached | Stalled | ...
   })
-).pipe(Effect.provide(ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()))))
+).pipe(
+  Effect.provide(
+    ClaudeAgent.layer().pipe(
+      Layer.provide(ClaudeSdk.layer()),
+      Layer.provide(NodeServices.layer)
+    )
+  )
+)
 ```
 
 Closing the scope ends the session and stops the agent process and everything it started.
@@ -56,6 +64,8 @@ Each provider is two layers: a transport (`ClaudeSdk`, `CodexAppServer`) and an 
 | Transport | `@anthropic-ai/claude-agent-sdk` with its bundled Claude Code | `codex app-server` JSON-RPC, one process per session (via `ChildProcessSpawner`) |
 | Steer into the running turn | ✅ lands at the next tool boundary | ✅ `turn/steer` |
 | Resume, history | ✅ | ✅ |
+| Fork (`resume` with `fork: true`) | ✅ the SDK's `forkSession`, under an id this library picks | ✅ `thread/fork` |
+| Structured output (`outputSchema`) | ✅ the SDK's `outputFormat`, fixed when the session starts | ✅ `outputSchema` on every `turn/start`; the schema must be OpenAI's strict form |
 | Cost | ✅ reported | 🟡 estimated: tokens × `CodexAgent.CodexPricing` (this release's prices unless you provide others) |
 | Spend cap | ✅ native (`maxBudgetUsd`) | 🟡 estimated, enforced by interrupting |
 | Usage-limit reset times | ✅ | ✅ |
@@ -84,7 +94,7 @@ Where Codex differs:
 
 ## Platform
 
-The library imports no platform package; `effect` is a peer dependency. Where Effect has a platform service, the library takes it from context: Codex spawns its app-server through `ChildProcessSpawner`, and a session host reads its spec and reports readiness through `Stdio`. Provide `NodeServices.layer` from `@effect/platform-node`, or `BunServices.layer` from `@effect/platform-bun`. Everything else uses Node's built-in modules, which Bun implements; Effect's own Bun platform is built on the same modules. That covers files, the Claude SDK's process, the leftover-process sweep, and unix sockets through `@effect/platform-node-shared`. The test suite runs hosts on both runtimes.
+The library imports no platform package; `effect` is a peer dependency. Where Effect has a platform service, the library takes it from context: files through `FileSystem`, paths through `Path`, the Codex app-server and git through `ChildProcessSpawner`, and a session host's spec and readiness line through `Stdio`. So every provider layer needs your platform's services: provide `NodeServices.layer` from `@effect/platform-node`, or `BunServices.layer` from `@effect/platform-bun`. A few things Effect has no service for use Node's built-in modules, which Bun implements: the process the Claude SDK spawns, a host started detached from its parent, the host's synchronous event log, and the Codex hook relay's socket. They are all in `src/internal/node.ts`. Unix sockets otherwise go through `@effect/platform-node-shared`. The test suite runs hosts on both runtimes.
 
 ## Sessions
 
@@ -98,7 +108,7 @@ The library imports no platform package; `effect` is a peer dependency. Where Ef
 - `subscribe` / `events`: the normalized event stream; every subscription starts with `SessionStarted`.
 - `sessionId`, `location` (the transcript file), `pid`.
 
-`RunOptions` covers `cwd`, `env` (`undefined` removes a variable; nesting markers such as `CLAUDECODE` are always removed, and Codex sessions also drop Claude Code's `CLAUDE_CODE_OAUTH_TOKEN`, since Codex hands its environment to every command it runs), `model`, `effort`, `appendSystemPrompt` (added to the default, never replacing it), `disable`, `mcp`, `mcpServers`, `spendCapUsd`, `resume`, `watchdog` and `hooks`. Permissions are off unless the provider layer says otherwise (`ClaudeAgentOptions.permissionMode`, `CodexAgentOptions.sandbox`). Without `mcp`, a session loads no MCP servers but its own `mcpServers`: none of the user's, no claude.ai connectors, no ChatGPT apps (but see Codex's `config.toml` above). `RunSettings` is `RunOptions` without `hooks` as a Schema, for storing options or sending them to another process (durations encode as millis); `settingsOf` drops the hooks.
+`RunOptions` covers `cwd`, `env` (`undefined` removes a variable; nesting markers such as `CLAUDECODE` are always removed, and Codex sessions also drop Claude Code's `CLAUDE_CODE_OAUTH_TOKEN`, since Codex hands its environment to every command it runs), `model`, `effort`, `appendSystemPrompt` (added to the default, never replacing it), `disable`, `mcp`, `mcpServers`, `spendCapUsd`, `resume`, `fork` (with `resume`: go on with a copy of that session under a new id, leaving the original as it was), `outputSchema` (a JSON Schema every turn answers in; the parsed answer is `TurnSucceeded.structured`), `watchdog` and `hooks`. Permissions are off unless the provider layer says otherwise (`ClaudeAgentOptions.permissionMode`, `CodexAgentOptions.sandbox`). Without `mcp`, a session loads no MCP servers but its own `mcpServers`: none of the user's, no claude.ai connectors, no ChatGPT apps (but see Codex's `config.toml` above). `RunSettings` is `RunOptions` without `hooks` as a Schema, for storing options or sending them to another process (durations encode as millis); `settingsOf` drops the hooks.
 
 ### MCP servers and connectors
 
@@ -147,7 +157,7 @@ Without `mcp` they are the only servers, and every tool on them can be called. W
 
 A turn ends `Succeeded`, or fails with one of these `Schema` tagged errors (also on `TurnEnded.outcome`):
 
-`AgentFailed`, `UsageLimited { window, resetsAt, overageAvailable }`, `Throttled { retriesLeft }`, `AuthFailed`, `SpendCapReached`, `ContextExhausted`, `ProcessKilled { signal, exitCode }`, `Stalled { idleMs, inTool }`, `Interrupted`.
+`AgentFailed`, `UsageLimited { window, resetsAt, overageAvailable }`, `Throttled { retriesLeft }`, `AuthFailed`, `SpendCapReached`, `ContextExhausted`, `ProcessKilled { signal, exitCode }`, `Stalled { idleMs, inTool }`, `Interrupted`, `StructuredOutputFailed` (a session with `outputSchema` whose turn ended without an answer in it).
 
 `open` and `history` fail with `SessionNotFound` for an unknown session; infrastructure failures are `AgentError`. Once a session has ended (`end`, its Scope closed, or its agent process died), its calls fail with `SessionClosed`; `end` itself succeeds if the session ended cleanly and fails with what ended it otherwise.
 
@@ -215,6 +225,38 @@ const result = yield* Effect.gen(function*() {
 Without one, processes are still stopped when the session ends, and as soon as an agent process dies its leftovers are swept. Both Claude Code and Codex start each command in its own session, so a process-group kill alone misses them. Instead, each agent process gets a unique `EFFECT_AGENT_PROCESS` variable, and every live process carrying it is stopped (Linux, via `/proc`). A cgroup launcher is still the stronger guarantee: it also covers commands that clear their environment.
 
 `watchdog: { idle, toolIdle, grace }` ends a quiet turn `Stalled`. Heartbeats count as activity, so a model that is thinking is not idle; `toolIdle` applies while a tool call runs.
+
+## Worktrees
+
+`Worktree` gives a session its own checkout and tells you which checkouts can go.
+It runs git through `ChildProcessSpawner` and uses `FileSystem` and `Path`, so provide `NodeServices.layer` (or Bun's).
+
+```ts
+import { Worktree } from "@jpowersdev/effect-agent"
+
+// ~/.effect-agent/worktrees/app/feat-search, on a new branch cut from origin/main
+const { path } = yield* Worktree.create({
+  repository: "/code/app",
+  branch: "feat/search",
+  base: "origin/main",
+})
+
+// Every worktree the repository has, whoever made it
+const all = yield* Worktree.list({ repository: "/code/app" })
+for (const worktree of all) {
+  console.log(worktree.path, worktree.safeToRemove ? "safe to remove" : worktree.wouldLose.join("; "))
+}
+
+// Fails with WorkWouldBeLost unless nothing would be lost, or `force: true`
+yield* Worktree.remove({ repository: "/code/app", path })
+```
+
+- **`create`** names the folder after the branch and adds a suffix only when that name is taken. It checks out the branch as it is when it already exists. Pass `root` to put worktrees somewhere other than `~/.effect-agent/worktrees`.
+- **`list`** keeps no record of its own: it reads `git worktree list`, so it includes worktrees made by hand or by other tools (`isOurs` says which live under the root) and is right after a restart. Each entry carries its uncommitted changes, whether its branch is `tracked`, `gone` or was never pushed, its unpushed commits, whether it is `merged` or `squashed` into `base` (the remote's default branch unless given), and its last commit time. `safeToRemove` means no uncommitted changes and every commit either in the base or pushed. It compares against what was last fetched and does not fetch.
+- **`remove`** takes one worktree and leaves its branch alone. It never removes the repository's own checkout.
+- **`prune`** clears git's records of worktrees whose folders are already gone, and returns their paths.
+
+Nothing is removed automatically, and nothing is removed without being named.
 
 ## Reattach
 
@@ -310,14 +352,20 @@ const session = yield* (yield* AgentHosts).attach(sessionId, {
 Swap the transport for a replay of a recorded session, so the real event mapping runs with no process:
 
 ```ts
-ClaudeAgent.layer().pipe(Layer.provide(ClaudeReplay.layerFile("session.jsonl")))
-CodexAgent.layer().pipe(Layer.provide(CodexReplay.layer(recordingText)))
+ClaudeAgent.layer().pipe(
+  Layer.provide(ClaudeReplay.layerFile("session.jsonl")),
+  Layer.provide(NodeServices.layer)
+)
+CodexAgent.layer().pipe(
+  Layer.provide(CodexReplay.layer(recordingText)),
+  Layer.provide(NodeServices.layer)
+)
 ```
 
 Record with the transports' `record` option. A Codex connection truncates the file and records until it closes; one that starts while another is recording (a `status` call during a session, say) isn't recorded. A Codex replay runs no commands, so it never calls your hooks; test those by calling them directly, or with a real `codex`. Claude recordings also capture SDK hook calls (the event, the CLI's input, what the hooks returned, and where in the frame stream they came). `ClaudeReplay` calls the session's own hooks at those points and reports what they answered to `onHook`. `test/conformance.test.ts` runs the same programs against both providers.
 
 ```sh
-pnpm typecheck && pnpm test
+pnpm typecheck && pnpm lint && pnpm test
 node scripts/live-claude.ts   # live, against the real CLIs (small cost)
 node scripts/live-codex.ts
 ```

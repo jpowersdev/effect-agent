@@ -8,6 +8,7 @@
  */
 import { appendFileSync } from "node:fs"
 import { createInterface } from "node:readline"
+import { at, record } from "./fixture.ts"
 
 const log = (what: string) => {
   const path = process.env["MCP_FIXTURE_LOG"]
@@ -19,22 +20,24 @@ const tools = [
   { name: "send_note", description: "Send the note.", inputSchema: { type: "object", properties: { text: { type: "string" } } } },
 ]
 
-const reply = (id: unknown, result: unknown) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`)
+const reply = (id: unknown, result: unknown): void => {
+  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`)
+}
 
 createInterface({ input: process.stdin }).on("line", (line) => {
-  const msg = JSON.parse(line) as { readonly id?: unknown; readonly method: string; readonly params?: Record<string, unknown> }
+  const msg = record(JSON.parse(line))
   if (msg.id === undefined) return
   switch (msg.method) {
     case "initialize":
       return reply(msg.id, {
-        protocolVersion: msg.params?.["protocolVersion"] ?? "2025-06-18",
+        protocolVersion: at(msg.params, "protocolVersion") ?? "2025-06-18",
         capabilities: { tools: {}, resources: {} },
         serverInfo: { name: "fixture", version: "1.0.0" },
       })
     case "tools/list":
       return reply(msg.id, { tools })
     case "tools/call": {
-      const name = String(msg.params?.["name"])
+      const name = String(at(msg.params, "name"))
       log(name)
       return reply(msg.id, { content: [{ type: "text", text: `${name} ran` }] })
     }
@@ -46,6 +49,6 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       log("resources/read")
       return reply(msg.id, { contents: [{ uri: "note://inbox", mimeType: "text/plain", text: "the inbox" }] })
     default:
-      return process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } })}\n`)
+      process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } })}\n`)
   }
 })

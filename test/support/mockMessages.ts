@@ -5,8 +5,9 @@
  * was offered and the messages it was sent. The CLI's helper requests get a
  * minimal answer.
  */
-import { Effect, Scope } from "effect"
+import { Effect, Schema, Scope } from "effect"
 import { createServer, type ServerResponse } from "node:http"
+import { portOf } from "./port.ts"
 
 export interface ToolCall {
   readonly name: string
@@ -16,6 +17,8 @@ export interface ToolCall {
 export interface MessagesRequest {
   readonly tools: ReadonlyArray<string>
   readonly messages: ReadonlyArray<unknown>
+  /** Each offered tool's `input_schema`, by name. */
+  readonly schemas: Readonly<Record<string, unknown>>
 }
 
 export interface MockMessages {
@@ -44,32 +47,42 @@ const stream = (res: ServerResponse, call: ToolCall | undefined, n: number) => {
   res.end()
 }
 
+/** What the mock reads of a request's body. */
+const RequestBody = Schema.fromJsonString(
+  Schema.Struct({
+    stream: Schema.optional(Schema.Boolean),
+    model: Schema.String,
+    tools: Schema.Array(Schema.Struct({ name: Schema.String, input_schema: Schema.optional(Schema.Unknown) })).pipe(Schema.optional),
+    messages: Schema.Array(Schema.Unknown).pipe(Schema.optional),
+  }),
+)
+
+const json = (res: ServerResponse, value: unknown) => {
+  res.writeHead(200, { "content-type": "application/json" })
+  res.end(JSON.stringify(value))
+}
+
 export const make: Effect.Effect<MockMessages, never, Scope.Scope> = Effect.acquireRelease(
   Effect.callback<{ readonly mock: MockMessages; readonly close: () => void }>((resume) => {
     const requests: Array<MessagesRequest> = []
     const script: Array<ToolCall> = []
-    const json = (res: ServerResponse, value: unknown) => {
-      res.writeHead(200, { "content-type": "application/json" })
-      res.end(JSON.stringify(value))
-    }
     const server = createServer((req, res) => {
       let body = ""
       req.on("data", (d) => (body += d))
       req.on("end", () => {
-        if (!req.url?.includes("/v1/messages") || req.url.includes("count_tokens")) return json(res, { input_tokens: 1 })
-        const parsed = JSON.parse(body) as { stream?: boolean; model: string; tools?: ReadonlyArray<{ readonly name: string }>; messages?: ReadonlyArray<unknown> }
+        if (req.url?.includes("/v1/messages") !== true || req.url.includes("count_tokens")) return json(res, { input_tokens: 1 })
+        const parsed = Schema.decodeSync(RequestBody)(body)
         const tools = (parsed.tools ?? []).map((t) => t.name)
         if (parsed.stream !== true || !tools.includes("Read")) {
           if (parsed.stream === true) return stream(res, undefined, 0)
           return json(res, { id: "m", type: "message", role: "assistant", model: parsed.model, content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } })
         }
-        requests.push({ tools, messages: parsed.messages ?? [] })
+        requests.push({ tools, messages: parsed.messages ?? [], schemas: Object.fromEntries((parsed.tools ?? []).map((t) => [t.name, t.input_schema])) })
         stream(res, script.shift(), requests.length)
       })
     })
     server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as { readonly port: number }
-      resume(Effect.succeed({ mock: { requests, script, baseUrl: `http://127.0.0.1:${port}` }, close: () => {
+      resume(Effect.succeed({ mock: { requests, script, baseUrl: `http://127.0.0.1:${portOf(server)}` }, close: () => {
         server.close()
         server.closeAllConnections()
       } }))

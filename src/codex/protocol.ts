@@ -294,12 +294,21 @@ export interface ThreadStartResponse {
 }
 export type ThreadResumeResponse = ThreadStartResponse
 
+/** A copy of the thread under a new id; the original is not written to. */
+export interface ThreadForkParams extends ThreadOverrides {
+  readonly threadId: string
+  readonly excludeTurns?: boolean
+}
+export type ThreadForkResponse = ThreadStartResponse
+
 export interface TurnStartParams {
   readonly threadId: string
   readonly input: ReadonlyArray<UserInput>
   /** Echoed back as `clientId` on the `userMessage` item. */
   readonly clientUserMessageId?: string
   readonly effort?: ReasoningEffort
+  /** A JSON Schema the turn's final assistant message must fit. This turn only. */
+  readonly outputSchema?: JsonValue
 }
 export interface TurnStartResponse {
   readonly turn: Turn
@@ -391,6 +400,7 @@ export interface ClientRequests {
   readonly "hooks/list": { readonly params: { readonly cwds?: ReadonlyArray<string> }; readonly result: HooksListResponse }
   readonly "thread/start": { readonly params: ThreadStartParams; readonly result: ThreadStartResponse }
   readonly "thread/resume": { readonly params: ThreadResumeParams; readonly result: ThreadResumeResponse }
+  readonly "thread/fork": { readonly params: ThreadForkParams; readonly result: ThreadForkResponse }
   readonly "thread/unsubscribe": { readonly params: { readonly threadId: string }; readonly result: unknown }
   readonly "turn/start": { readonly params: TurnStartParams; readonly result: TurnStartResponse }
   readonly "turn/steer": { readonly params: TurnSteerParams; readonly result: TurnSteerResponse }
@@ -470,6 +480,62 @@ export interface ErrorNotification {
 }
 export interface RateLimitsUpdatedNotification {
   readonly rateLimits: RateLimitSnapshot
+}
+
+/** The notifications whose `params` effect-agent reads. */
+type ReadNotification =
+  | { readonly method: "turn/started" | "turn/completed"; readonly params: TurnNotification }
+  | { readonly method: "item/started" | "item/completed"; readonly params: ItemNotification }
+  | { readonly method: "thread/tokenUsage/updated"; readonly params: TokenUsageNotification }
+  | { readonly method: "account/rateLimits/updated"; readonly params: RateLimitsUpdatedNotification }
+  | { readonly method: "error"; readonly params: ErrorNotification }
+
+/**
+ * A frame whose `method` is one of `NotificationMethod`, with the `params`
+ * app-server sends for it. `params` is `unknown` where effect-agent reads nothing from it.
+ */
+export type KnownNotification =
+  | ReadNotification
+  | { readonly method: Exclude<NotificationMethod, ReadNotification["method"]>; readonly params: unknown }
+
+/** Every `NotificationMethod`: whether its `params` are read, so must be an object. */
+const notificationParamsRead = {
+  "turn/started": true,
+  "turn/completed": true,
+  "item/started": true,
+  "item/completed": true,
+  "thread/tokenUsage/updated": true,
+  "account/rateLimits/updated": true,
+  error: true,
+  "item/agentMessage/delta": false,
+  "item/reasoning/textDelta": false,
+  "item/reasoning/summaryTextDelta": false,
+  "item/reasoning/summaryPartAdded": false,
+  "item/commandExecution/outputDelta": false,
+  "item/fileChange/outputDelta": false,
+  "item/plan/delta": false,
+  "item/mcpToolCall/progress": false,
+  "turn/plan/updated": false,
+  "turn/diff/updated": false,
+  "turn/moderationMetadata": false,
+  "remoteControl/status/changed": false,
+  "rawResponse/completed": false,
+  "rawResponseItem/completed": false,
+} satisfies { readonly [M in NotificationMethod]: M extends ReadNotification["method"] ? true : false }
+
+/** By any string. Only the methods above map to a boolean (`toString` and the like are inherited, and aren't). */
+const paramsReadByMethod: { readonly [method: string]: unknown } = notificationParamsRead
+
+/**
+ * Narrows a frame to a `KnownNotification` by its `method`. This is where the
+ * shapes app-server promises are trusted: of `params`, only "is an object" is
+ * checked (where they are read), never the fields. Any other frame, including a
+ * named method whose `params` aren't an object, is not one.
+ */
+export const isKnownNotification = (msg: Message): msg is Message & KnownNotification => {
+  const paramsRead = msg.method === undefined ? undefined : paramsReadByMethod[msg.method]
+  if (typeof paramsRead !== "boolean") return false
+  return !paramsRead || (typeof msg.params === "object" && msg.params !== null)
 }
 
 // ---------------------------------------------------------------------------

@@ -116,9 +116,9 @@ export const ToolResult = Schema.TaggedStruct("ToolResult", {
  */
 export const Retrying = Schema.TaggedStruct("Retrying", {
   turnId: Schema.NullOr(TurnId),
-  attempt: Schema.NullOr(Schema.Number),
-  maxAttempts: Schema.NullOr(Schema.Number),
-  delayMs: Schema.NullOr(Schema.Number),
+  attempt: Schema.NullOr(Schema.Finite),
+  maxAttempts: Schema.NullOr(Schema.Finite),
+  delayMs: Schema.NullOr(Schema.Finite),
   message: Schema.String,
   raw,
 })

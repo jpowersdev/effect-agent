@@ -50,7 +50,7 @@ describe("Watchdog", () => {
       yield* TestClock.adjust("30 seconds")
       expect(fired).toHaveLength(1)
       expect(fired[0]).toMatchObject({ turnId, inTool: false })
-      expect(fired[0]!.idleMs).toBeGreaterThanOrEqual(10_000)
+      expect(fired[0].idleMs).toBeGreaterThanOrEqual(10_000)
     }),
   )
 
@@ -89,37 +89,39 @@ describe("Watchdog", () => {
   )
 })
 
-describe("Watchdog.supervise", () => {
-  const supervised = (turnEnds: boolean) =>
-    Effect.gen(function* () {
-      const dog = yield* Watchdog.make({ idle: "10 seconds" })
-      const log: Array<string> = []
-      const ended = yield* Deferred.make<void>()
-      yield* Watchdog.supervise(dog, {
-        grace: "5 seconds",
-        stall: (expiry) => Effect.sync(() => (log.push(`stall ${expiry.turnId}`), true)),
-        // A wedged process: the interrupt never returns.
-        interrupt: () => Effect.sync(() => log.push("interrupt")).pipe(Effect.andThen(Effect.never)),
-        turnEnded: () => Deferred.await(ended),
-        kill: Effect.sync(() => log.push("kill")),
-      })
-      yield* Effect.yieldNow
-      yield* dog.observe(started)
-      yield* TestClock.adjust("11 seconds")
-      if (turnEnds) yield* Deferred.succeed(ended, undefined)
-      yield* TestClock.adjust("6 seconds")
-      return log
-    }).pipe(Effect.scoped)
+const supervised = (turnEnds: boolean) =>
+  Effect.gen(function* () {
+    const dog = yield* Watchdog.make({ idle: "10 seconds" })
+    const log: Array<string> = []
+    const turnOver = yield* Deferred.make<void>()
+    yield* Watchdog.supervise(dog, {
+      grace: "5 seconds",
+      stall: (expiry) => Effect.sync(() => (log.push(`stall ${expiry.turnId}`), true)),
+      // A wedged process: the interrupt never returns.
+      interrupt: () => Effect.sync(() => log.push("interrupt")).pipe(Effect.andThen(Effect.never)),
+      turnEnded: () => Deferred.await(turnOver),
+      kill: Effect.sync(() => log.push("kill")),
+    })
+    yield* Effect.yieldNow
+    yield* dog.observe(started)
+    yield* TestClock.adjust("11 seconds")
+    if (turnEnds) yield* Deferred.succeed(turnOver, undefined)
+    yield* TestClock.adjust("6 seconds")
+    return log
+  }).pipe(Effect.scoped)
 
+describe("Watchdog.supervise", () => {
   it.effect("a hung interrupt doesn't hold up the kill after the grace period", () =>
     Effect.gen(function* () {
-      expect(yield* supervised(false)).toEqual(["stall t1", "interrupt", "kill"])
+      const log = yield* supervised(false)
+      expect(log).toEqual(["stall t1", "interrupt", "kill"])
     }),
   )
 
   it.effect("no kill when the turn ends within the grace period", () =>
     Effect.gen(function* () {
-      expect(yield* supervised(true)).toEqual(["stall t1", "interrupt"])
+      const log = yield* supervised(true)
+      expect(log).toEqual(["stall t1", "interrupt"])
     }),
   )
 })

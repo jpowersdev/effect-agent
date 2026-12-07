@@ -5,13 +5,12 @@
  *
  * @internal
  */
-import { Effect, Layer } from "effect"
+import { Effect, FileSystem, Layer, type Path } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
-import { appendFileSync, readFileSync } from "node:fs"
+import * as Json from "../internal/json.ts"
 import type { Agent } from "../Agent.ts"
 import type { ClaudeAgentOptions } from "../claude/ClaudeAgent.ts"
 import type { ReplayedHook } from "../claude/ClaudeReplay.ts"
-import type { JsonValue } from "../codex/protocol.ts"
 import { type ClaudeOptionsSpec, type ProviderSpec, toDuration } from "./HostSpec.ts"
 
 const claudeOptions = (spec: ClaudeOptionsSpec = {}): ClaudeAgentOptions => ({
@@ -26,19 +25,24 @@ const claudeOptions = (spec: ClaudeOptionsSpec = {}): ClaudeAgentOptions => ({
 })
 
 const claude = (spec: ProviderSpec) =>
-  Effect.promise(async () => {
-    const [ClaudeAgent, ClaudeReplay, ClaudeSdk] = await Promise.all([
-      import("../claude/ClaudeAgent.ts"),
-      import("../claude/ClaudeReplay.ts"),
-      import("../claude/ClaudeSdk.ts"),
-    ])
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const [ClaudeAgent, ClaudeReplay, ClaudeSdk] = yield* Effect.all(
+      [
+        Effect.promise(() => import("../claude/ClaudeAgent.ts")),
+        Effect.promise(() => import("../claude/ClaudeReplay.ts")),
+        Effect.promise(() => import("../claude/ClaudeSdk.ts")),
+      ],
+      { concurrency: "unbounded" },
+    )
     const replay = spec.replay
+    const hookLog = spec.replayHookLog
     const sdk =
       replay !== undefined
         ? ClaudeReplay.layerFile(replay, {
             ...(spec.replayKnownSessions !== undefined && { knownSessions: spec.replayKnownSessions }),
-            ...(spec.replayHookLog !== undefined && {
-              onHook: (call: ReplayedHook) => appendFileSync(spec.replayHookLog!, `${JSON.stringify(call)}\n`),
+            ...(hookLog !== undefined && {
+              onHook: (call: ReplayedHook) => fs.writeFileString(hookLog, `${Json.stringify(call)}\n`, { flag: "a" }).pipe(Effect.orDie),
             }),
           })
         : ClaudeSdk.layer()
@@ -46,25 +50,29 @@ const claude = (spec: ProviderSpec) =>
   })
 
 const codex = (spec: ProviderSpec) =>
-  Effect.promise(async () => {
-    const [CodexAgent, CodexAppServer, CodexReplay] = await Promise.all([
-      import("../codex/CodexAgent.ts"),
-      import("../codex/CodexAppServer.ts"),
-      import("../codex/CodexReplay.ts"),
-    ])
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const [CodexAgent, CodexAppServer, CodexReplay] = yield* Effect.all(
+      [
+        Effect.promise(() => import("../codex/CodexAgent.ts")),
+        Effect.promise(() => import("../codex/CodexAppServer.ts")),
+        Effect.promise(() => import("../codex/CodexReplay.ts")),
+      ],
+      { concurrency: "unbounded" },
+    )
     const options = spec.codex ?? {}
     const replay = spec.replay
     const server =
       replay !== undefined
-        ? Layer.suspend(() => CodexReplay.layer(readFileSync(replay, "utf8")))
+        ? // A recording that can't be read is a bug in the caller's setup.
+          fs.readFileString(replay).pipe(Effect.orDie, Effect.map((text) => CodexReplay.layer(text)), Layer.unwrap)
         : CodexAppServer.layer({
             ...(options.codexPath !== undefined && { codexPath: options.codexPath }),
             ...(options.args !== undefined && { args: options.args }),
             ...(options.forceKillAfter !== undefined && { forceKillAfter: toDuration(options.forceKillAfter) }),
           })
     return CodexAgent.layer({
-      // Decoded from the JSON spec, so the values are JSON.
-      ...(options.config !== undefined && { config: options.config as Readonly<Record<string, JsonValue>> }),
+      ...(options.config !== undefined && { config: options.config }),
       ...(options.stallGrace !== undefined && { stallGrace: toDuration(options.stallGrace) }),
       ...(options.sandbox !== undefined && { sandbox: options.sandbox }),
     }).pipe(Layer.provide(server))
@@ -77,5 +85,7 @@ const codex = (spec: ProviderSpec) =>
  *
  * @internal
  */
-export const providerLayer = (spec: ProviderSpec): Layer.Layer<Agent, never, ChildProcessSpawner.ChildProcessSpawner> =>
+export const providerLayer = (
+  spec: ProviderSpec,
+): Layer.Layer<Agent, never, ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path> =>
   Layer.unwrap(spec.provider === "claude" ? claude(spec) : codex(spec))

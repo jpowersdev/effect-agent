@@ -17,7 +17,7 @@ pnpm add @effect/platform-node   # or @effect/platform-bun
 ## A first turn
 
 ```ts
-import { NodeRuntime } from "@effect/platform-node"
+import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Agent } from "@jpowersdev/effect-agent"
 import { ClaudeAgent, ClaudeSdk } from "@jpowersdev/effect-agent/claude"
 import { Effect, Layer, Stream } from "effect"
@@ -37,7 +37,10 @@ const program = Effect.gen(function*() {
   yield* Effect.log(result.finalText)
 })
 
-const Claude = ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()))
+const Claude = ClaudeAgent.layer().pipe(
+  Layer.provide(ClaudeSdk.layer()),
+  Layer.provide(NodeServices.layer)
+)
 
 // Closing the scope ends the session and stops every process it started
 program.pipe(
@@ -66,13 +69,15 @@ waits for its turn to end, and `subscribe` streams the session's events.
 
 ## Platform services
 
-`effect` is a peer dependency, and the library imports no platform package. Two parts
-need services from context:
+`effect` is a peer dependency, and the library imports no platform package. It takes
+your platform's services from context:
 
+- Every provider reads and writes files with `FileSystem` and `Path`.
 - Codex starts `codex app-server` with `ChildProcessSpawner`.
 - A session host talks to its parent over `Stdio`.
 
-Provide your runtime's layer:
+Provide your runtime's layer to the provider's layer, as in the example above, or to
+the whole program:
 
 ```ts
 import { NodeServices } from "@effect/platform-node"
@@ -81,8 +86,9 @@ import { NodeServices } from "@effect/platform-node"
 program.pipe(Effect.provide(NodeServices.layer))
 ```
 
-Everything else uses Node's built-in modules, which Bun implements too. The test suite
-runs session hosts on both.
+The few things Effect has no service for (the process the Claude SDK spawns, a detached
+host, the host's event log) use Node's built-in modules, which Bun implements too. The
+test suite runs session hosts on both.
 
 ## Next
 
