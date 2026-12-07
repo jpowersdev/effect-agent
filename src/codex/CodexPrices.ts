@@ -8,7 +8,7 @@
 import type { PriceTable } from "../Pricing.ts"
 
 /** When the prices below last changed. */
-export const asOf = "2026-11-06"
+export const asOf = "2026-12-07"
 
 /** Where they come from. */
 export const source = "https://developers.openai.com/api/docs/pricing"
@@ -107,9 +107,9 @@ export const prices: PriceTable = {
     output: 1.2
   },
   "gpt-5.6-sol": {
-    input: 4,
-    cachedInput: 0.4,
-    output: 20
+    input: 5,
+    cachedInput: 0.5,
+    output: 30
   },
   "gpt-5.6-terra": {
     input: 2,
@@ -140,6 +140,16 @@ export const prices: PriceTable = {
     input: 1,
     cachedInput: 0.05,
     output: 5
+  },
+  "gpt-6.2-astra": {
+    input: 8,
+    cachedInput: 0.4,
+    output: 40
+  },
+  "gpt-6.2-sol": {
+    input: 2,
+    cachedInput: 0.1,
+    output: 10
   },
   "o3": {
     input: 2,
