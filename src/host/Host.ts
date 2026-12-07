@@ -507,7 +507,7 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       const madeLog = yield* makeLog(
         maxEvents,
         provider,
-        persist ? { path: eventsPath(spec.dir, sessionId), resumed: spec.run.resume !== undefined } : null,
+        persist ? { path: eventsPath(spec.dir, sessionId), resumed: spec.run.resume !== undefined && spec.run.fork !== true } : null,
       ).pipe(Effect.exit)
       if (Exit.isFailure(madeLog)) {
         const error = agentError(`cannot open the events file: ${describe(madeLog.cause)}`)

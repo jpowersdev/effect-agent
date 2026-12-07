@@ -127,6 +127,15 @@ describe("ClaudeAgent.buildOptions", () => {
     expect(options.systemPrompt).toEqual({ type: "preset", preset: "claude_code" })
   })
 
+  it("a fork resumes under the new id, and leaves the resumed session's id to the SDK's copy", () => {
+    const fork = SessionId.make("fork")
+    const options = ClaudeAgent.buildOptions({ cwd: "/tmp/x", resume: sessionId, fork: true }, {}, fork, {})
+    expect(options).toMatchObject({ resume: sessionId, forkSession: true, sessionId: fork })
+    // `fork: false` is a plain resume, and without `resume` there is nothing to fork.
+    expect(ClaudeAgent.buildOptions({ cwd: "/tmp/x", resume: sessionId, fork: false }, {}, fork, {})).not.toHaveProperty("forkSession")
+    expect(ClaudeAgent.buildOptions({ cwd: "/tmp/x", fork: true }, {}, fork, {})).not.toHaveProperty("forkSession")
+  })
+
   it("dontAsk replaces bypassed permissions, with the layer's allowedTools", () => {
     const options = ClaudeAgent.buildOptions({ cwd: "/x" }, { permissionMode: "dontAsk", allowedTools: ["Read", "Bash(git log:*)"] }, sessionId, {})
     expect(options).toMatchObject({ permissionMode: "dontAsk", allowedTools: ["Read", "Bash(git log:*)"] })
@@ -449,6 +458,7 @@ describe("capabilities", () => {
       steer: true,
       queue: true,
       resume: true,
+      fork: true,
       cost: "reported",
       spendCap: "native",
       resetTimes: true,

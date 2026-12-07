@@ -928,7 +928,8 @@ export const layer = (
         Effect.gen(function* () {
           yield* Effect.annotateCurrentSpan({ provider, resume: run.resume !== undefined })
           yield* refuseHooks(run.hooks)
-          if (run.resume !== undefined) {
+          // A fork leaves the session it copies alone, so that one may be running.
+          if (run.resume !== undefined && run.fork !== true) {
             const existing = yield* manifestOf(run.resume)
             if (existing !== undefined && isLive(existing)) {
               return yield* agentError(`session ${run.resume} is already running in host ${existing.pid}; attach to it instead`)
@@ -959,6 +960,12 @@ export const layer = (
           )
           const wrap = yield* prepareWrap(run.cwd)
           const ready = yield* startHost(wrap(hostCommand), encoded)
+          // A host from a release before 0.10.0 doesn't know `fork` and resumed the session itself.
+          // It has run no turn, so the session is as it was: stop it before one does.
+          if (run.fork === true && ready.sessionId === run.resume) {
+            signal(ready.pid, "SIGTERM")
+            return yield* agentError(`fork: the session host resumed ${run.resume} instead of forking it; it is from a release before 0.10.0`)
+          }
           const answering = run.hooks !== undefined ? { hooks: run.hooks, timeout: session.hookTimeout ?? hookTimeout } : undefined
           return yield* connect(ready, onScopeClose, answering).pipe(
             Effect.tapError(() => Effect.sync(() => signal(ready.pid, "SIGTERM"))),

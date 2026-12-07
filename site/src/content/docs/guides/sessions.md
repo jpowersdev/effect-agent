@@ -224,6 +224,22 @@ yield* store.save(session.sessionId)
 const session = yield* agent.open({ cwd, resume: yield* store.load })
 ```
 
+## Fork an earlier session
+
+With `resume`, `fork: true` goes on with a copy of that session under a new id. The
+session it copied is not written to, so you can resume it later, fork it again, or fork
+it several times at once. `session.sessionId` and `SessionStarted` report the new id.
+
+```ts
+const base = yield* store.load
+const attempt = yield* agent.open({ cwd, resume: base, fork: true })
+// attempt.sessionId !== base
+```
+
+`fork` without `resume` fails `open` with an `AgentError`: there is nothing to copy. A
+session the provider has no record of fails with `SessionNotFound`, naming the session
+you asked to fork. `capabilities.fork` says whether a provider can.
+
 ## Read an earlier session
 
 `history` returns a stored session's messages, tool calls and turn endings as events.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { DateTime, Option, Schema } from "effect"
-import { AccountStatus, AgentEvent, MessageId, ProcessKilled, TurnId } from "../src/index.ts"
+import { AccountStatus, AgentEvent, MessageId, ProcessKilled, SessionId, TurnId } from "../src/index.ts"
 import { ClaudeAgent } from "../src/claude/index.ts"
 import { CodexAgent, CodexAppServer } from "../src/codex/index.ts"
 import * as CodexEvents from "../src/codex/CodexEvents.ts"
@@ -243,6 +243,23 @@ describe("helpers", () => {
     expect(decode({ mode: "read-only" })._tag).toBe("Failure")
     expect(decode({ mode: "danger-full-access", mcpServerTools: "approve" })).toMatchObject({ _tag: "Success", value: { mode: "danger-full-access" } })
     expect(decode({ mode: "read-only", mcpServerTools: "approve" })._tag).toBe("Success")
+  })
+
+  it("opens with thread/start, thread/resume or thread/fork, each with the same overrides", () => {
+    const overrides = CodexAgent.threadOverrides({ cwd: "/w", model: "gpt-x" })
+    const thread = SessionId.make("thread-1")
+    expect(CodexAgent.threadRequest({}, overrides)).toEqual({ method: "thread/start", params: { ...overrides, ephemeral: false } })
+    expect(CodexAgent.threadRequest({ resume: thread }, overrides)).toEqual({
+      method: "thread/resume",
+      params: { threadId: thread, excludeTurns: true, ...overrides },
+    })
+    expect(CodexAgent.threadRequest({ resume: thread, fork: true }, overrides)).toEqual({
+      method: "thread/fork",
+      params: { threadId: thread, excludeTurns: true, ...overrides },
+    })
+    expect(CodexAgent.threadRequest({ resume: thread, fork: false }, overrides).method).toBe("thread/resume")
+    // Rejected before this by `open`; if it got here it would start, not fork nothing.
+    expect(CodexAgent.threadRequest({ fork: true }, overrides).method).toBe("thread/start")
   })
 
   it("builds thread overrides", () => {

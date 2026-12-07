@@ -138,6 +138,13 @@ export const RunSettings = Schema.Struct({
   /** Resume an existing session; fails with `SessionNotFound` if the provider has no record of it. */
   resume: Schema.optionalKey(SessionId),
   /**
+   * With `resume`: continue a copy of that session under a new id, and leave
+   * the original as it is. The session's `sessionId` (and `SessionStarted`)
+   * are the copy's. `open` fails with an `AgentError` for `fork` without
+   * `resume`. Only where `capabilities.fork` is true.
+   */
+  fork: Schema.optionalKey(Schema.Boolean),
+  /**
    * End a running turn `Stalled` after this long with no events. `Heartbeat`
    * events count, so a model that is thinking is not idle. While a tool call
    * is running (a `ToolCall` without its `ToolResult`) the limit is `toolIdle`,
@@ -271,6 +278,8 @@ export const Capabilities = Schema.Struct({
   steer: Schema.Boolean,
   queue: Schema.Boolean,
   resume: Schema.Boolean,
+  /** `RunOptions.fork` works. Absent from a host on a release before 0.10.0. */
+  fork: Schema.optionalKey(Schema.Boolean),
   cost: Schema.Literals(["reported", "estimated", "none"]),
   spendCap: Schema.Literals(["native", "estimated", "none"]),
   resetTimes: Schema.Boolean,

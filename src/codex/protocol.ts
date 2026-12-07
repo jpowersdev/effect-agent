@@ -294,6 +294,13 @@ export interface ThreadStartResponse {
 }
 export type ThreadResumeResponse = ThreadStartResponse
 
+/** A copy of the thread under a new id; the original is not written to. */
+export interface ThreadForkParams extends ThreadOverrides {
+  readonly threadId: string
+  readonly excludeTurns?: boolean
+}
+export type ThreadForkResponse = ThreadStartResponse
+
 export interface TurnStartParams {
   readonly threadId: string
   readonly input: ReadonlyArray<UserInput>
@@ -391,6 +398,7 @@ export interface ClientRequests {
   readonly "hooks/list": { readonly params: { readonly cwds?: ReadonlyArray<string> }; readonly result: HooksListResponse }
   readonly "thread/start": { readonly params: ThreadStartParams; readonly result: ThreadStartResponse }
   readonly "thread/resume": { readonly params: ThreadResumeParams; readonly result: ThreadResumeResponse }
+  readonly "thread/fork": { readonly params: ThreadForkParams; readonly result: ThreadForkResponse }
   readonly "thread/unsubscribe": { readonly params: { readonly threadId: string }; readonly result: unknown }
   readonly "turn/start": { readonly params: TurnStartParams; readonly result: TurnStartResponse }
   readonly "turn/steer": { readonly params: TurnSteerParams; readonly result: TurnSteerResponse }

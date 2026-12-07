@@ -377,7 +377,12 @@ export const buildOptions = (
     ...(run.mcp !== undefined
       ? { hooks: { ...hooks, PreToolUse: [...mcpHooks(run.mcp), ...(hooks?.PreToolUse ?? [])] } }
       : hooks !== undefined ? { hooks } : {}),
-    ...(run.resume !== undefined ? { resume: run.resume } : { sessionId }),
+    // A fork is the one resume that takes an id: the copy's.
+    ...(run.resume === undefined
+      ? { sessionId }
+      : run.fork === true
+        ? { resume: run.resume, forkSession: true, sessionId }
+        : { resume: run.resume }),
     ...(model !== undefined && { model }),
     ...(run.effort !== undefined && { effort: toEffortLevel(run.effort) }),
     systemPrompt: {
@@ -1112,14 +1117,18 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
   config: ClaudeAgentOptions,
   run: RunOptions,
 ) {
-  const sessionId = run.resume ?? SessionId.make(SecureRandom.uuidV4Unsafe())
-  yield* Effect.annotateCurrentSpan({ provider, sessionId, resume: run.resume !== undefined })
-  const renamed = Mcp.serverNameProblem(run.mcpServers, "claude")
-  if (renamed !== null) return yield* agentError(renamed)
+  const forked = run.resume !== undefined && run.fork === true
+  // A fork is a new session: the id the CLI is told to give the copy.
+  const sessionId = run.resume !== undefined && !forked ? run.resume : SessionId.make(SecureRandom.uuidV4Unsafe())
+  yield* Effect.annotateCurrentSpan({ provider, sessionId, resume: run.resume !== undefined, fork: forked })
+  const problem = Session.optionsProblem(run) ?? Mcp.serverNameProblem(run.mcpServers, "claude")
+  if (problem !== null) return yield* agentError(problem)
   const transcript = yield* location(run, sessionId, config)
 
   if (run.resume !== undefined && config.checkResume !== false) {
-    const exists = yield* sdk.sessionExists({ sessionId: run.resume, cwd: run.cwd, transcript })
+    // The session resumed (for a fork, the one copied) is what has to exist.
+    const resumedTranscript = forked ? yield* location(run, run.resume, config) : transcript
+    const exists = yield* sdk.sessionExists({ sessionId: run.resume, cwd: run.cwd, transcript: resumedTranscript })
     if (!exists) {
       return yield* SessionNotFound.make({ message: `No Claude Code session ${run.resume} for ${run.cwd}`, sessionId: run.resume })
     }
@@ -1132,7 +1141,7 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
   const runHookEffect: RunHook = Effect.runPromiseWith(Context.omit(Tracer.ParentSpan)(context))
   const query = yield* sdk
     .open(buildOptions(run, config, sessionId, Env.host(), runHookEffect), { wrap })
-    .pipe(Effect.mapError((e) => sessionNotFound(e.message, sessionId) ?? fromSdkError(e)))
+    .pipe(Effect.mapError((e) => sessionNotFound(e.message, run.resume ?? sessionId) ?? fromSdkError(e)))
   const runtime = yield* Session.make({ provider, watchdog: run.watchdog, stallGrace: config.stallGrace })
   const { turns } = runtime
 
@@ -1520,6 +1529,7 @@ export const capabilities = (version: string | null): Capabilities => ({
   steer: true,
   queue: true,
   resume: true,
+  fork: true,
   cost: "reported",
   spendCap: "native",
   resetTimes: true,

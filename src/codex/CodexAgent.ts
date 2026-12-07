@@ -273,7 +273,26 @@ const codexServers = (servers: NonNullable<RunOptions["mcpServers"]>, approve: b
   )
 
 /**
- * Thread overrides shared by `thread/start` and `thread/resume`.
+ * The request that opens a session's thread: `thread/start` for a new one,
+ * `thread/resume` to go on with one, and `thread/fork` (with `fork`) to go on
+ * with a copy of one under a new id. All three take the same overrides.
+ *
+ * @internal
+ */
+export const threadRequest = (
+  options: Pick<RunOptions, "resume" | "fork">,
+  overrides: P.ThreadOverrides,
+):
+  | { readonly method: "thread/start"; readonly params: P.ThreadStartParams }
+  | { readonly method: "thread/resume"; readonly params: P.ThreadResumeParams }
+  | { readonly method: "thread/fork"; readonly params: P.ThreadForkParams } => {
+  if (options.resume === undefined) return { method: "thread/start", params: { ...overrides, ephemeral: false } }
+  const params = { threadId: options.resume, excludeTurns: true, ...overrides }
+  return options.fork === true ? { method: "thread/fork", params } : { method: "thread/resume", params }
+}
+
+/**
+ * Thread overrides shared by `thread/start`, `thread/resume` and `thread/fork`.
  *
  * @internal
  */
@@ -904,8 +923,8 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
   options: RunOptions,
   trustCache: TrustCache,
 ) {
-  const renamed = Mcp.serverNameProblem(options.mcpServers, provider)
-  if (renamed !== null) return yield* agentError(renamed)
+  const invalid = Session.optionsProblem(options) ?? Mcp.serverNameProblem(options.mcpServers, provider)
+  if (invalid !== null) return yield* agentError(invalid)
   const overrides = threadOverrides(options, agentOptions.config, agentOptions.sandbox)
   const pricing = yield* CodexPricing
   const capUsd = options.spendCapUsd
@@ -934,22 +953,24 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
   // A failed open must not leave app-server running until the caller's scope closes.
   const closeOnError = <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.tapError(self, () => conn.close)
 
-  const resumed = options.resume !== undefined
-  const started: P.ThreadStartResponse = resumed
-    ? yield* timed("thread/resume", conn.request("thread/resume", { threadId: options.resume, excludeTurns: true, ...overrides })).pipe(
-        Effect.catchTag("CodexRpcError", (e) =>
-          Effect.fail(
-            isSessionNotFoundError(e)
-              ? SessionNotFound.make({ message: e.message, sessionId: options.resume! })
-              : agentError(`thread/resume failed: ${e.message}`, e),
+  const opening = threadRequest(options, overrides)
+  const resumed = opening.method !== "thread/start"
+  const started: P.ThreadStartResponse =
+    opening.method === "thread/start"
+      ? yield* timed(opening.method, conn.request(opening.method, opening.params)).pipe(
+          Effect.mapError(toAgentError("thread/start failed")),
+          closeOnError,
+        )
+      : yield* timed(opening.method, conn.request(opening.method, opening.params)).pipe(
+          Effect.catchTag("CodexRpcError", (e) =>
+            Effect.fail(
+              isSessionNotFoundError(e)
+                ? SessionNotFound.make({ message: e.message, sessionId: SessionId.make(opening.params.threadId) })
+                : agentError(`${opening.method} failed: ${e.message}`, e),
+            ),
           ),
-        ),
-        closeOnError,
-      )
-    : yield* timed("thread/start", conn.request("thread/start", { ...overrides, ephemeral: false })).pipe(
-        Effect.mapError(toAgentError("thread/start failed")),
-        closeOnError,
-      )
+          closeOnError,
+        )
 
   const threadId = started.thread.id
   yield* Effect.annotateCurrentSpan({ provider, sessionId: threadId, resume: resumed })
@@ -971,7 +992,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
     version,
     model,
     resumed,
-    raw: { method: resumed ? "thread/resume" : "thread/start", result: started },
+    raw: { method: opening.method, result: started },
   })
 
   // ---- the session actor ----
@@ -1591,6 +1612,7 @@ export const make = (options: CodexAgentOptions = {}) =>
         steer: true,
         queue: true,
         resume: true,
+        fork: true,
         cost: "estimated" as const,
         spendCap: "estimated" as const,
         resetTimes: true,

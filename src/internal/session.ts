@@ -28,6 +28,14 @@ export const agentError =
     AgentError.make({ message, provider, ...(cause !== undefined && { cause }) })
 
 /**
+ * Why `open` refuses these options whatever the provider, or null.
+ *
+ * @internal
+ */
+export const optionsProblem = (run: { readonly resume?: unknown; readonly fork?: boolean }): string | null =>
+  run.fork === true && run.resume === undefined ? "fork: there is no session to fork; set resume to the session to copy" : null
+
+/**
  * The `cause` of the `AgentError` from an `open` that failed, before starting
  * anything, because the provider won't run the session's hooks.
  *
