@@ -55,8 +55,7 @@ const sandbox = (): Sandbox => {
 const withAgent = <A, E>(mock: Mock.MockResponses, program: Effect.Effect<A, E, Agent | Scope.Scope>, args: ReadonlyArray<string> = []) =>
   program.pipe(
     Effect.scoped,
-    Effect.provide(CodexAgent.layer().pipe(Layer.provide(CodexAppServer.layer({ args: [...mock.args, ...args] })))),
-    Effect.provide(NodeServices.layer),
+    Effect.provide(CodexAgent.layer().pipe(Layer.provide(CodexAppServer.layer({ args: [...mock.args, ...args] })), Layer.provideMerge(NodeServices.layer))),
   )
 
 const inputOf = (mock: Mock.MockResponses) => JSON.stringify(mock.requests.at(-1)!.input)
@@ -89,7 +88,7 @@ const userHook = (box: Sandbox, mock: Mock.MockResponses, config = "") =>
         const conn = yield* (yield* CodexAppServer.CodexAppServer).connect({ cwd: box.cwd, env: { HOME: box.root, CODEX_HOME: box.home }, args: ["-c", "features.hooks=true"] })
         return yield* conn.request("hooks/list", { cwds: [box.cwd] })
       }),
-    ).pipe(Effect.provide(CodexAppServer.layer({ args: mock.args })), Effect.provide(NodeServices.layer))
+    ).pipe(Effect.provide(CodexAppServer.layer({ args: mock.args }).pipe(Layer.provideMerge(NodeServices.layer))))
     const user = listed.data.flatMap((e) => e.hooks)[0]
     writeFileSync(join(box.home, "config.toml"), `${toml}\n[hooks.state.${JSON.stringify(user.key)}]\ntrusted_hash = ${JSON.stringify(user.currentHash)}\n`)
     return fired
@@ -113,11 +112,11 @@ describe.skipIf(!hasCodex)("hooks on a real app-server", () => {
                 hooks: {
                   beforeTool: (call) => {
                     before.push(call)
-                    return Effect.succeed(Option.some("BEFORE_MARK"))
+                    return Effect.succeedSome("BEFORE_MARK")
                   },
                   afterTool: (call) => {
                     after.push(call)
-                    return Effect.succeed(Option.some("AFTER_MARK"))
+                    return Effect.succeedSome("AFTER_MARK")
                   },
                 },
               }),
@@ -317,9 +316,9 @@ describe.skipIf(!hasCodex)("hooks on a real app-server", () => {
               const conn = yield* (yield* CodexAppServer.CodexAppServer).connect({ cwd: box.cwd, env: { HOME: box.root, CODEX_HOME: box.home }, args: ["-c", "features.hooks=true"] })
               return yield* conn.request("hooks/list", { cwds: [box.cwd] })
             }),
-          ).pipe(Effect.provide(CodexAppServer.layer({ args: mock.args })), Effect.provide(NodeServices.layer))
+          ).pipe(Effect.provide(CodexAppServer.layer({ args: mock.args }).pipe(Layer.provideMerge(NodeServices.layer))))
           const hooks = listed.data.flatMap((e) => e.hooks)
-          expect(hooks.map((h) => h.source).sort()).toEqual(["project", "user", "user"])
+          expect(hooks.map((h) => h.source).toSorted()).toEqual(["project", "user", "user"])
           writeFileSync(join(box.home, "config.toml"), `${base}\n${hooks.map((h) => `[hooks.state.${JSON.stringify(h.key)}]\ntrusted_hash = ${JSON.stringify(h.currentHash)}\n`).join("")}`)
           let ours = 0
           mock.script.push(execCommand("true"))
@@ -356,7 +355,7 @@ describe.skipIf(!hasCodex)("hooks on a real app-server", () => {
                 const conn = yield* (yield* CodexAppServer.CodexAppServer).connect({ cwd: box.cwd, env: { HOME: box.root, CODEX_HOME: box.home }, args: ["-c", "features.hooks=true"] })
                 return yield* conn.request("hooks/list", { cwds: [box.cwd] })
               }),
-            ).pipe(Effect.provide(CodexAppServer.layer({ args: mock.args })), Effect.provide(NodeServices.layer))
+            ).pipe(Effect.provide(CodexAppServer.layer({ args: mock.args }).pipe(Layer.provideMerge(NodeServices.layer))))
             writeFileSync(join(box.home, "config.toml"), `${config}\n${listed.data.flatMap((e) => e.hooks).map((h) => `[hooks.state.${JSON.stringify(h.key)}]\ntrusted_hash = ${JSON.stringify(h.currentHash)}\n`).join("")}`)
           })
         yield* Effect.gen(function* () {
@@ -365,9 +364,9 @@ describe.skipIf(!hasCodex)("hooks on a real app-server", () => {
           const session = () =>
             Effect.gen(function* () {
               mock.script.push(execCommand("true"))
-              const session = yield* agent.open(box.run({ hooks: { beforeTool: () => Effect.sync(() => (ours++, Option.none())) } }))
-              yield* session.turn("go")
-              yield* session.end
+              const opened = yield* agent.open(box.run({ hooks: { beforeTool: () => Effect.sync(() => (ours++, Option.none())) } }))
+              yield* opened.turn("go")
+              yield* opened.end
             })
           // On, so the layer keeps the flags.
           yield* write(toml("a"))
@@ -387,7 +386,7 @@ describe.skipIf(!hasCodex)("hooks on a real app-server", () => {
           yield* session()
           expect(existsSync(fired("a")) && existsSync(fired("b"))).toBe(true)
           expect(ours).toBe(4)
-        }).pipe(Effect.scoped, Effect.provide(CodexAgent.layer().pipe(Layer.provide(CodexAppServer.layer({ args: mock.args })))), Effect.provide(NodeServices.layer))
+        }).pipe(Effect.scoped, Effect.provide(CodexAgent.layer().pipe(Layer.provide(CodexAppServer.layer({ args: mock.args })), Layer.provideMerge(NodeServices.layer))))
       }).pipe(Effect.scoped),
     timeout,
   )
@@ -438,7 +437,7 @@ describe.skipIf(!hasCodex)("hooks on a real app-server", () => {
             const conn = yield* (yield* CodexAppServer.CodexAppServer).connect({ cwd: box.cwd, env, args: ["-c", "features.hooks=true"] })
             return (yield* conn.request("hooks/list", { cwds: [box.cwd] })).data.flatMap((e) => e.hooks)
           }),
-        ).pipe(Effect.provide(CodexAppServer.layer({ args: mock.args })), Effect.provide(NodeServices.layer), Effect.orDie)
+        ).pipe(Effect.provide(CodexAppServer.layer({ args: mock.args }).pipe(Layer.provideMerge(NodeServices.layer))), Effect.orDie)
         const plainTurn = (options: Partial<RunOptions> = {}) =>
           withAgent(
             mock,
@@ -474,7 +473,8 @@ describe.skipIf(!hasCodex)("hooks on a real app-server", () => {
         expect(existsSync(userFired)).toBe(false)
         expect(seenDuring).toMatchObject([[{ enabled: true, trustStatus: "trusted" }]])
         expect(readFileSync(configFile, "utf8")).toBe(config)
-        expect(yield* listUser).toMatchObject([{ enabled: true, trustStatus: "trusted" }])
+        const listed = yield* listUser
+        expect(listed).toMatchObject([{ enabled: true, trustStatus: "trusted" }])
 
         // Nothing in the Codex home carries what the flags said.
         for (const file of readdirSync(box.home, { recursive: true, withFileTypes: true })) {
@@ -538,8 +538,7 @@ describe.skipIf(!hasCodex)("hooks on a real app-server", () => {
           return counts
         }).pipe(
           Effect.scoped,
-          Effect.provide(CodexAgent.layer().pipe(Layer.provide(CodexAppServer.layer({ args: mock.args, record: recording })))),
-          Effect.provide(NodeServices.layer),
+          Effect.provide(CodexAgent.layer().pipe(Layer.provide(CodexAppServer.layer({ args: mock.args, record: recording })), Layer.provideMerge(NodeServices.layer))),
         )
         expect(lines).toEqual([1, 1])
       }).pipe(Effect.scoped),
@@ -572,8 +571,7 @@ describe.skipIf(!hasCodex)("hooks on a detached session", () => {
           yield* session.end
         }).pipe(
           Effect.scoped,
-          Effect.provide(DetachedAgent.layer({ host, provider: "codex", codex: { args: mock.args }, dir: join(box.root, "hosts") })),
-          Effect.provide(NodeServices.layer),
+          Effect.provide(DetachedAgent.layer({ host, provider: "codex", codex: { args: mock.args }, dir: join(box.root, "hosts") }).pipe(Layer.provideMerge(NodeServices.layer))),
         )
         expect(before).toEqual(["call_hosted"])
         expect(inputOf(mock)).toContain("HOSTED_MARK")
@@ -596,8 +594,7 @@ describe.skipIf(!hasCodex)("hooks on a detached session", () => {
           yield* session.end
         }).pipe(
           Effect.scoped,
-          Effect.provide(DetachedAgent.layer({ host, provider: "codex", codex: { args: mock.args }, dir: join(box.root, "hosts") })),
-          Effect.provide(NodeServices.layer),
+          Effect.provide(DetachedAgent.layer({ host, provider: "codex", codex: { args: mock.args }, dir: join(box.root, "hosts") }).pipe(Layer.provideMerge(NodeServices.layer))),
         )
         expect(existsSync(box.marker)).toBe(false)
         expect(inputOf(mock)).toContain("PAUSED_MARK")
@@ -625,8 +622,7 @@ describe.skipIf(!hasCodex)("hooks on a detached session", () => {
           yield* session.end
         }).pipe(
           Effect.scoped,
-          Effect.provide(DetachedAgent.layer({ host, provider: "codex", codex: { args: mock.args, config: { "features.hooks": false } }, dir: join(box.root, "hosts"), onScopeClose: "detach" })),
-          Effect.provide(NodeServices.layer),
+          Effect.provide(DetachedAgent.layer({ host, provider: "codex", codex: { args: mock.args, config: { "features.hooks": false } }, dir: join(box.root, "hosts"), onScopeClose: "detach" }).pipe(Layer.provideMerge(NodeServices.layer))),
         )
         expect(existsSync(box.marker)).toBe(true)
       }).pipe(Effect.scoped),
@@ -659,8 +655,7 @@ describe.skipIf(!hasCodex)("hooks on a detached session", () => {
           yield* session.end
         }).pipe(
           Effect.scoped,
-          Effect.provide(DetachedAgent.layer({ host, provider: "codex", codex: { codexPath, args: mock.args }, dir: join(box.root, "hosts"), onScopeClose: "detach" })),
-          Effect.provide(NodeServices.layer),
+          Effect.provide(DetachedAgent.layer({ host, provider: "codex", codex: { codexPath, args: mock.args }, dir: join(box.root, "hosts"), onScopeClose: "detach" }).pipe(Layer.provideMerge(NodeServices.layer))),
         )
         expect(existsSync(box.marker)).toBe(true)
       }).pipe(Effect.scoped),
@@ -668,16 +663,16 @@ describe.skipIf(!hasCodex)("hooks on a detached session", () => {
   )
 })
 
+const oneTurnIn = (box: Sandbox) =>
+  Effect.gen(function* () {
+    const session = yield* (yield* Agent).open(box.run({ model: "gpt-5.5" }))
+    yield* session.turn("go")
+    yield* session.end
+  })
+
+const patchFor = (path: string) => `*** Begin Patch\n*** Add File: ${path}\n+x\n*** End Patch\n`
+
 describe.skipIf(!hasCodex)("disable on a real app-server", () => {
-  const turnIn = (box: Sandbox) =>
-    Effect.gen(function* () {
-      const session = yield* (yield* Agent).open(box.run({ model: "gpt-5.5" }))
-      yield* session.turn("go")
-      yield* session.end
-    })
-
-  const patchFor = (path: string) => `*** Begin Patch\n*** Add File: ${path}\n+x\n*** End Patch\n`
-
   it.live(
     "a tool with no switch is refused when called, and others still run",
     () =>
@@ -716,13 +711,13 @@ describe.skipIf(!hasCodex)("disable on a real app-server", () => {
             yield* session.turn("go")
           }).pipe(Effect.scoped, Effect.provide(layerWith(config)), Effect.flip)
           mock.script.length = 0
-          expect(failed.message, JSON.stringify(config)).toContain("cannot install hooks")
-          expect(existsSync(box.marker), JSON.stringify(config)).toBe(false)
+          expect(failed.message, `with ${JSON.stringify(config)}`).toContain("cannot install hooks")
+          expect(existsSync(box.marker), `with ${JSON.stringify(config)}`).toBe(false)
         }
         // A session that needs no hooks is none of its business.
         const box = sandbox()
         mock.script.push(execCommand(`echo x > ${box.marker}`))
-        yield* turnIn(box).pipe(Effect.scoped, Effect.provide(layerWith({ "features.hooks": false })))
+        yield* oneTurnIn(box).pipe(Effect.scoped, Effect.provide(layerWith({ "features.hooks": false })))
         expect(existsSync(box.marker)).toBe(true)
       }).pipe(Effect.scoped),
     timeout,
@@ -748,7 +743,7 @@ describe.skipIf(!hasCodex)("disable on a real app-server", () => {
               yield* session.end
             }),
           )
-          expect(existsSync(box.marker), project).toBe(false)
+          expect(existsSync(box.marker), `with ${project}`).toBe(false)
         }
       }).pipe(Effect.scoped),
     timeout,
@@ -817,7 +812,7 @@ describe.skipIf(!hasCodex)("disable on a real app-server", () => {
             }),
             flags,
           )
-          expect(agentTools(mock).length, generation).toBeGreaterThan(0)
+          expect(agentTools(mock).length, `for ${generation}`).toBeGreaterThan(0)
           mock.script.push(Mock.functionCall("spawn_agent", { message: "x", task_name: "t" }, { namespace }))
           yield* withAgent(
             mock,
@@ -829,7 +824,7 @@ describe.skipIf(!hasCodex)("disable on a real app-server", () => {
             flags,
           )
           expect(agentTools(mock).length, `${generation}: the switches don't reach a resumed thread`).toBeGreaterThan(0)
-          expect(inputOf(mock), generation).toContain("disabled for this session")
+          expect(inputOf(mock), `for ${generation}`).toContain("disabled for this session")
         }
       }).pipe(Effect.scoped),
     timeout,
@@ -866,6 +861,53 @@ describe.skipIf(!hasCodex)("disable on a real app-server", () => {
   )
 })
 
+/** The flags for a model whose catalog entry selects these tools, as the gpt-6 family's do with `send_user_message_async`. */
+const catalog = (box: Sandbox, tools: ReadonlyArray<string> = ["send_user_message_async"]) => {
+  const path = join(box.root, "catalog.json")
+  writeFileSync(
+    path,
+    JSON.stringify({
+      models: [
+        {
+          slug: "asks",
+          display_name: "asks",
+          supported_reasoning_levels: [],
+          shell_type: "default",
+          visibility: "list",
+          supported_in_api: true,
+          priority: 1,
+          support_verbosity: false,
+          truncation_policy: { mode: "bytes", limit: 10000 },
+          base_instructions: "You are a test.",
+          use_responses_lite: true,
+          experimental_supported_tools: tools,
+        },
+      ],
+    }),
+  )
+  return ["-c", `model_catalog_json=${JSON.stringify(path)}`]
+}
+
+/** One turn, and the text the session reported as the agent's. */
+const turnIn = (session: AgentSession) =>
+  Effect.gen(function* () {
+    const text: Array<string> = []
+    const events = yield* session.subscribe
+    yield* events.pipe(
+      Stream.runForEach((e) => Effect.sync(() => (e._tag === "Text" ? void text.push(e.text) : undefined))),
+      Effect.ignore,
+      Effect.forkScoped,
+    )
+    yield* session.turn("go")
+    yield* session.end
+    return text
+  })
+
+const opened = (options: Partial<RunOptions>, box: Sandbox) =>
+  Effect.gen(function* () {
+    return yield* (yield* Agent).open(box.run({ model: "asks", ...options }))
+  })
+
 describe.skipIf(!hasCodex)("disable.askUser on a real app-server", () => {
   const question = "Which colour?"
   const ask = Mock.functionCall("request_user_input_async", { questions: [{ title: question, options: ["red", "blue"] }] }, { namespace: "functions" })
@@ -873,53 +915,6 @@ describe.skipIf(!hasCodex)("disable.askUser on a real app-server", () => {
   const askTool = "functions/request_user_input_async"
   const tellTool = "functions/send_message_to_user_async"
   const tellOn = ["-c", "features.send_message_to_user_async=true"]
-
-  /** The flags for a model whose catalog entry selects these tools, as the gpt-6 family's do with `send_user_message_async`. */
-  const catalog = (box: Sandbox, tools: ReadonlyArray<string> = ["send_user_message_async"]) => {
-    const path = join(box.root, "catalog.json")
-    writeFileSync(
-      path,
-      JSON.stringify({
-        models: [
-          {
-            slug: "asks",
-            display_name: "asks",
-            supported_reasoning_levels: [],
-            shell_type: "default",
-            visibility: "list",
-            supported_in_api: true,
-            priority: 1,
-            support_verbosity: false,
-            truncation_policy: { mode: "bytes", limit: 10000 },
-            base_instructions: "You are a test.",
-            use_responses_lite: true,
-            experimental_supported_tools: tools,
-          },
-        ],
-      }),
-    )
-    return ["-c", `model_catalog_json=${JSON.stringify(path)}`]
-  }
-
-  /** One turn, and the text the session reported as the agent's. */
-  const turnIn = (session: AgentSession) =>
-    Effect.gen(function* () {
-      const text: Array<string> = []
-      const events = yield* session.subscribe
-      yield* events.pipe(
-        Stream.runForEach((e) => Effect.sync(() => (e._tag === "Text" ? void text.push(e.text) : undefined))),
-        Effect.ignore,
-        Effect.forkScoped,
-      )
-      yield* session.turn("go")
-      yield* session.end
-      return text
-    })
-
-  const opened = (options: Partial<RunOptions>, box: Sandbox) =>
-    Effect.gen(function* () {
-      return yield* (yield* Agent).open(box.run({ model: "asks", ...options }))
-    })
 
   it.live(
     "control: without it the call is accepted, and the question reaches Text as if the agent had said it",
@@ -988,8 +983,7 @@ describe.skipIf(!hasCodex)("disable.askUser on a real app-server", () => {
         mock.script.push(ask)
         const text = yield* Effect.flatMap(opened({ disable: { askUser: true } }, box), turnIn).pipe(
           Effect.scoped,
-          Effect.provide(DetachedAgent.layer({ host, provider: "codex", codex: { args: [...mock.args, ...catalog(box)] }, dir: join(box.root, "hosts") })),
-          Effect.provide(NodeServices.layer),
+          Effect.provide(DetachedAgent.layer({ host, provider: "codex", codex: { args: [...mock.args, ...catalog(box)] }, dir: join(box.root, "hosts") }).pipe(Layer.provideMerge(NodeServices.layer))),
         )
         expect(mock.requests[0].tools).toContain(askTool)
         expect(Mock.toolOutputs(mock).join()).toContain("disabled for this session")
@@ -1011,8 +1005,7 @@ describe.skipIf(!hasCodex)("disable.askUser on a real app-server", () => {
           turnIn,
         ).pipe(
           Effect.scoped,
-          Effect.provide(DetachedAgent.layer({ host, provider: "codex", codex: { args: [...mock.args, ...catalog(box)] }, dir: join(box.root, "hosts") })),
-          Effect.provide(NodeServices.layer),
+          Effect.provide(DetachedAgent.layer({ host, provider: "codex", codex: { args: [...mock.args, ...catalog(box)] }, dir: join(box.root, "hosts") }).pipe(Layer.provideMerge(NodeServices.layer))),
         )
         expect(Mock.toolOutputs(mock).join()).toContain("disabled for this session")
         expect(seen).toEqual(["request_user_input_async"])

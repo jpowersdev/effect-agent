@@ -40,7 +40,7 @@ const waitFor = <A extends AgentEvent>(events: Array<AgentEvent>, pred: (e: Agen
   Effect.gen(function* () {
     for (let i = 0; i < 200; i++) {
       const hit = events.find(pred)
-      if (hit) return hit
+      if (hit !== undefined) return hit
       yield* Effect.sleep(Duration.millis(10))
     }
     return yield* Effect.die(new Error("timed out waiting for event"))
@@ -71,7 +71,8 @@ describe("CodexAgent over replays", () => {
       expect(events.some(is("LimitsUpdated"))).toBe(true)
       // every event keeps its frame
       expect(events.every((e) => e.raw !== undefined)).toBe(true)
-      expect(yield* session.send("again").pipe(Effect.flip)).toMatchObject({ _tag: "SessionClosed" })
+      const sendError = yield* session.send("again").pipe(Effect.flip)
+      expect(sendError).toMatchObject({ _tag: "SessionClosed" })
     }).pipe(Effect.provide(agent("simple"))),
   )
 
@@ -169,7 +170,8 @@ describe("CodexAgent over replays", () => {
   it.live("estimated spend cap interrupts the turn", () =>
     Effect.gen(function* () {
       const a = yield* Agent
-      expect(yield* a.capabilities).toMatchObject({ cost: "estimated", spendCap: "estimated" })
+      const capabilities = yield* a.capabilities
+      expect(capabilities).toMatchObject({ cost: "estimated", spendCap: "estimated" })
       const session = yield* a.open({ ...base, spendCapUsd: 0.01 })
       const { events } = yield* collect(session)
       const failure = yield* session.turn("Run two sleeps ...").pipe(Effect.flip)
@@ -179,7 +181,8 @@ describe("CodexAgent over replays", () => {
       expect(ended.cost!.usd).toBeGreaterThanOrEqual(0.01)
       expect(ended.outcome).toBe(failure)
       // over the cap: no more turns
-      expect(yield* session.turn("again").pipe(Effect.flip)).toMatchObject({ _tag: "SpendCapReached" })
+      const turnError = yield* session.turn("again").pipe(Effect.flip)
+      expect(turnError).toMatchObject({ _tag: "SpendCapReached" })
     }).pipe(Effect.provide(priced("spend-cap", { "*": { input: 1000, output: 1000 } }))),
   )
 
@@ -212,29 +215,33 @@ describe("CodexAgent over replays", () => {
       expect(events.find(is("TurnEnded"))?.outcome).toBe(failure)
       const streamExit = yield* Fiber.await(fiber)
       expect(Exit.isFailure(streamExit)).toBe(true)
-      expect(yield* session.send("again").pipe(Effect.flip)).toMatchObject({ _tag: "SessionClosed" })
-      expect(yield* session.interrupt.pipe(Effect.flip)).toMatchObject({ _tag: "SessionClosed" })
+      const sendError = yield* session.send("again").pipe(Effect.flip)
+      expect(sendError).toMatchObject({ _tag: "SessionClosed" })
+      const interruptError = yield* session.interrupt.pipe(Effect.flip)
+      expect(interruptError).toMatchObject({ _tag: "SessionClosed" })
     }).pipe(Effect.provide(agent("process-killed"))),
   )
 
   it.live("session pid is none under replay", () =>
     Effect.gen(function* () {
       const session = yield* (yield* Agent).open(base)
-      expect(yield* session.pid).toEqual(Option.none())
+      const pid = yield* session.pid
+      expect(pid).toEqual(Option.none())
     }).pipe(Effect.provide(agent("simple"))),
   )
 
   it.live("hooks and refused tools open on a replay, which runs no commands", () =>
     Effect.gen(function* () {
       const session = yield* (yield* Agent).open({ ...base, hooks: { beforeTool: () => Effect.succeedNone }, disable: { askUser: true, subagents: true, tools: ["apply_patch"] } })
-      expect(yield* session.pid).toEqual(Option.none())
+      const pid = yield* session.pid
+      expect(pid).toEqual(Option.none())
     }).pipe(Effect.provide(agent("simple"))),
   )
 
   it.live("status: signed in, with limit windows and plan", () =>
     Effect.gen(function* () {
       const status = yield* (yield* Agent).status()
-      Schema.encodeUnknownSync(AccountStatus)(status)
+      yield* Schema.encodeUnknownEffect(AccountStatus)(status)
       expect(status).toMatchObject({ provider: "codex", usable: true, reason: null, plan: "pro" })
       expect(status.windows).toEqual([
         { window: "weekly", label: "primary", usedPercent: 20, resetsAt: DateTime.makeUnsafe(1793803680_000), model: Option.none() },
@@ -253,7 +260,7 @@ describe("CodexAgent over replays", () => {
     Effect.gen(function* () {
       const id = SessionId.make("01a1896b-e054-7371-b868-b778fad6ea05")
       const events = yield* (yield* Agent).history(id, { cwd: base.cwd })
-      for (const e of events) Schema.encodeUnknownSync(AgentEvent)(e)
+      for (const e of events) yield* Schema.encodeUnknownEffect(AgentEvent)(e)
       expect(events.map((e) => e._tag)).toEqual([
         "TurnStarted", "UserMessage", "Text", "ToolCall", "ToolResult", "Text", "TurnEnded",
         "TurnStarted", "UserMessage", "Text", "TurnEnded",
@@ -306,9 +313,12 @@ describe("CodexAgent over replays", () => {
       expect(failure).toMatchObject({ _tag: "Stalled", inTool: true })
       expect(events.filter(is("TurnEnded")).map((e) => e.outcome)).toEqual([failure])
       // like a process death afterwards
-      expect(Exit.isFailure(yield* Fiber.await(fiber))).toBe(true)
-      expect(yield* session.send("again").pipe(Effect.flip)).toMatchObject({ _tag: "SessionClosed", message: expect.stringMatching(/gone/) })
-      expect(yield* session.interrupt.pipe(Effect.flip)).toMatchObject({ _tag: "SessionClosed" })
+      const fiberResult = yield* Fiber.await(fiber)
+      expect(Exit.isFailure(fiberResult)).toBe(true)
+      const sendError = yield* session.send("again").pipe(Effect.flip)
+      expect(sendError).toMatchObject({ _tag: "SessionClosed", message: expect.stringMatching(/gone/) })
+      const interruptError = yield* session.interrupt.pipe(Effect.flip)
+      expect(interruptError).toMatchObject({ _tag: "SessionClosed" })
     }).pipe(Effect.provide(agent("stall-killed", { stallGrace: "100 millis" }))),
   )
 

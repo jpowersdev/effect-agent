@@ -9,7 +9,7 @@ import { afterAll, describe, expect, it } from "@effect/vitest"
 import { Cause, DateTime, Duration, Effect, Exit, Fiber, Layer, Option, Stream } from "effect"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
-import { Agent, ConnectionLost, MessageId, SessionClosed, SessionId, SessionNotFound, type TurnId, UsageLimited } from "../src/index.ts"
+import { Agent, type AgentSession, ConnectionLost, MessageId, SessionClosed, SessionId, SessionNotFound, UsageLimited } from "../src/index.ts"
 import { AgentHosts, EventsTrimmed, HostSpec, DetachedAgent } from "../src/host/index.ts"
 import { host } from "./support/hostCommand.ts"
 import { liveHosts, tmpRoot } from "./support/node.ts"
@@ -40,14 +40,17 @@ const providers = [
   { name: "codex", cwd: "/tmp/effect-agent-live/codex/work", simple: "simple", usageLimit: "usage-limit", interrupt: "interrupt" },
 ] as const
 
+/** Whether a session is one a detached host runs: `Agent.open` doesn't say so in its type. */
+const isDetached = (session: AgentSession): session is DetachedAgent.DetachedSession => "hostPid" in session
+
 const failureOf = <A, E>(exit: Exit.Exit<A, E>) =>
-  Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined
+  Exit.isFailure(exit) ? exit.cause.pipe(Cause.findErrorOption, Option.getOrUndefined) : undefined
 
 const waitUntil = (cond: () => boolean, what: string, timeout = Duration.seconds(10)) =>
   Effect.gen(function* () {
     const deadline = Date.now() + Duration.toMillis(timeout)
     while (Date.now() < deadline) {
-      if (cond()) return
+      if (cond()) return undefined
       yield* Effect.sleep(Duration.millis(20))
     }
     return yield* Effect.die(new Error(`timed out waiting for ${what}`))
@@ -91,7 +94,8 @@ for (const p of providers) {
               const session = yield* (yield* AgentHosts).attach(sessionId)
               const result = yield* session.awaitMessage(messageId)
               expect(result).toMatchObject({ _tag: "Succeeded", turnId })
-              const unknown = failureOf(yield* session.awaitMessage(MessageId.make("not-sent-here")).pipe(Effect.exit))
+              const awaitMessageExit = yield* session.awaitMessage(MessageId.make("not-sent-here")).pipe(Effect.exit)
+              const unknown = failureOf(awaitMessageExit)
               expect(unknown).toMatchObject({ _tag: "AgentError", message: expect.stringMatching(/not sent through this host/) })
               yield* session.end
             }),
@@ -147,7 +151,8 @@ for (const p of providers) {
           yield* Effect.scoped(
             Effect.gen(function* () {
               const session = yield* (yield* AgentHosts).attach(sessionId)
-              const failure = failureOf(yield* session.awaitTurn(turnId).pipe(Effect.exit))
+              const awaitTurnExit = yield* session.awaitTurn(turnId).pipe(Effect.exit)
+              const failure = failureOf(awaitTurnExit)
               expect(failure).toBeInstanceOf(UsageLimited)
               if (!(failure instanceof UsageLimited)) return
               expect(failure.resetsAt === null || DateTime.isDateTime(failure.resetsAt)).toBe(true)
@@ -169,14 +174,18 @@ for (const p of providers) {
               started.add(session.hostPid)
               const events = yield* session.subscribe
               const inFlight = yield* session.turn("sleep for a long time").pipe(Effect.exit, Effect.forkDetach)
-              const call = Option.getOrThrow(yield* events.pipe(Stream.filter((e) => e._tag === "ToolCall"), Stream.runHead))
+              const firstCall = yield* events.pipe(Stream.filter((e) => e._tag === "ToolCall"), Stream.runHead)
+              const call = Option.getOrThrow(firstCall)
               const turnId = call._tag === "ToolCall" ? call.turnId : null
               expect(turnId).not.toBeNull()
+              if (turnId === null) throw new Error("the tool call has no turn")
               yield* session.detach
-              const failure = failureOf(yield* Fiber.join(inFlight))
+              const inFlightResult = yield* Fiber.join(inFlight)
+              const failure = failureOf(inFlightResult)
               expect(failure).toBeInstanceOf(SessionClosed)
-              expect(failureOf(yield* session.send("after detach").pipe(Effect.exit))).toBeInstanceOf(SessionClosed)
-              return { sessionId: session.sessionId, hostPid: session.hostPid, turnId: turnId as TurnId }
+              const sendExit = yield* session.send("after detach").pipe(Effect.exit)
+              expect(failureOf(sendExit)).toBeInstanceOf(SessionClosed)
+              return { sessionId: session.sessionId, hostPid: session.hostPid, turnId }
             }),
           ).pipe(Effect.provide(layer(p.interrupt)))
           expect(isAlive(opened.hostPid)).toBe(true)
@@ -187,7 +196,8 @@ for (const p of providers) {
               const waiting = yield* session.awaitTurn(opened.turnId).pipe(Effect.exit, Effect.forkChild)
               yield* Effect.sleep(Duration.millis(100))
               yield* session.interrupt
-              expect(failureOf(yield* Fiber.join(waiting))).toMatchObject({ _tag: "Interrupted" })
+              const waitingResult = yield* Fiber.join(waiting)
+              expect(failureOf(waitingResult)).toMatchObject({ _tag: "Interrupted" })
               const next = yield* session.turn("Reply with just the word: pong")
               expect(next.finalText.length).toBeGreaterThan(0)
             }),
@@ -206,7 +216,8 @@ for (const p of providers) {
           yield* session.turn("Reply with just the word: pong")
           const info = yield* session.info
           expect(info.oldestSeq).toBe(info.lastSeq - 2)
-          const failure = failureOf(yield* session.subscribeFrom(0).pipe(Stream.runCollect, Effect.exit))
+          const subscribeFromExit = yield* session.subscribeFrom(0).pipe(Stream.runCollect, Effect.exit)
+          const failure = failureOf(subscribeFromExit)
           expect(failure).toBeInstanceOf(EventsTrimmed)
           expect(failure).toMatchObject({ requested: 0, oldest: info.oldestSeq })
           const kept = yield* session.subscribeFrom(info.oldestSeq).pipe(Stream.take(3), Stream.runCollect)
@@ -223,9 +234,9 @@ for (const p of providers) {
           const stopped = yield* Effect.scoped(
             Effect.gen(function* () {
               const session = yield* (yield* Agent).open({ cwd: p.cwd })
-              const detached = session as DetachedAgent.DetachedSession
-              started.add(detached.hostPid)
-              return { sessionId: session.sessionId, hostPid: detached.hostPid }
+              if (!isDetached(session)) throw new Error("not a detached session")
+              started.add(session.hostPid)
+              return { sessionId: session.sessionId, hostPid: session.hostPid }
             }),
           ).pipe(Effect.provide(layer(p.simple)))
           expect(isAlive(stopped.hostPid)).toBe(false)
@@ -295,13 +306,18 @@ for (const p of providers) {
           process.kill(session.hostPid, "SIGKILL")
           yield* waitUntil(() => !isAlive(session.hostPid), "the host to die")
 
-          expect(failureOf(yield* session.send("hello?").pipe(Effect.exit))).toBeInstanceOf(ConnectionLost)
-          expect(failureOf(yield* session.turn("hello?").pipe(Effect.exit))).toBeInstanceOf(ConnectionLost)
-          expect(failureOf(yield* session.lastSeq.pipe(Effect.exit))).toBeInstanceOf(ConnectionLost)
-          expect(failureOf(yield* Fiber.join(events).pipe(Effect.flatten, Effect.exit))).toBeInstanceOf(ConnectionLost)
+          const sendExit = yield* session.send("hello?").pipe(Effect.exit)
+          expect(failureOf(sendExit)).toBeInstanceOf(ConnectionLost)
+          const turnExit = yield* session.turn("hello?").pipe(Effect.exit)
+          expect(failureOf(turnExit)).toBeInstanceOf(ConnectionLost)
+          const lastSeqExit = yield* session.lastSeq.pipe(Effect.exit)
+          expect(failureOf(lastSeqExit)).toBeInstanceOf(ConnectionLost)
+          const eventsExit = yield* Fiber.join(events).pipe(Effect.flatten, Effect.exit)
+          expect(failureOf(eventsExit)).toBeInstanceOf(ConnectionLost)
 
           // Its files were left behind; attach notices the dead pid and removes them.
-          const failure = failureOf(yield* hosts.attach(session.sessionId).pipe(Effect.exit))
+          const attachExit = yield* hosts.attach(session.sessionId).pipe(Effect.exit)
+          const failure = failureOf(attachExit)
           expect(failure).toBeInstanceOf(SessionNotFound)
           expect(hostFilesGone(session.sessionId)).toBe(true)
         }).pipe(Effect.scoped, Effect.provide(layer(p.simple))),
@@ -318,10 +334,13 @@ for (const p of providers) {
           yield* session.end
           // The host lingers briefly, then exits: the connection drops for good.
           yield* waitUntil(() => !isAlive(session.hostPid), "the host to exit")
-          expect(failureOf(yield* session.send("hello?").pipe(Effect.exit))).toBeInstanceOf(SessionClosed)
-          expect(failureOf(yield* session.interrupt.pipe(Effect.exit))).toBeInstanceOf(SessionClosed)
+          const sendExit = yield* session.send("hello?").pipe(Effect.exit)
+          expect(failureOf(sendExit)).toBeInstanceOf(SessionClosed)
+          const interruptExit = yield* session.interrupt.pipe(Effect.exit)
+          expect(failureOf(interruptExit)).toBeInstanceOf(SessionClosed)
           // It ended cleanly, so ending it again reports that.
-          expect(yield* session.end.pipe(Effect.exit)).toEqual(Exit.void)
+          const endExit = yield* session.end.pipe(Effect.exit)
+          expect(endExit).toEqual(Exit.void)
         }).pipe(Effect.scoped, Effect.provide(layer(p.simple, { onScopeClose: "detach", linger: "200 millis" }))),
       timeout,
     )
@@ -360,10 +379,10 @@ describe("host: attach", () => {
   it.live("an unknown session id is SessionNotFound", () =>
     Effect.gen(function* () {
       const id = SessionId.make("00000000-0000-4000-8000-000000000000")
-      const failure = failureOf(yield* (yield* AgentHosts).attach(id).pipe(Effect.scoped, Effect.exit))
+      const attachExit = yield* (yield* AgentHosts).attach(id).pipe(Effect.scoped, Effect.exit)
+      const failure = failureOf(attachExit)
       expect(failure).toBeInstanceOf(SessionNotFound)
       expect(failure).toMatchObject({ sessionId: id })
-    }).pipe(Effect.provide(DetachedAgent.layer({ host, provider: "codex", replay: fixture("codex", "simple"), dir })),
-      Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.provide(DetachedAgent.layer({ host, provider: "codex", replay: fixture("codex", "simple"), dir }).pipe(Layer.provideMerge(NodeServices.layer)))),
   )
 })

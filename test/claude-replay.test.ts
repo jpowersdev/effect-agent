@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { ClaudeAgent, ClaudeReplay } from "../src/claude/index.ts"
 import { AccountStatus, Agent, AgentEvent, type AgentSession, SessionId } from "../src/index.ts"
+import { at } from "./support/fixture.ts"
 
 const fixture = (name: string) => join(import.meta.dirname, "fixtures", "claude", `${name}.jsonl`)
 const replay = (name: string, options?: ClaudeReplay.ReplayOptions) =>
@@ -44,7 +45,13 @@ const visible = (events: ReadonlyArray<AgentEvent>) =>
   events.filter((e) => !["Other", "Heartbeat", "LimitsUpdated"].includes(e._tag)).map((e) => e._tag)
 
 const failureOf = <A, E>(exit: Exit.Exit<A, E>) =>
-  Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined
+  Exit.isFailure(exit) ? exit.cause.pipe(Cause.findErrorOption, Option.getOrUndefined) : undefined
+
+const recordedHistory = (name: string) => {
+  const line = ClaudeReplay.parse(readFileSync(fixture(name), "utf8")).find((l) => l.dir === "history" && l.history !== null)
+  if (line?.dir !== "history") throw new Error(`no history in ${name}`)
+  return { sessionId: SessionId.make(line.sessionId), cwd: line.cwd }
+}
 
 describe("ClaudeAgent over recordings", () => {
   it.effect("hooks run in the session's context, but not under the span of the long-finished open", () =>
@@ -99,11 +106,11 @@ describe("ClaudeAgent over recordings", () => {
       const context = (event: string) =>
         observed
           .filter((h) => h.event === event)
-          .map((h) => (h.outputs[0] as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext ?? null)
+          .map((h) => at(h.outputs[0], "hookSpecificOutput", "additionalContext") ?? null)
       expect(context("PreToolUse")).toEqual(["replayed: secret"])
       expect(context("PostToolUse")).toEqual(["replayed: checked"])
       expect(context("Stop")).toEqual(["replayed: keep going", null])
-      expect(observed.map((h) => (h.input as { session_id?: string }).session_id)).toEqual(Array(4).fill(session.sessionId))
+      expect(observed.map((h) => at(h.input, "session_id"))).toEqual(Array(4).fill(session.sessionId))
     }).pipe(Effect.scoped, Effect.provide(replay("hooks", { onHook: (h) => void observed.push(h) }))),
   )
 
@@ -128,7 +135,7 @@ describe("ClaudeAgent over recordings", () => {
       expect(visible(events)).toEqual(["SessionStarted", "TurnStarted", "MessageLanded", "Text", "TurnEnded"])
       const started = events[0]
       expect(started).toMatchObject({ _tag: "SessionStarted", sessionId: session.sessionId, version: "2.1.312", model: "claude-haiku-5-5", resumed: false })
-      expect((started.raw as { session_id: string }).session_id).toBe(session.sessionId)
+      expect(at(started.raw, "session_id")).toBe(session.sessionId)
       const ended = events.find((e) => e._tag === "TurnEnded")!
       expect(ended).toMatchObject({ turnId: done.turnId, cost: { source: "reported" } })
       expect(ended._tag === "TurnEnded" && ended.usage!.inputTokens).toBeGreaterThan(0)
@@ -187,7 +194,8 @@ describe("ClaudeAgent over recordings", () => {
       const first = yield* session.turn("sleep").pipe(Effect.exit, Effect.forkScoped)
       yield* waitFor(events, (e) => e._tag === "ToolCall")
       yield* session.interrupt
-      expect(failureOf(yield* Fiber.join(first))?._tag).toBe("Interrupted")
+      const firstResult = yield* Fiber.join(first)
+      expect(failureOf(firstResult)?._tag).toBe("Interrupted")
       const again = yield* session.turn("ok")
       expect(again.finalText.toLowerCase()).toContain("ok")
       const ends = events.filter((e) => e._tag === "TurnEnded")
@@ -198,7 +206,8 @@ describe("ClaudeAgent over recordings", () => {
   it.effect("spend cap", () =>
     Effect.gen(function* () {
       const session = yield* (yield* Agent).open({ cwd, spendCapUsd: 0.0001 })
-      const error = failureOf(yield* session.turn("hi").pipe(Effect.exit))
+      const turnExit = yield* session.turn("hi").pipe(Effect.exit)
+      const error = failureOf(turnExit)
       expect(error).toMatchObject({ _tag: "SpendCapReached", capUsd: 0.0001, estimated: false })
       expect(error?._tag === "SpendCapReached" && error.spentUsd).toBeGreaterThan(0.0001)
     }).pipe(Effect.provide(replay("spend-cap"))),
@@ -227,7 +236,8 @@ describe("ClaudeAgent over recordings", () => {
   it.effect("resume of an unknown session fails the precheck without spawning", () =>
     Effect.gen(function* () {
       const id = SessionId.make("22222222-2222-4222-8222-222222222222")
-      const error = failureOf(yield* (yield* Agent).open({ cwd, resume: id }).pipe(Effect.exit))
+      const openExit = yield* (yield* Agent).open({ cwd, resume: id }).pipe(Effect.exit)
+      const error = failureOf(openExit)
       expect(error).toMatchObject({ _tag: "SessionNotFound", sessionId: id })
     }).pipe(Effect.provide(replay("simple-turn"))),
   )
@@ -235,7 +245,8 @@ describe("ClaudeAgent over recordings", () => {
   it.effect("resume the CLI does not know fails open with SessionNotFound", () =>
     Effect.gen(function* () {
       const id = SessionId.make("33333333-3333-4333-8333-333333333333")
-      const error = failureOf(yield* (yield* Agent).open({ cwd, resume: id }).pipe(Effect.exit))
+      const openExit = yield* (yield* Agent).open({ cwd, resume: id }).pipe(Effect.exit)
+      const error = failureOf(openExit)
       expect(error).toMatchObject({ _tag: "SessionNotFound", sessionId: id })
       expect(error?.message).toContain(`No conversation found with session ID: ${id}`)
     }).pipe(Effect.provide(replay("resume-missing", { knownSessions: "all" }))),
@@ -245,14 +256,19 @@ describe("ClaudeAgent over recordings", () => {
     Effect.gen(function* () {
       const session = yield* (yield* Agent).open({ cwd })
       const { events, fiber } = yield* collect(session)
-      const error = failureOf(yield* session.turn("sleep").pipe(Effect.exit))
+      const turnExit = yield* session.turn("sleep").pipe(Effect.exit)
+      const error = failureOf(turnExit)
       expect(error).toMatchObject({ _tag: "ProcessKilled", signal: "SIGKILL", exitCode: null })
-      expect(failureOf(yield* session.send("hello?").pipe(Effect.exit))?._tag).toBe("SessionClosed")
-      expect(failureOf(yield* session.interrupt.pipe(Effect.exit))?._tag).toBe("SessionClosed")
-      expect(failureOf(yield* Fiber.join(fiber).pipe(Effect.exit))?._tag).toBe("AgentError")
+      const sendExit = yield* session.send("hello?").pipe(Effect.exit)
+      expect(failureOf(sendExit)?._tag).toBe("SessionClosed")
+      const interruptExit = yield* session.interrupt.pipe(Effect.exit)
+      expect(failureOf(interruptExit)?._tag).toBe("SessionClosed")
+      const fiberExit = yield* Fiber.join(fiber).pipe(Effect.exit)
+      expect(failureOf(fiberExit)?._tag).toBe("AgentError")
       expect(events.at(-1)).toMatchObject({ _tag: "TurnEnded", outcome: { _tag: "ProcessKilled" } })
       // A late subscriber sees the failure immediately.
-      expect(failureOf(yield* Stream.runDrain(session.events).pipe(Effect.exit))?._tag).toBe("AgentError")
+      const eventsExit = yield* Stream.runDrain(session.events).pipe(Effect.exit)
+      expect(failureOf(eventsExit)?._tag).toBe("AgentError")
     }).pipe(Effect.provide(replay("process-killed"))),
   )
 
@@ -260,7 +276,8 @@ describe("ClaudeAgent over recordings", () => {
     Effect.gen(function* () {
       const session = yield* (yield* Agent).open({ cwd })
       const { events } = yield* collect(session)
-      const error = failureOf(yield* session.turn("hello").pipe(Effect.exit))
+      const turnExit = yield* session.turn("hello").pipe(Effect.exit)
+      const error = failureOf(turnExit)
       expect(error).toMatchObject({ _tag: "UsageLimited", window: "five_hour", overageAvailable: null })
       expect(error?._tag === "UsageLimited" && DateTime.toEpochMillis(error.resetsAt!)).toBe(1792993200_000)
       expect(visible(events)).toEqual(["SessionStarted", "TurnStarted", "MessageLanded", "Text", "TurnEnded"])
@@ -271,7 +288,8 @@ describe("ClaudeAgent over recordings", () => {
   it.effect("calls that diverge from the recording fail with AgentError", () =>
     Effect.gen(function* () {
       const session = yield* (yield* Agent).open({ cwd })
-      const error = failureOf(yield* session.interrupt.pipe(Effect.exit))
+      const interruptExit = yield* session.interrupt.pipe(Effect.exit)
+      const error = failureOf(interruptExit)
       expect(error).toMatchObject({ _tag: "AgentError", provider: "claude" })
       expect(error?.message).toContain("replay diverged")
     }).pipe(Effect.provide(replay("simple-turn"))),
@@ -280,14 +298,15 @@ describe("ClaudeAgent over recordings", () => {
   it.effect("pid is none without a process", () =>
     Effect.gen(function* () {
       const session = yield* (yield* Agent).open({ cwd })
-      expect(yield* session.pid).toEqual(Option.none())
+      const pid = yield* session.pid
+      expect(pid).toEqual(Option.none())
     }).pipe(Effect.provide(replay("simple-turn"))),
   )
 
   it.effect("status: signed in, with plan windows", () =>
     Effect.gen(function* () {
       const status = yield* (yield* Agent).status()
-      Schema.encodeUnknownSync(AccountStatus)(status)
+      yield* Schema.encodeUnknownEffect(AccountStatus)(status)
       expect(status).toMatchObject({ provider: "claude", usable: true, reason: null, plan: "max" })
       expect(status.windows.map((w) => w.window)).toEqual(["five_hour", "weekly", "other"])
       expect(status.windows.map((w) => [w.label, Option.getOrNull(w.model)])).toEqual([
@@ -301,27 +320,23 @@ describe("ClaudeAgent over recordings", () => {
 
   it.effect("status: signed out", () =>
     Effect.gen(function* () {
-      expect(yield* (yield* Agent).status()).toMatchObject({ usable: false, reason: "unauthenticated", windows: [], plan: null })
+      const status = yield* (yield* Agent).status()
+      expect(status).toMatchObject({ usable: false, reason: "unauthenticated", windows: [], plan: null })
     }).pipe(Effect.provide(replay("status-unauthenticated"))),
   )
 
   it.effect("status without a recorded answer fails with AgentError", () =>
     Effect.gen(function* () {
-      expect(failureOf(yield* (yield* Agent).status().pipe(Effect.exit))).toMatchObject({ _tag: "AgentError", provider: "claude" })
+      const statusExit = yield* (yield* Agent).status().pipe(Effect.exit)
+      expect(failureOf(statusExit)).toMatchObject({ _tag: "AgentError", provider: "claude" })
     }).pipe(Effect.provide(replay("simple-turn"))),
   )
 
-  const recordedHistory = (name: string) => {
-    const line = ClaudeReplay.parse(readFileSync(fixture(name), "utf8")).find((l) => l.dir === "history" && l.history !== null)
-    if (line?.dir !== "history") throw new Error(`no history in ${name}`)
-    return { sessionId: SessionId.make(line.sessionId), cwd: line.cwd }
-  }
-
   it.effect("history of a recorded session, across a compaction", () =>
     Effect.gen(function* () {
-      const { sessionId, cwd } = recordedHistory("history")
-      const events = yield* (yield* Agent).history(sessionId, { cwd })
-      for (const event of events) Schema.encodeUnknownSync(AgentEvent)(event)
+      const { sessionId, cwd: recordedCwd } = recordedHistory("history")
+      const events = yield* (yield* Agent).history(sessionId, { cwd: recordedCwd })
+      for (const event of events) yield* Schema.encodeUnknownEffect(AgentEvent)(event)
       expect(events.map((e) => e._tag)).toEqual([
         "TurnStarted", "UserMessage", "ToolCall", "ToolResult", "Text",
         "TurnStarted", "UserMessage", "Text",
@@ -340,8 +355,8 @@ describe("ClaudeAgent over recordings", () => {
 
   it.effect("history keeps a steer in its turn and ends an interrupted turn Interrupted", () =>
     Effect.gen(function* () {
-      const { sessionId, cwd } = recordedHistory("history-steer-interrupt")
-      const events = yield* (yield* Agent).history(sessionId, { cwd })
+      const { sessionId, cwd: recordedCwd } = recordedHistory("history-steer-interrupt")
+      const events = yield* (yield* Agent).history(sessionId, { cwd: recordedCwd })
       const turns = events.flatMap((e) => (e._tag === "TurnStarted" ? [e.turnId] : []))
       expect(turns).toHaveLength(3)
       const messages = events.flatMap((e) => (e._tag === "UserMessage" ? [[e.turnId, e.text] as const] : []))
@@ -359,7 +374,8 @@ describe("ClaudeAgent over recordings", () => {
       const recorded = ClaudeReplay.parse(readFileSync(fixture("history"), "utf8")).find((l) => l.dir === "history" && l.history === null)
       if (recorded?.dir !== "history") throw new Error("no missing-session line")
       for (const id of [recorded.sessionId, "44444444-4444-4444-8444-444444444444"]) {
-        const error = failureOf(yield* (yield* Agent).history(SessionId.make(id), { cwd }).pipe(Effect.exit))
+        const historyExit = yield* (yield* Agent).history(SessionId.make(id), { cwd }).pipe(Effect.exit)
+        const error = failureOf(historyExit)
         expect(error).toMatchObject({ _tag: "SessionNotFound", sessionId: id })
       }
     }).pipe(Effect.provide(replay("history"))),
@@ -376,7 +392,8 @@ describe("ClaudeAgent over recordings", () => {
       yield* TestClock.adjust("2 seconds")
       expect(events.some((e) => e._tag === "TurnEnded")).toBe(false)
       yield* TestClock.adjust("2 seconds")
-      const error = failureOf(yield* Fiber.join(first))
+      const firstResult = yield* Fiber.join(first)
+      const error = failureOf(firstResult)
       expect(error).toMatchObject({ _tag: "Stalled", inTool: true })
       expect(error?._tag === "Stalled" && error.idleMs).toBeGreaterThanOrEqual(3000)
       expect(error?.message).toContain("interrupted")
@@ -395,7 +412,8 @@ describe("ClaudeAgent over recordings", () => {
       yield* TestClock.adjust("30 seconds")
       expect(events.some((e) => e._tag === "TurnEnded")).toBe(false)
       yield* session.interrupt
-      expect(failureOf(yield* Fiber.join(first))?._tag).toBe("Interrupted")
+      const firstResult = yield* Fiber.join(first)
+      expect(failureOf(firstResult)?._tag).toBe("Interrupted")
     }).pipe(Effect.provide(replay("watchdog"))),
   )
 
@@ -414,13 +432,16 @@ describe("ClaudeAgent over recordings", () => {
       yield* TestClock.adjust("3 seconds") // still inside the 5s grace
       expect(events.some((e) => e._tag === "TurnEnded")).toBe(false)
       yield* TestClock.adjust("3 seconds") // grace over: killed
-      const error = failureOf(yield* Fiber.join(first))
+      const firstResult = yield* Fiber.join(first)
+      const error = failureOf(firstResult)
       expect(error).toMatchObject({ _tag: "Stalled", inTool: true })
       expect(error?.message).toContain("killed")
       expect(events.at(-1)).toMatchObject({ _tag: "TurnEnded", outcome: { _tag: "Stalled" } })
       // As after any process death: later calls and the stream fail.
-      expect(failureOf(yield* session.send("hello?").pipe(Effect.exit))?._tag).toBe("SessionClosed")
-      expect(failureOf(yield* Fiber.join(fiber).pipe(Effect.exit))?._tag).toBe("AgentError")
+      const sendExit = yield* session.send("hello?").pipe(Effect.exit)
+      expect(failureOf(sendExit)?._tag).toBe("SessionClosed")
+      const fiberExit = yield* Fiber.join(fiber).pipe(Effect.exit)
+      expect(failureOf(fiberExit)?._tag).toBe("AgentError")
     }).pipe(
       Effect.provide(ClaudeAgent.layer({ stallGrace: "5 seconds" }).pipe(Layer.provide(ClaudeReplay.layer(recording)), Layer.provide(NodeServices.layer))),
     )

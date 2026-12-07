@@ -63,13 +63,13 @@ describe.skipIf(!hasUserManager)("SystemdLauncher example", () => {
     Effect.gen(function* () {
       const pidFile = join(mkdtempSync(join(tmpdir(), "ea-systemd-")), "pid")
       let leftover = 0
-      const { systemd, oomKilledAfterSession } = yield* withLauncher({}, (systemd, session) =>
+      const { systemd, oomKilledAfterSession } = yield* withLauncher({}, (launcher, session) =>
         Effect.gen(function* () {
-          yield* runWrapped(systemd, session, "sh", ["-c", `env -i setsid sleep 300 </dev/null >/dev/null 2>&1 & echo $! > ${pidFile}`])
+          yield* runWrapped(launcher, session, "sh", ["-c", `env -i setsid sleep 300 </dev/null >/dev/null 2>&1 & echo $! > ${pidFile}`])
           leftover = Number(readFileSync(pidFile, "utf8"))
-          const [unit] = yield* systemd.units
+          const [unit] = yield* launcher.units
           expect(alive(leftover)).toBe(true)
-          expect(readFileSync(`/proc/${leftover}/cgroup`, "utf8")).toContain(`${systemd.slice}/${unit}`)
+          expect(readFileSync(`/proc/${leftover}/cgroup`, "utf8")).toContain(`${launcher.slice}/${unit}`)
         }),
       )
       expect(alive(leftover)).toBe(false)
@@ -83,11 +83,12 @@ describe.skipIf(!hasUserManager)("SystemdLauncher example", () => {
       Effect.gen(function* () {
         const { systemd, oomKilledAfterSession } = yield* withLauncher(
           { properties: { MemoryMax: "50M", MemorySwapMax: "0" }, oomPolicy },
-          (systemd, session) =>
+          (launcher, session) =>
             Effect.gen(function* () {
-              const done = yield* runWrapped(systemd, session, "python3", ["-c", "bytearray(400 * 1024 * 1024)"])
+              const done = yield* runWrapped(launcher, session, "python3", ["-c", "bytearray(400 * 1024 * 1024)"])
               expect(done.signal).toBe("SIGKILL")
-              expect(yield* systemd.oomKilled).toBe(true)
+              const oomKilled = yield* launcher.oomKilled
+              expect(oomKilled).toBe(true)
             }),
         )
         expect(oomKilledAfterSession).toBe(true)

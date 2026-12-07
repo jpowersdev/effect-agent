@@ -17,7 +17,7 @@ export const tmpRoot = process.platform === "darwin" ? "/tmp" : tmpdir()
 
 /** Run an effect that needs the platform's services, outside a test body (e.g. in `afterAll`). */
 export const runNode = <A, E>(effect: Effect.Effect<A, E, NodeServices.NodeServices>): Promise<A> =>
-  Effect.runPromise(Effect.provide(effect, NodeServices.layer))
+  effect.pipe(Effect.provide(NodeServices.layer), Effect.runPromise)
 
 /** The live hosts in `dir`, for cleaning up after a test file. */
 export const liveHosts = (dir: string): Promise<ReadonlyArray<Manifest>> => runNode(DetachedAgent.listHosts(dir))

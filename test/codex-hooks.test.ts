@@ -12,6 +12,7 @@ import { AgentError } from "../src/AgentError.ts"
 import { CodexAgent, CodexAppServer } from "../src/codex/index.ts"
 import * as CodexHooks from "../src/codex/CodexHooks.ts"
 import type * as P from "../src/codex/protocol.ts"
+import { at, string } from "./support/fixture.ts"
 import { liveNode } from "./support/node.ts"
 
 const beforeTool: NonNullable<Hooks["beforeTool"]> = () => Effect.succeedNone
@@ -60,6 +61,8 @@ describe("plan", () => {
   })
 })
 
+const listed = (...hooks: ReadonlyArray<P.HookMetadata>): P.HooksListResponse => ({ data: [{ hooks }] })
+
 describe("trust", () => {
   const plan = CodexHooks.plan({ beforeTool }, [], false, "/bin/node")!
   const command = [...plan.commands][0]
@@ -74,7 +77,6 @@ describe("trust", () => {
     command,
     ...over,
   })
-  const listed = (...hooks: ReadonlyArray<P.HookMetadata>): P.HooksListResponse => ({ data: [{ hooks }] })
 
   it("names only its own hooks", () => {
     const own = CodexHooks.ownHooks(plan, listed(hook(), hook({ source: "user", key: "theirs" }), hook({ command: "other", key: "other" })))
@@ -96,9 +98,9 @@ describe("trust", () => {
   })
 })
 
-describe("failedCallId", () => {
-  const item = (fields: object): P.Incoming => ({ method: "item/completed", params: { threadId: "t", turnId: "u", item: { type: "commandExecution", id: "call_1", ...fields } } })
+const item = (fields: object): P.Incoming => ({ method: "item/completed", params: { threadId: "t", turnId: "u", item: { type: "commandExecution", id: "call_1", ...fields } } })
 
+describe("failedCallId", () => {
   it("finds commands that failed", () => {
     expect(CodexHooks.failedCallId(item({ status: "failed", exitCode: 3 }))).toBe("call_1")
     expect(CodexHooks.failedCallId(item({ status: "failed", exitCode: null }))).toBe("call_1")
@@ -107,11 +109,14 @@ describe("failedCallId", () => {
   })
 })
 
-describe("answer", () => {
-  const line = (call: object) => JSON.stringify(call)
-  const pre = line({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_use_id: "c1", tool_input: { command: "ls" } })
-  const never = () => false
+const line = (call: object) => JSON.stringify(call)
+const pre = line({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_use_id: "c1", tool_input: { command: "ls" } })
+const never = () => false
+const post = (id: string, tool_response: unknown) => line({ hook_event_name: "PostToolUse", tool_name: "Bash", tool_use_id: id, tool_input: {}, tool_response })
 
+const answers = (hooks: Hooks, input = pre) => CodexHooks.answer(hooks, input, never)
+
+describe("answer", () => {
   it.effect("beforeTool gets the call, and its text goes back as context", () =>
     Effect.gen(function* () {
       let seen: unknown
@@ -119,7 +124,7 @@ describe("answer", () => {
         {
           beforeTool: (call) => {
             seen = call
-            return Effect.succeed(Option.some("note"))
+            return Effect.succeedSome("note")
           },
         },
         pre,
@@ -139,9 +144,9 @@ describe("answer", () => {
           return Effect.succeedNone
         },
       }
-      const post = (id: string, tool_response: unknown) => line({ hook_event_name: "PostToolUse", tool_name: "Bash", tool_use_id: id, tool_input: {}, tool_response })
       const failed = new Set(["bad"])
-      expect(yield* CodexHooks.answer(hooks, post("bad", "out\n"), (id) => failed.delete(id))).toBe("")
+      const answer = yield* CodexHooks.answer(hooks, post("bad", "out\n"), (id) => failed.delete(id))
+      expect(answer).toBe("")
       yield* CodexHooks.answer(hooks, post("good", { json: true }), (id) => failed.delete(id))
       expect(seen).toEqual([
         { callId: "bad", name: "Bash", input: {}, output: "out\n", isError: true },
@@ -152,26 +157,29 @@ describe("answer", () => {
 
   it.effect("beforeStop's text continues the turn", () =>
     Effect.gen(function* () {
-      const out = yield* CodexHooks.answer({ beforeStop: () => Effect.succeed(Option.some("one more")) }, line({ hook_event_name: "Stop" }), never)
+      const out = yield* CodexHooks.answer({ beforeStop: () => Effect.succeedSome("one more") }, line({ hook_event_name: "Stop" }), never)
       expect(JSON.parse(out)).toEqual({ decision: "block", reason: "one more" })
     }),
   )
 
   it.effect("adds nothing when there's no hook, no text, a failure or a defect", () =>
     Effect.gen(function* () {
-      const answers = (hooks: Hooks, input = pre) => CodexHooks.answer(hooks, input, never)
-      expect(yield* answers({})).toBe("")
-      expect(yield* answers({ beforeTool: () => Effect.succeed(Option.some("")) })).toBe("")
-      expect(yield* answers({ beforeTool: () => Effect.die("boom") })).toBe("")
-      expect(
-        yield* answers({
-          beforeTool: () => {
-            throw new Error("boom")
-          },
-        }),
-      ).toBe("")
-      expect(yield* answers({ beforeTool: () => Effect.succeed(Option.some("x")) }, "not json")).toBe("")
-      expect(yield* answers({ beforeTool: () => Effect.succeed(Option.some("x")) }, line({ hook_event_name: "SessionStart" }))).toBe("")
+      const noHook = yield* answers({})
+      expect(noHook).toBe("")
+      const emptyText = yield* answers({ beforeTool: () => Effect.succeedSome("") })
+      expect(emptyText).toBe("")
+      const defect = yield* answers({ beforeTool: () => Effect.die("boom") })
+      expect(defect).toBe("")
+      const thrown = yield* answers({
+        beforeTool: () => {
+          throw new Error("boom")
+        },
+      })
+      expect(thrown).toBe("")
+      const notJson = yield* answers({ beforeTool: () => Effect.succeedSome("x") }, "not json")
+      expect(notJson).toBe("")
+      const otherEvent = yield* answers({ beforeTool: () => Effect.succeedSome("x") }, line({ hook_event_name: "SessionStart" }))
+      expect(otherEvent).toBe("")
     }),
   )
 })
@@ -202,7 +210,7 @@ describe("the relay process", () => {
     liveNode(`${name}: carries a call and its answer, multi-line JSON included`, () =>
       Effect.gen(function* () {
         const socket = yield* CodexHooks.serve(
-          { beforeTool: (call) => Effect.succeed(Option.some(`saw ${(call.input as { text: string }).text}`)) },
+          { beforeTool: (call) => Effect.succeedSome(`saw ${string(at(call.input, "text"))}`) },
           () => false,
         )
         const input = JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_use_id: "c1", tool_input: { text: "a\nb's" } }, null, 2)
@@ -215,14 +223,17 @@ describe("the relay process", () => {
     liveNode(`${name}: prints nothing when the hook adds nothing`, () =>
       Effect.gen(function* () {
         const socket = yield* CodexHooks.serve({ beforeTool }, () => false)
-        expect(yield* relay(execPath, socket, `{"hook_event_name":"PreToolUse"}`)).toEqual({ code: 0, stdout: "" })
+        const relayed = yield* relay(execPath, socket, `{"hook_event_name":"PreToolUse"}`)
+        expect(relayed).toEqual({ code: 0, stdout: "" })
       }).pipe(Effect.scoped),
     )
 
     liveNode(`${name}: exits 0 with nothing to say when it can't reach the session`, () =>
       Effect.gen(function* () {
-        expect(yield* relay(execPath, "/nonexistent/socket", `{"hook_event_name":"Stop"}`)).toEqual({ code: 0, stdout: "" })
-        expect(yield* relay(execPath, undefined, `{"hook_event_name":"Stop"}`)).toEqual({ code: 0, stdout: "" })
+        const badSocket = yield* relay(execPath, "/nonexistent/socket", `{"hook_event_name":"Stop"}`)
+        expect(badSocket).toEqual({ code: 0, stdout: "" })
+        const noSocket = yield* relay(execPath, undefined, `{"hook_event_name":"Stop"}`)
+        expect(noSocket).toEqual({ code: 0, stdout: "" })
       }),
     )
   }
@@ -277,10 +288,13 @@ describe("the relay process", () => {
     Effect.gen(function* () {
       const socket = yield* CodexHooks.serve({ beforeTool }, () => false).pipe(Effect.scoped)
       expect(existsSync(socket)).toBe(false)
-      expect(yield* relay(nodePath, socket, `{"hook_event_name":"Stop"}`)).toEqual({ code: 0, stdout: "" })
+      const relayed = yield* relay(nodePath, socket, `{"hook_event_name":"Stop"}`)
+      expect(relayed).toEqual({ code: 0, stdout: "" })
     }),
   )
 })
+
+const within = <A>(deferred: Deferred.Deferred<A>) => Deferred.await(deferred).pipe(Effect.timeoutOption("2 seconds"), Effect.map(Option.isSome))
 
 describe("closing the relay", () => {
   liveNode("waits for a running hook's cleanup, so that it can still use what the caller holds", () =>
@@ -320,7 +334,7 @@ describe("closing the relay", () => {
       const hookFinished = yield* Deferred.make<void>()
       const otherFinalizer = yield* Deferred.make<void>()
       const scope = yield* Scope.make()
-      yield* Scope.addFinalizer(scope, Effect.asVoid(Deferred.succeed(otherFinalizer, undefined)))
+      yield* Scope.addFinalizer(scope, otherFinalizer.pipe(Deferred.succeed<void>(undefined), Effect.asVoid))
       const socket = yield* CodexHooks.serve(
         {
           beforeTool: () =>
@@ -334,9 +348,10 @@ describe("closing the relay", () => {
       const client = connect(socket)
       client.on("error", () => {})
       client.write(`${JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_use_id: "c", tool_input: {} })}\n`)
-      const within = <A>(deferred: Deferred.Deferred<A>) => Deferred.await(deferred).pipe(Effect.timeoutOption("2 seconds"), Effect.map(Option.isSome))
-      expect(yield* within(hookFinished)).toBe(true)
-      expect(yield* within(otherFinalizer)).toBe(true)
+      const hookDone = yield* within(hookFinished)
+      expect(hookDone).toBe(true)
+      const finalizerDone = yield* within(otherFinalizer)
+      expect(finalizerDone).toBe(true)
       expect(existsSync(socket)).toBe(false)
     }),
   )
@@ -351,7 +366,7 @@ describe("a failed open", () => {
         CodexAppServer.CodexAppServer.of({
           connect: (options) => {
             socket = options.env?.[CodexHooks.socketVariable]
-            return Effect.fail(new AgentError({ message: "no app-server", provider: "codex" }))
+            return Effect.fail(AgentError.make({ message: "no app-server", provider: "codex" }))
           },
           version: Effect.succeed(null),
         }),

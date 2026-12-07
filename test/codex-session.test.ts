@@ -12,6 +12,7 @@ import { TestClock } from "effect/testing"
 import { Agent, type AgentSession, type RunOptions, SessionClosed } from "../src/index.ts"
 import { CodexAgent, CodexAppServer } from "../src/codex/index.ts"
 import type * as P from "../src/codex/protocol.ts"
+import { record, string } from "./support/fixture.ts"
 
 const threadId = "th-1"
 
@@ -22,6 +23,8 @@ interface Pending {
   readonly reply: (result: unknown) => Effect.Effect<void>
   readonly fail: (code: number, message: string) => Effect.Effect<void>
 }
+
+const protocolTurn = (id: string, status: P.TurnStatus = "inProgress"): P.Turn => ({ id, items: [], status, error: null })
 
 /**
  * A scripted app-server: one connection, driven by the test. With
@@ -41,7 +44,7 @@ const scripted = (options: { readonly holdStop?: boolean; readonly holdCleanup?:
     msg.method !== undefined && msg.id !== undefined
       ? Queue.offer(requests, {
           method: msg.method,
-          params: (msg.params ?? {}) as Record<string, unknown>,
+          params: record(msg.params ?? {}),
           reply: (result) => Effect.asVoid(core!.dispatch({ id: msg.id!, result })),
           fail: (code, message) => Effect.asVoid(core!.dispatch({ id: msg.id!, error: { code, message } })),
         }).pipe(Effect.asVoid)
@@ -67,7 +70,7 @@ const scripted = (options: { readonly holdStop?: boolean; readonly holdCleanup?:
     request: rpc.request,
     incoming: rpc.incomingStream,
     exit: Deferred.await(rpc.exitSignal),
-    exited: Effect.map(Deferred.isDone(rpc.exitSignal), (done) => (done ? Option.some({ exitCode: null, signal: "SIGTERM" }) : Option.none())),
+    exited: rpc.exitSignal.pipe(Deferred.isDone, Effect.map((done) => (done ? Option.some({ exitCode: null, signal: "SIGTERM" }) : Option.none()))),
     close: stop("SIGTERM"),
     kill: stop("SIGKILL"),
   }
@@ -84,9 +87,8 @@ const scripted = (options: { readonly holdStop?: boolean; readonly holdCleanup?:
   /** Whether the client has sent anything not taken yet. */
   const idle = Effect.map(Queue.size(requests), (n) => n === 0)
   const notify = (method: string, params: unknown) => Effect.asVoid(rpc.dispatch({ method, params }))
-  const turn = (id: string, status: P.TurnStatus = "inProgress"): P.Turn => ({ id, items: [], status, error: null })
-  const started = (id: string) => notify("turn/started", { threadId, turn: turn(id) })
-  const completed = (id: string, status: P.TurnStatus = "completed") => notify("turn/completed", { threadId, turn: turn(id, status) })
+  const started = (id: string) => notify("turn/started", { threadId, turn: protocolTurn(id) })
+  const completed = (id: string, status: P.TurnStatus = "completed") => notify("turn/completed", { threadId, turn: protocolTurn(id, status) })
   const landed = (turnId: string, clientId: string) =>
     notify("item/started", { threadId, turnId, item: { type: "userMessage", id: `item-${clientId}`, clientId, content: [] } })
 
@@ -118,14 +120,14 @@ const open = (server: Server, options: Partial<RunOptions> = {}) =>
     return yield* Fiber.join(opening)
   }).pipe(Effect.provide(server.layer))
 
-/** Send `input` as a turn the server starts as `turnId`; returns the pending turn() and its turn/start. */
+/** Send `input` as a turn the server starts as `turnId`; returns the pending protocolTurn() and its turn/start. */
 const startTurn = (server: Server, session: AgentSession, input: string, turnId: string) =>
   Effect.gen(function* () {
     const turn = yield* session.turn(input).pipe(Effect.exit, Effect.forkScoped)
     const request = yield* server.next("turn/start")
     yield* request.reply({ turn: { id: turnId, items: [], status: "inProgress", error: null } } satisfies P.TurnStartResponse)
     yield* server.started(turnId)
-    yield* server.landed(turnId, request.params.clientUserMessageId as string)
+    yield* server.landed(turnId, string(request.params.clientUserMessageId))
     return { turn, request }
   })
 
@@ -140,16 +142,20 @@ describe("CodexAgent session races", () => {
       const second = yield* session.turn("second").pipe(Effect.exit, Effect.forkScoped)
       yield* Effect.yieldNow
       yield* session.interrupt
-      expect(yield* server.idle).toBe(true)
+      const idleAfterInterrupt = yield* server.idle
+      expect(idleAfterInterrupt).toBe(true)
       // No answer, and no turn/started: whether that turn will run can't be known, so
       // rather than start "second" alongside it, the session stops app-server.
       yield* TestClock.adjust("61 seconds")
       const failed = yield* Fiber.join(first)
       expect(Exit.isFailure(failed) && failed.cause.toString()).toMatch(/turn\/start: no answer.*stopping codex app-server/)
-      expect(Exit.isFailure(yield* Fiber.join(second))).toBe(true)
+      const secondResult = yield* Fiber.join(second)
+      expect(Exit.isFailure(secondResult)).toBe(true)
       expect(server.stops()).toBe(1)
-      expect(yield* server.idle).toBe(true)
-      expect(yield* session.send("third").pipe(Effect.flip)).toBeInstanceOf(SessionClosed)
+      const idle = yield* server.idle
+      expect(idle).toBe(true)
+      const sendError = yield* session.send("third").pipe(Effect.flip)
+      expect(sendError).toBeInstanceOf(SessionClosed)
     }).pipe(Effect.scoped),
   )
 
@@ -160,11 +166,14 @@ describe("CodexAgent session races", () => {
       const first = yield* session.send("first").pipe(Effect.exit, Effect.forkScoped)
       yield* server.next("turn/start")
       yield* TestClock.adjust("61 seconds")
-      expect(Exit.isFailure(yield* Fiber.join(first))).toBe(true)
+      const firstResult = yield* Fiber.join(first)
+      expect(Exit.isFailure(firstResult)).toBe(true)
       // app-server is slow to die: meanwhile the session is gone, not idle.
       expect(server.stops()).toBe(1)
-      expect(yield* session.interrupt.pipe(Effect.flip)).toBeInstanceOf(SessionClosed)
-      expect(yield* session.end.pipe(Effect.flip)).toMatchObject({ _tag: "AgentError", message: expect.stringMatching(/stopped answering/) })
+      const interruptError = yield* session.interrupt.pipe(Effect.flip)
+      expect(interruptError).toBeInstanceOf(SessionClosed)
+      const endError = yield* session.end.pipe(Effect.flip)
+      expect(endError).toMatchObject({ _tag: "AgentError", message: expect.stringMatching(/stopped answering/) })
       yield* server.releaseStop
     }).pipe(Effect.scoped),
   )
@@ -177,7 +186,7 @@ describe("CodexAgent session races", () => {
       const start = yield* server.next("turn/start")
       // Its answer never comes, but the turn runs and ends.
       yield* server.started("t-1")
-      yield* server.landed("t-1", start.params.clientUserMessageId as string)
+      yield* server.landed("t-1", string(start.params.clientUserMessageId))
       yield* server.completed("t-1")
       const done = yield* Fiber.join(first)
       expect(Exit.isSuccess(done) && done.value).toMatchObject({ _tag: "Succeeded", turnId: "t-1" })
@@ -191,7 +200,7 @@ describe("CodexAgent session races", () => {
     }).pipe(Effect.scoped),
   )
 
-  it.effect("closing the session releases a turn() whose turn/start is in flight", () =>
+  it.effect("closing the session releases a protocolTurn() whose turn/start is in flight", () =>
     Effect.gen(function* () {
       const server = yield* scripted()
       const sessionScope = yield* Scope.make()
@@ -203,7 +212,7 @@ describe("CodexAgent session races", () => {
       const result = yield* Fiber.join(turn).pipe(Effect.timeoutOption("1 second"), Effect.forkChild)
       yield* TestClock.adjust("2 seconds")
       const exit = yield* Fiber.join(result)
-      expect(Option.isSome(exit) && Exit.isFailure(exit.value) && Option.getOrUndefined(Exit.findErrorOption(exit.value))).toBeInstanceOf(SessionClosed)
+      expect(Option.isSome(exit) && Exit.isFailure(exit.value) && exit.value.pipe(Exit.findErrorOption, Option.getOrUndefined)).toBeInstanceOf(SessionClosed)
     }).pipe(Effect.scoped),
   )
 
@@ -220,7 +229,8 @@ describe("CodexAgent session races", () => {
       const result = yield* Fiber.join(ending).pipe(Effect.timeoutOption("1 second"), Effect.forkChild)
       yield* TestClock.adjust("2 seconds")
       // Closed by its scope: a clean end, so `end` succeeds.
-      expect(yield* Fiber.join(result)).toEqual(Option.some(Exit.void))
+      const ended = yield* Fiber.join(result)
+      expect(ended).toEqual(Option.some(Exit.void))
     }).pipe(Effect.scoped),
   )
 
@@ -237,10 +247,14 @@ describe("CodexAgent session races", () => {
       yield* server.completed("t-1", "interrupted")
       // ...and it is.
       yield* server.die(9)
-      expect(Option.getOrUndefined(Exit.findErrorOption(yield* Fiber.join(turn)))).toMatchObject({ _tag: "ProcessKilled", exitCode: 9 })
-      expect(Exit.isFailure(yield* Fiber.join(ending))).toBe(true)
-      expect(Exit.isFailure(yield* Fiber.join(stream))).toBe(true)
-      expect(Exit.isFailure(yield* Effect.exit(session.end))).toBe(true)
+      const turnResult = yield* Fiber.join(turn)
+      expect(Option.getOrUndefined(Exit.findErrorOption(turnResult))).toMatchObject({ _tag: "ProcessKilled", exitCode: 9 })
+      const endingResult = yield* Fiber.join(ending)
+      expect(Exit.isFailure(endingResult)).toBe(true)
+      const streamResult = yield* Fiber.join(stream)
+      expect(Exit.isFailure(streamResult)).toBe(true)
+      const endExit = yield* Effect.exit(session.end)
+      expect(Exit.isFailure(endExit)).toBe(true)
     }).pipe(Effect.scoped),
   )
 
@@ -254,10 +268,12 @@ describe("CodexAgent session races", () => {
       // "second" is queued behind "first".
       yield* Effect.yieldNow
       yield* start.fail(-32600, "nope")
-      expect(Exit.isFailure(yield* Fiber.join(first))).toBe(true)
+      const firstResult = yield* Fiber.join(first)
+      expect(Exit.isFailure(firstResult)).toBe(true)
       const next = yield* server.next("turn/start")
       yield* next.reply({ turn: { id: "t-2", items: [], status: "inProgress", error: null } } satisfies P.TurnStartResponse)
-      expect(next.params.clientUserMessageId).toBe(yield* Fiber.join(second))
+      const secondResult = yield* Fiber.join(second)
+      expect(next.params.clientUserMessageId).toBe(secondResult)
     }).pipe(Effect.scoped),
   )
 
@@ -269,7 +285,7 @@ describe("CodexAgent session races", () => {
       const start = yield* server.next("turn/start")
       // app-server runs the turn but its answer to turn/start never comes.
       yield* server.started("t-1")
-      yield* server.landed("t-1", start.params.clientUserMessageId as string)
+      yield* server.landed("t-1", string(start.params.clientUserMessageId))
       yield* server.notify("item/started", {
         threadId,
         turnId: "t-1",
@@ -283,7 +299,7 @@ describe("CodexAgent session races", () => {
       yield* TestClock.adjust("61 seconds")
       yield* TestClock.adjust("2 seconds")
       const ended = yield* Fiber.join(first)
-      expect(Exit.isFailure(ended) && Option.getOrUndefined(Exit.findErrorOption(ended))).toMatchObject({ _tag: "Interrupted" })
+      expect(Exit.isFailure(ended) && ended.pipe(Exit.findErrorOption, Option.getOrUndefined)).toMatchObject({ _tag: "Interrupted" })
       // Only now does the queued message start, as the next turn.
       const next = yield* server.next("turn/start")
       yield* next.reply({ turn: { id: "t-2", items: [], status: "inProgress", error: null } } satisfies P.TurnStartResponse)
@@ -322,7 +338,8 @@ describe("CodexAgent session races", () => {
       const steer = yield* server.next("turn/steer")
       // The turn ends while the steer is in flight; app-server then refuses it as stale.
       yield* server.completed("t-1")
-      expect(Exit.isSuccess(yield* Fiber.join(turn))).toBe(true)
+      const turnResult = yield* Fiber.join(turn)
+      expect(Exit.isSuccess(turnResult)).toBe(true)
       yield* steer.fail(-32600, "no active turn to steer")
       const restart = yield* server.next("turn/start")
       expect(restart.params.clientUserMessageId).toBe(steer.params.clientUserMessageId)
@@ -340,11 +357,14 @@ describe("CodexAgent session races", () => {
       const steering = yield* session.steer("also this").pipe(Effect.forkScoped)
       const steer = yield* server.next("turn/steer")
       yield* steer.reply({ turnId: "t-1" } satisfies P.TurnSteerResponse)
-      expect(yield* Fiber.join(steering)).toMatchObject({ _tag: "Landed", turnId: "t-1" })
-      yield* server.landed("t-1", steer.params.clientUserMessageId as string)
+      const steeringResult = yield* Fiber.join(steering)
+      expect(steeringResult).toMatchObject({ _tag: "Landed", turnId: "t-1" })
+      yield* server.landed("t-1", string(steer.params.clientUserMessageId))
       yield* server.completed("t-1")
-      expect(Exit.isSuccess(yield* Fiber.join(turn))).toBe(true)
-      expect(yield* server.idle).toBe(true)
+      const turnResult = yield* Fiber.join(turn)
+      expect(Exit.isSuccess(turnResult)).toBe(true)
+      const idle = yield* server.idle
+      expect(idle).toBe(true)
     }).pipe(Effect.scoped),
   )
 
@@ -358,9 +378,34 @@ describe("CodexAgent session races", () => {
           return yield* session.turn("queued").pipe(Effect.exit, Effect.forkDetach)
         }),
       ).pipe(Effect.flatMap(Fiber.join))
-      expect(Exit.isFailure(result) && Option.getOrUndefined(Exit.findErrorOption(result))).toBeInstanceOf(SessionClosed)
+      expect(Exit.isFailure(result) && result.pipe(Exit.findErrorOption, Option.getOrUndefined)).toBeInstanceOf(SessionClosed)
     }),
   )
+})
+
+/** Drain the session's events in the background. */
+const drain = (session: AgentSession) =>
+  Effect.flatMap(session.subscribe, (events) => events.pipe(Stream.runDrain, Effect.exit, Effect.forkScoped))
+
+/** The session ended in a failure: a waiting `end`, the stream and a later `end` all say so. */
+const failedEnding = (
+  session: AgentSession,
+  ending: Fiber.Fiber<Exit.Exit<void, unknown>>,
+  stream: Fiber.Fiber<Exit.Exit<void, unknown>>,
+) =>
+  Effect.gen(function* () {
+    const endingResult = yield* Fiber.join(ending)
+    expect(Option.getOrUndefined(Exit.findErrorOption(endingResult))).toMatchObject({ _tag: "AgentError" })
+    const streamResult = yield* Fiber.join(stream)
+    expect(Exit.isFailure(streamResult)).toBe(true)
+    const endExit = yield* Effect.exit(session.end)
+    expect(Option.getOrUndefined(Exit.findErrorOption(endExit))).toMatchObject({ _tag: "AgentError" })
+  })
+
+const commandItem = (turnId: string) => ({
+  threadId,
+  turnId,
+  item: { type: "commandExecution", id: "cmd-1", command: "sleep 60", cwd: "/w", processId: null, status: "inProgress", commandActions: [], aggregatedOutput: null, exitCode: null },
 })
 
 /**
@@ -371,28 +416,6 @@ describe("CodexAgent session races", () => {
  * stopped exactly when the session gives up on it.
  */
 describe("CodexAgent session lifecycle", () => {
-  /** Drain the session's events in the background. */
-  const drain = (session: AgentSession) =>
-    Effect.flatMap(session.subscribe, (events) => events.pipe(Stream.runDrain, Effect.exit, Effect.forkScoped))
-
-  /** The session ended in a failure: a waiting `end`, the stream and a later `end` all say so. */
-  const failedEnding = (
-    session: AgentSession,
-    ending: Fiber.Fiber<Exit.Exit<void, unknown>>,
-    stream: Fiber.Fiber<Exit.Exit<void, unknown>>,
-  ) =>
-    Effect.gen(function* () {
-      expect(Option.getOrUndefined(Exit.findErrorOption(yield* Fiber.join(ending)))).toMatchObject({ _tag: "AgentError" })
-      expect(Exit.isFailure(yield* Fiber.join(stream))).toBe(true)
-      expect(Option.getOrUndefined(Exit.findErrorOption(yield* Effect.exit(session.end)))).toMatchObject({ _tag: "AgentError" })
-    })
-
-  const commandItem = (turnId: string) => ({
-    threadId,
-    turnId,
-    item: { type: "commandExecution", id: "cmd-1", command: "sleep 60", cwd: "/w", processId: null, status: "inProgress", commandActions: [], aggregatedOutput: null, exitCode: null },
-  })
-
   it.effect("app-server dying while a turn/start is in flight, with end waiting, is a failed ending", () =>
     Effect.gen(function* () {
       const server = yield* scripted()
@@ -403,7 +426,8 @@ describe("CodexAgent session lifecycle", () => {
       const ending = yield* session.end.pipe(Effect.exit, Effect.forkScoped)
       yield* Effect.yieldNow
       yield* server.die(9)
-      expect(Exit.isFailure(yield* Fiber.join(turn))).toBe(true)
+      const turnResult = yield* Fiber.join(turn)
+      expect(Exit.isFailure(turnResult)).toBe(true)
       yield* failedEnding(session, ending, stream)
     }).pipe(Effect.scoped),
   )
@@ -425,7 +449,8 @@ describe("CodexAgent session lifecycle", () => {
       yield* Effect.yieldNow
       yield* server.die(9)
       yield* Fiber.join(interrupting)
-      expect(Exit.isFailure(yield* Fiber.join(turn))).toBe(true)
+      const turnResult = yield* Fiber.join(turn)
+      expect(Exit.isFailure(turnResult)).toBe(true)
       yield* failedEnding(session, ending, stream)
     }).pipe(Effect.scoped),
   )
@@ -444,7 +469,8 @@ describe("CodexAgent session lifecycle", () => {
       const ending = yield* session.end.pipe(Effect.exit, Effect.forkScoped)
       yield* Effect.yieldNow
       yield* server.die(9)
-      expect(Exit.isFailure(yield* Fiber.join(turn))).toBe(true)
+      const turnResult = yield* Fiber.join(turn)
+      expect(Exit.isFailure(turnResult)).toBe(true)
       yield* failedEnding(session, ending, stream)
     }).pipe(Effect.scoped),
   )
@@ -466,10 +492,13 @@ describe("CodexAgent session lifecycle", () => {
       // The turn ends while app-server is being stopped: still a failed ending, nothing new starts.
       yield* server.completed("t-1", "interrupted")
       yield* TestClock.adjust("2 seconds")
-      expect(yield* server.idle).toBe(true)
+      const idle = yield* server.idle
+      expect(idle).toBe(true)
       yield* server.releaseStop
-      expect(Option.getOrUndefined(Exit.findErrorOption(yield* Fiber.join(turn)))).toMatchObject({ _tag: "Stalled" })
-      expect(Exit.isFailure(yield* Fiber.join(queued))).toBe(false)
+      const turnResult = yield* Fiber.join(turn)
+      expect(Option.getOrUndefined(Exit.findErrorOption(turnResult))).toMatchObject({ _tag: "Stalled" })
+      const queuedResult = yield* Fiber.join(queued)
+      expect(Exit.isFailure(queuedResult)).toBe(false)
       yield* failedEnding(session, ending, stream)
       expect(server.stops()).toBe(1)
     }).pipe(Effect.scoped),
@@ -489,8 +518,10 @@ describe("CodexAgent session lifecycle", () => {
       yield* Scope.close(sessionScope, Exit.void).pipe(Effect.forkScoped)
       yield* Effect.yieldNow
       yield* server.releaseStop
-      expect(Exit.isFailure(yield* Fiber.join(stream))).toBe(true)
-      expect(Option.getOrUndefined(Exit.findErrorOption(yield* Effect.exit(session.end)))).toMatchObject({ _tag: "AgentError" })
+      const streamResult = yield* Fiber.join(stream)
+      expect(Exit.isFailure(streamResult)).toBe(true)
+      const endExit = yield* Effect.exit(session.end)
+      expect(Option.getOrUndefined(Exit.findErrorOption(endExit))).toMatchObject({ _tag: "AgentError" })
     }).pipe(Effect.scoped),
   )
 
@@ -505,9 +536,12 @@ describe("CodexAgent session lifecycle", () => {
       yield* Effect.yieldNow
       expect(second.pollUnsafe()).toBeUndefined()
       yield* server.releaseStop
-      expect(yield* Fiber.join(first)).toEqual(Exit.void)
-      expect(yield* Fiber.join(second)).toEqual(Exit.void)
-      expect(yield* Fiber.join(stream)).toEqual(Exit.void)
+      const firstResult = yield* Fiber.join(first)
+      expect(firstResult).toEqual(Exit.void)
+      const secondResult = yield* Fiber.join(second)
+      expect(secondResult).toEqual(Exit.void)
+      const streamResult = yield* Fiber.join(stream)
+      expect(streamResult).toEqual(Exit.void)
       expect(server.stops()).toBe(1)
     }).pipe(Effect.scoped),
   )
@@ -529,7 +563,7 @@ describe("CodexAgent session lifecycle", () => {
         const result = yield* Fiber.join(waiting).pipe(Effect.timeoutOption("1 second"), Effect.forkChild)
         yield* TestClock.adjust("2 seconds")
         const exit = yield* Fiber.join(result)
-        expect(Option.isSome(exit) && Option.getOrUndefined(Exit.findErrorOption(exit.value))).toBeInstanceOf(SessionClosed)
+        expect(Option.isSome(exit) && exit.value.pipe(Exit.findErrorOption, Option.getOrUndefined)).toBeInstanceOf(SessionClosed)
       }).pipe(Effect.scoped),
     )
   }
@@ -545,8 +579,10 @@ describe("CodexAgent session lifecycle", () => {
       expect(first.pollUnsafe()).toBeUndefined()
       expect(second.pollUnsafe()).toBeUndefined()
       yield* server.releaseCleanup
-      expect(yield* Fiber.join(first)).toEqual(Exit.void)
-      expect(yield* Fiber.join(second)).toEqual(Exit.void)
+      const firstResult = yield* Fiber.join(first)
+      expect(firstResult).toEqual(Exit.void)
+      const secondResult = yield* Fiber.join(second)
+      expect(secondResult).toEqual(Exit.void)
     }).pipe(Effect.scoped),
   )
 })

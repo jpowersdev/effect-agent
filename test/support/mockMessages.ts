@@ -5,8 +5,9 @@
  * was offered and the messages it was sent. The CLI's helper requests get a
  * minimal answer.
  */
-import { Effect, Scope } from "effect"
+import { Effect, Schema, Scope } from "effect"
 import { createServer, type ServerResponse } from "node:http"
+import { portOf } from "./port.ts"
 
 export interface ToolCall {
   readonly name: string
@@ -44,20 +45,31 @@ const stream = (res: ServerResponse, call: ToolCall | undefined, n: number) => {
   res.end()
 }
 
+/** What the mock reads of a request's body. */
+const RequestBody = Schema.fromJsonString(
+  Schema.Struct({
+    stream: Schema.optional(Schema.Boolean),
+    model: Schema.String,
+    tools: Schema.Array(Schema.Struct({ name: Schema.String })).pipe(Schema.optional),
+    messages: Schema.Array(Schema.Unknown).pipe(Schema.optional),
+  }),
+)
+
+const json = (res: ServerResponse, value: unknown) => {
+  res.writeHead(200, { "content-type": "application/json" })
+  res.end(JSON.stringify(value))
+}
+
 export const make: Effect.Effect<MockMessages, never, Scope.Scope> = Effect.acquireRelease(
   Effect.callback<{ readonly mock: MockMessages; readonly close: () => void }>((resume) => {
     const requests: Array<MessagesRequest> = []
     const script: Array<ToolCall> = []
-    const json = (res: ServerResponse, value: unknown) => {
-      res.writeHead(200, { "content-type": "application/json" })
-      res.end(JSON.stringify(value))
-    }
     const server = createServer((req, res) => {
       let body = ""
       req.on("data", (d) => (body += d))
       req.on("end", () => {
-        if (!req.url?.includes("/v1/messages") || req.url.includes("count_tokens")) return json(res, { input_tokens: 1 })
-        const parsed = JSON.parse(body) as { stream?: boolean; model: string; tools?: ReadonlyArray<{ readonly name: string }>; messages?: ReadonlyArray<unknown> }
+        if (req.url?.includes("/v1/messages") !== true || req.url.includes("count_tokens")) return json(res, { input_tokens: 1 })
+        const parsed = Schema.decodeSync(RequestBody)(body)
         const tools = (parsed.tools ?? []).map((t) => t.name)
         if (parsed.stream !== true || !tools.includes("Read")) {
           if (parsed.stream === true) return stream(res, undefined, 0)
@@ -68,8 +80,7 @@ export const make: Effect.Effect<MockMessages, never, Scope.Scope> = Effect.acqu
       })
     })
     server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as { readonly port: number }
-      resume(Effect.succeed({ mock: { requests, script, baseUrl: `http://127.0.0.1:${port}` }, close: () => {
+      resume(Effect.succeed({ mock: { requests, script, baseUrl: `http://127.0.0.1:${portOf(server)}` }, close: () => {
         server.close()
         server.closeAllConnections()
       } }))

@@ -34,10 +34,12 @@ describe.skipIf(process.platform !== "linux")("ProcessTree.kill", () => {
     Effect.gen(function* () {
       const marker = ProcessTree.newMarker()
       const pid = yield* spawnsOnTerm(marker)
-      expect(yield* ProcessTree.markedProcesses(marker)).toEqual([pid])
+      const before = yield* ProcessTree.markedProcesses(marker)
+      expect(before).toEqual([pid])
       yield* ProcessTree.kill(marker, { grace: "3 seconds" })
       expect(ProcessTree.isAlive(pid)).toBe(false)
-      expect(yield* ProcessTree.markedProcesses(marker)).toEqual([])
+      const after = yield* ProcessTree.markedProcesses(marker)
+      expect(after).toEqual([])
     }),
   )
 
@@ -108,7 +110,8 @@ describe.skipIf(process.platform !== "linux")("ProcessTree.kill", () => {
       // Stopped by a SIGTERM of its own (handled, or before it could be), not SIGKILLed at the end of the grace period.
       expect(readFileSync(log, "utf8")).toMatch(/^(child|exit:SIGTERM)\n/)
       expect(Date.now() - started).toBeLessThan(2_000)
-      expect(yield* ProcessTree.markedProcesses(marker)).toEqual([])
+      const remaining = yield* ProcessTree.markedProcesses(marker)
+      expect(remaining).toEqual([])
     }),
   )
 
@@ -148,13 +151,10 @@ describe.skipIf(process.platform !== "linux")("ProcessTree.kill", () => {
       expect(Date.now() - started).toBeLessThan(2_000)
       // A SIGTERM of its own: handled, or (while it was still starting) its default action.
       expect(readFileSync(log, "utf8")).toMatch(/^(child\n)?exit:(null|SIGTERM)\n$/)
-      expect(yield* ProcessTree.markedProcesses(marker)).toEqual([])
+      const remaining = yield* ProcessTree.markedProcesses(marker)
+      expect(remaining).toEqual([])
     }),
   )
 
-  liveNode("is a no-op when nothing carries the marker", () =>
-    Effect.gen(function* () {
-      yield* ProcessTree.kill(ProcessTree.newMarker())
-    }),
-  )
+  liveNode("is a no-op when nothing carries the marker", () => ProcessTree.kill(ProcessTree.newMarker()))
 })

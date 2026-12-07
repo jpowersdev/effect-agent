@@ -137,7 +137,7 @@ const turn = (options: RunOptions) =>
 const clerk = { allow: ["fixture/read_*"], deny: ["*/*send*"] }
 
 for (const p of providers) {
-  describe.skipIf(p.skip)(p.name, () => {
+  describe.skipIf(p.skip).each([p])("$name", () => {
     it.live(
       "with mcp, an allowed call runs, and a denied one is refused before it reaches the server",
       () =>
