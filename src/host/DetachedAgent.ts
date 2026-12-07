@@ -72,7 +72,7 @@ import { Socket } from "effect/socket"
 import { closeSync, openSync, spawn } from "../internal/node.ts"
 import { Agent, type BeforeToolResult, type Hooks, isToolRefusal, type RunOptions, settingsOf } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
-import { HooksNotRun } from "../internal/session.ts"
+import { HooksNotRun, isHooksNotRun } from "../internal/session.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import {
   type AgentSession,
@@ -106,6 +106,17 @@ import {
   type SeqEvent,
 } from "./protocol.ts"
 import { providerLayer } from "./providers.ts"
+
+const isAgentError = Schema.is(AgentError)
+const isClientError = Schema.is(RpcClientError.RpcClientError)
+
+/**
+ * `cause` as one without the client's own error, for a cause `droppedUnder`
+ * found none in. The type can't follow that check, so it is asserted here.
+ */
+const notDropped = <E>(cause: Cause.Cause<E>): Cause.Cause<Exclude<E, RpcClientError.RpcClientError>> =>
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  cause as Cause.Cause<Exclude<E, RpcClientError.RpcClientError>>
 import * as Launcher from "../Launcher.ts"
 import * as ProcessTree from "../ProcessTree.ts"
 import * as EventFile from "./EventFile.ts"
@@ -291,7 +302,7 @@ export class AgentHosts extends Context.Service<
       fromSeq?: number,
     ) => Stream.Stream<SeqEvent, SessionNotFound | EventsTrimmed | SessionError>
   }
->()("effect-agent/AgentHosts") {}
+>()("@jpowersdev/effect-agent/host/DetachedAgent/AgentHosts") {}
 
 const removeHostFiles = (dir: string, sessionId: string): Effect.Effect<void, never, FileSystem.FileSystem> =>
   Effect.gen(function* () {
@@ -536,7 +547,7 @@ export const layer = (
               buffer += chunk.toString("utf8")
               const newline = Str.indexOf("\n")(buffer)
               if (Option.isNone(newline)) return
-              const decoded = Schema.decodeUnknownExit(Schema.fromJsonString(ReadyLine))(Str.slice(0, newline.value)(buffer))
+              const decoded = Schema.decodeExit(Schema.fromJsonString(ReadyLine))(Str.slice(0, newline.value)(buffer))
               if (Exit.isFailure(decoded)) {
                 kill()
                 return agentError(`host sent a bad readiness line: ${Str.slice(0, newline.value)(buffer)}`).pipe(Exit.fail, finish)
@@ -587,7 +598,7 @@ export const layer = (
               Scope.provide(scope),
             )
             const info = yield* client.Info().pipe(
-              Effect.mapError((e) => (e instanceof RpcClientError.RpcClientError ? fromClient(e) : e)),
+              Effect.mapError((e) => (isClientError(e) ? fromClient(e) : e)),
               Effect.timeoutOrElse({ duration: Duration.seconds(10), orElse: () => Effect.fail(agentError("host did not answer")) }),
             )
             return { client, scope, info }
@@ -654,7 +665,7 @@ export const layer = (
           const closeRetired = Effect.suspend(() => {
             const conns = [...retired]
             retired.clear()
-            return Effect.forEach(conns, (c) => Scope.close(c.scope, Exit.void), { discard: true })
+            return Effect.forEach(conns, (c) => Scope.close(c.scope, Exit.void), { concurrency: 1, discard: true })
           })
 
           /** Re-dial on the schedule; fail at once if the host is clearly gone. */
@@ -730,7 +741,7 @@ export const layer = (
            */
           const droppedUnder = (conn: Conn, cause: Cause.Cause<unknown>): string | null => {
             const error = Cause.findErrorOption(cause)
-            if (Option.isSome(error) && error.value instanceof RpcClientError.RpcClientError) return error.value.message
+            if (Option.isSome(error) && isClientError(error.value)) return error.value.message
             const defect = Cause.findDefect(cause)
             if (Result.isSuccess(defect) && Socket.isSocketError(defect.success)) return defect.success.message
             if (Cause.hasInterruptsOnly(cause) && (retired.has(conn) || state._tag !== "Connected" || state.conn !== conn)) {
@@ -749,7 +760,7 @@ export const layer = (
                 const exit = yield* Effect.exit(make(conn.client))
                 if (Exit.isSuccess(exit)) return exit.value
                 const why = droppedUnder(conn, exit.cause)
-                if (why === null) return yield* Effect.failCause(exit.cause as Cause.Cause<Exclude<E, RpcClientError.RpcClientError>>)
+                if (why === null) return yield* exit.cause.pipe(notDropped, Effect.failCause)
                 yield* lost(conn, why)
               }
             }).pipe(Effect.raceFirst(whenDetached))
@@ -764,7 +775,7 @@ export const layer = (
             return Deferred.succeed(detachedSignal, undefined).pipe(
               // Let racing calls and streams settle before their connection goes.
               Effect.andThen(Effect.yieldNow),
-              Effect.andThen(Effect.forEach(conns, (c) => Scope.close(c.scope, Exit.void), { discard: true })),
+              Effect.andThen(Effect.forEach(conns, (c) => Scope.close(c.scope, Exit.void), { concurrency: 1, discard: true })),
             )
           })
 
@@ -796,7 +807,7 @@ export const layer = (
                     make(conn.client).pipe(
                       Stream.catchCause((cause) => {
                         const why = droppedUnder(conn, cause)
-                        if (why === null) return Stream.failCause(cause as Cause.Cause<Exclude<E, RpcClientError.RpcClientError>>)
+                        if (why === null) return cause.pipe(notDropped, Stream.failCause)
                         return lost(conn, why).pipe(Effect.as(Stream.suspend(attempt)), Stream.unwrap)
                       }),
                     ),
@@ -906,7 +917,7 @@ export const layer = (
           Effect.flatMap((hooks) => {
             if (hooks) return Effect.void
             const reason = "this session runs no hooks: a policy stopped them when it opened (see the host's log)"
-            return Effect.fail(agentError(reason, new HooksNotRun(reason)))
+            return Effect.fail(agentError(reason, HooksNotRun.make({ message: reason })))
           }),
         )
 
@@ -975,7 +986,7 @@ export const layer = (
           return yield* Effect.when(refuseIfNoHooks(manifest.socket), Effect.sync(() => hookNames(attachOptions.hooks).length > 0)).pipe(
             Effect.andThen(connect(manifest, onScopeClose, answering)),
             Effect.catch((e): Effect.Effect<never, SessionNotFound | AgentError> => {
-              if (e.cause instanceof HooksNotRun) return Effect.fail(e)
+              if (isHooksNotRun(e.cause)) return Effect.fail(e)
               const missing = Effect.fail(notFound(sessionId, e.message))
               return isAlive(manifest.pid) ? missing : Effect.andThen(removeFiles(sessionId), missing)
             }),
@@ -985,7 +996,7 @@ export const layer = (
       const fromFile = (sessionId: SessionId, fromSeq: number): Stream.Stream<SeqEvent, AgentError> =>
         EventFile.read(eventsPath(dir, sessionId), fromSeq).pipe(
           // The session's own ending error as it was; a bad file as an AgentError.
-          Stream.mapError((e) => (e instanceof AgentError ? e : agentError(e.message, e))),
+          Stream.mapError((e) => (isAgentError(e) ? e : agentError(e.message, e))),
         )
 
       const events = (sessionId: SessionId, fromSeq = 0): Stream.Stream<SeqEvent, SessionNotFound | EventsTrimmed | SessionError> =>
@@ -1046,4 +1057,4 @@ export const layer = (
  * @since 0.1.0
  * @category constructors
  */
-export const sessionId = SessionId.make
+export const sessionId = (id: string): SessionId => SessionId.make(id)

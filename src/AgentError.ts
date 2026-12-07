@@ -13,7 +13,7 @@ import { Schema } from "effect"
  * @since 0.1.0
  * @category errors
  */
-export class AgentError extends Schema.TaggedError<AgentError>()("AgentError", {
+export class AgentError extends Schema.TaggedError<AgentError, { readonly brand: unique symbol }>()("AgentError", {
   message: Schema.String,
   provider: Schema.String,
   cause: Schema.optional(Schema.Defect()),

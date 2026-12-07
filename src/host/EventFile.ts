@@ -14,14 +14,17 @@
  * A line without its trailing newline (being written, or cut off by a crash)
  * is not part of the log.
  */
-import { Clock, Effect, Exit, FileSystem, Option, Path, Schema, Stream, String as Str } from "effect"
+import { Clock, DateTime, Effect, Exit, FileSystem, Option, Path, Schema, Stream, String as Str } from "effect"
 import { AgentError } from "../AgentError.ts"
 import { closeSync, fchmodSync, fstatSync, ftruncateSync, futimesSync, openSync, readSync, writeSync } from "../internal/node.ts"
 import { SeqEvent } from "./protocol.ts"
 
 export const suffix = ".events.jsonl"
 
-export class EventFileError extends Schema.TaggedError<EventFileError>()("EventFileError", { message: Schema.String }) {}
+export class EventFileError extends Schema.TaggedError<EventFileError, { readonly brand: unique symbol }>()("EventFileError", { message: Schema.String }) {}
+
+const isEventFileError = Schema.is(EventFileError)
+const isAgentError = Schema.is(AgentError)
 
 const SeqEventJson = Schema.fromJsonString(SeqEvent)
 const encodeLine = Schema.encodeExit(SeqEventJson)
@@ -139,7 +142,7 @@ export const read = (
       )
       return Stream.fromIterable(entries(fd, Math.max(0, from), options.until, options.startOffset ?? 0, path)).pipe(
         Stream.mapEffect((item) =>
-          item instanceof EventFileError || item instanceof AgentError ? Effect.fail(item) : Effect.succeed(item),
+          isEventFileError(item) || isAgentError(item) ? Effect.fail(item) : Effect.succeed(item),
         ),
       )
     }),
@@ -170,7 +173,7 @@ export const openWriter = (path: string, existing: ((entry: SeqEvent) => void) |
   let closed = false
   try {
     fchmodSync(fd, 0o600)
-    const now = new Date()
+    const now = DateTime.toDate(DateTime.nowUnsafe())
     // Fresh mtime first, so a concurrent prune doesn't take it for an expired file.
     futimesSync(fd, now, now)
     const checkpoints: Array<number> = []
@@ -209,7 +212,7 @@ export const openWriter = (path: string, existing: ((entry: SeqEvent) => void) |
         if (closed) return
         closed = true
         try {
-          const at = new Date()
+          const at = DateTime.toDate(DateTime.nowUnsafe())
           futimesSync(fd, at, at)
         } catch {
           // Best effort.

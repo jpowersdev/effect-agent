@@ -33,7 +33,7 @@
  * @since 0.1.0
  */
 import type { HookEvent, HookInput } from "@anthropic-ai/claude-agent-sdk"
-import { Array as Arr, Cause, Effect, FileSystem, Layer, Option, pipe, type PlatformError, Queue, Schema, Semaphore, Stream, String as Str } from "effect"
+import { Array as Arr, Cause, Effect, Exit, FileSystem, Layer, Option, pipe, type PlatformError, Queue, Schema, Scope, Semaphore, Stream, String as Str } from "effect"
 import * as Json from "../internal/json.ts"
 import * as ClaudeSdk from "./ClaudeSdk.ts"
 
@@ -174,8 +174,12 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
 
         const output = yield* Queue.unbounded<ClaudeSdk.Frame, ClaudeSdk.ClaudeSdkError | Cause.Done>()
         let ended = false
-        const abort = new AbortController()
+        // Aborted by `close` and `kill`, as the SDK aborts the hooks of a query that ends.
+        const hooksScope = yield* Scope.make()
+        const hooksSignal = yield* Effect.abortSignal.pipe(Scope.provide(hooksScope))
+        const abortHooks = Scope.close(hooksScope, Exit.void)
         const one = yield* Semaphore.make(1)
+        const withPermit = one.withPermits(1)
 
         // This session's hook calls, by the `in` frame they come before.
         const hooksAt = new Map<number, Array<Extract<ClaudeSdk.RecordLine, { dir: "hook" }>>>()
@@ -194,7 +198,7 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
             for (const matcher of sdkOptions.hooks?.[line.event] ?? []) {
               for (const callback of matcher.hooks) {
                 const hookOutput: unknown = yield* Effect.tryPromise({
-                  try: () => callback(input, toolUseId, { signal: abort.signal }),
+                  try: () => callback(input, toolUseId, { signal: hooksSignal }),
                   catch: (error) => ({ error: String(error) }),
                 }).pipe(Effect.catch((failure) => Effect.succeed(failure)))
                 outputs.push(hookOutput)
@@ -215,7 +219,7 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
               )
             : (hooksAt.get(position) ?? [])
             hooksAt.delete(position)
-            return Effect.forEach(due, callHook, { discard: true })
+            return Effect.forEach(due, callHook, { concurrency: 1, discard: true })
           })
 
         /** Emit `in` frames until the next client action; returns a recorded transport error. */
@@ -256,6 +260,21 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
         const startError = yield* one.withPermit(advance(false))
         if (startError !== undefined) return yield* startError
 
+        const killed = Effect.sync(() => {
+          Queue.failCauseUnsafe(
+            output,
+            Cause.fail(
+              ClaudeSdk.ClaudeSdkError.make({
+                operation: "frames",
+                message: "Claude Code process terminated by signal SIGKILL",
+                errorClass: "process_killed_by_signal",
+                signal: "SIGKILL",
+                exitCode: null,
+              }),
+            ),
+          )
+        })
+
         const query: ClaudeSdk.ClaudeQuery = {
           frames: Stream.fromQueue(output),
           send: (message) =>
@@ -268,41 +287,28 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
               ),
               Effect.andThen(advance(false)),
               Effect.asVoid,
-              one.withPermit,
+              withPermit,
             ),
           interrupt: expect("interrupt", (l) => l.dir === "ctl" && l.call === "interrupt").pipe(
             Effect.andThen(advance(false)),
             Effect.asVoid,
-            one.withPermit,
+            withPermit,
           ),
           endInput: Effect.suspend(() => {
             if (ended) return Effect.void
             const l = recording[cursor]
             if (l !== undefined && l.dir === "ctl" && l.call === "end") cursor++
             return Effect.asVoid(advance(true))
-          }).pipe(one.withPermit),
-          close: Effect.sync(() => {
+          }).pipe(withPermit),
+          close: Effect.suspend(() => {
             ended = true
-            abort.abort()
-            Queue.endUnsafe(output)
+            return Effect.andThen(abortHooks, Effect.sync(() => Queue.endUnsafe(output)))
           }),
           pid: Option.none(),
-          kill: Effect.sync(() => {
-            if (ended) return
+          kill: Effect.suspend(() => {
+            if (ended) return Effect.void
             ended = true
-            abort.abort()
-            Queue.failCauseUnsafe(
-              output,
-              Cause.fail(
-                ClaudeSdk.ClaudeSdkError.make({
-                  operation: "frames",
-                  message: "Claude Code process terminated by signal SIGKILL",
-                  errorClass: "process_killed_by_signal",
-                  signal: "SIGKILL",
-                  exitCode: null,
-                }),
-              ),
-            )
+            return Effect.andThen(abortHooks, killed)
           }),
         }
         yield* Effect.addFinalizer(() => query.close)

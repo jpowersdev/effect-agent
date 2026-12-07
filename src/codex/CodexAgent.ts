@@ -883,7 +883,7 @@ const connectWithHooks = (connect: (args: ReadonlyArray<string>) => Effect.Effec
     const problem = yield* problemOn(conn)
     if (problem !== null) {
       yield* conn.close
-      return yield* agentError(`cannot install hooks: ${problem}`, new Session.HooksNotRun(problem))
+      return yield* agentError(`cannot install hooks: ${problem}`, Session.HooksNotRun.make({ message: problem }))
     }
     if (found.lasting) cache.set(key, found.flags)
     return conn
@@ -917,7 +917,7 @@ const openSession = Effect.fn("CodexAgent.open")(function* (
   const stopper = hookPlan !== null ? Hooks.stoppedByConfig(agentOptions.config) : null
   if (stopper !== null) {
     const problem = `CodexAgent.layer's config sets ${stopper}, which would stop them`
-    return yield* agentError(`cannot install hooks: ${problem}`, new Session.HooksNotRun(problem))
+    return yield* agentError(`cannot install hooks: ${problem}`, Session.HooksNotRun.make({ message: problem }))
   }
   /** Commands that failed, until `afterTool` asks about them. */
   const failedCalls = new Set<string>()

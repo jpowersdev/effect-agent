@@ -6,7 +6,7 @@
  *
  * @internal
  */
-import { Duration, Effect, type Scope, type Stream } from "effect"
+import { Duration, Effect, Schema, type Scope, type Stream } from "effect"
 import { SecureRandom } from "effect/crypto"
 import type { RunOptions } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
@@ -33,7 +33,12 @@ export const agentError =
  *
  * @internal
  */
-export class HooksNotRun extends Error {}
+export class HooksNotRun extends Schema.TaggedError<HooksNotRun, { readonly brand: unique symbol }>()("HooksNotRun", {
+  message: Schema.String,
+}) {}
+
+/** @internal */
+export const isHooksNotRun = Schema.is(HooksNotRun)
 
 /**
  * A `SessionClosed` from `provider`.
@@ -136,7 +141,7 @@ export const make = Effect.fnUntraced(function* (options: {
   const runtime: SessionRuntime = {
     turns,
     emit,
-    emitAll: (events) => Effect.forEach(events, emit, { discard: true }),
+    emitAll: (events) => Effect.forEach(events, emit, { concurrency: 1, discard: true }),
     end,
     ended: hub.ended,
     subscribe: hub.subscribe,

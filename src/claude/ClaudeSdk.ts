@@ -49,7 +49,7 @@ import {
   type SpawnedProcess,
   type SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk"
-import { Array as Arr, Cause, Context, Duration, Effect, Exit, Fiber, FileSystem, Layer, Option, Path, pipe, Queue, Record, Schema, Scope, Stream, String as Str } from "effect"
+import { Array as Arr, Cause, Context, Duration, Effect, Exit, Fiber, FileSystem, Layer, Option, Path, pipe, Predicate, Queue, Record, Schema, Scope, Stream, String as Str } from "effect"
 import * as Env from "../internal/env.ts"
 import * as Json from "../internal/json.ts"
 import { type ChildProcess, homedir, spawn as nodeSpawn } from "../internal/node.ts"
@@ -121,14 +121,16 @@ export const decodeLifecycle = (frame: unknown): CommandLifecycle | undefined =>
  * @since 0.1.0
  * @category errors
  */
-export class ClaudeSdkError extends Schema.TaggedError<ClaudeSdkError>()("ClaudeSdkError", {
+export class ClaudeSdkError extends Schema.TaggedError<ClaudeSdkError, { readonly brand: unique symbol }>()("ClaudeSdkError", {
   operation: Schema.String,
   message: Schema.String,
   /** The SDK's own tag, e.g. `process_killed_by_signal`, `process_exited_nonzero`, `error_result`. */
   errorClass: Schema.NullOr(Schema.String),
   signal: Schema.NullOr(Schema.String),
-  exitCode: Schema.NullOr(Schema.Number),
+  exitCode: Schema.NullOr(Schema.Finite),
 }) {}
+
+const isSdkError = Schema.is(ClaudeSdkError)
 
 /**
  * Map whatever `operation` threw to a `ClaudeSdkError`; a `ClaudeSdkError` passes through.
@@ -138,8 +140,8 @@ export class ClaudeSdkError extends Schema.TaggedError<ClaudeSdkError>()("Claude
 export const toSdkError =
   (operation: string) =>
   (cause: unknown): ClaudeSdkError => {
-    if (cause instanceof ClaudeSdkError) return cause
-    const c = (typeof cause === "object" && cause !== null ? cause : {}) as Record<string, unknown>
+    if (isSdkError(cause)) return cause
+    const c: { readonly [key: PropertyKey]: unknown } = Predicate.isObject(cause) ? cause : {}
     return ClaudeSdkError.make({
       operation,
       message: cause instanceof Error ? cause.message : String(cause),
@@ -496,7 +498,7 @@ export class ClaudeSdk extends Context.Service<
     /** A stored session's transcript; null if the CLI has no record of it in `cwd`. */
     readonly history: (lookup: SessionLookup) => Effect.Effect<HistorySnapshot | null, ClaudeSdkError>
   }
->()("effect-agent/claude/ClaudeSdk") {}
+>()("@jpowersdev/effect-agent/claude/ClaudeSdk") {}
 
 /**
  * @since 0.1.0
@@ -511,7 +513,13 @@ export interface LayerOptions {
 const withStderr = (error: ClaudeSdkError, stderr: string): ClaudeSdkError =>
   stderr === "" || Str.includes("stderr:")(error.message) || (error.signal === null && error.exitCode === null)
     ? error
-    : ClaudeSdkError.make({ ...error, message: `${error.message}. stderr: ${Str.slice(-1000)(stderr)}` })
+    : ClaudeSdkError.make({
+        operation: error.operation,
+        message: `${error.message}. stderr: ${Str.slice(-1000)(stderr)}`,
+        errorClass: error.errorClass,
+        signal: error.signal,
+        exitCode: error.exitCode,
+      })
 
 /** After the SDK's own close: wait for the process, then clear out its process group. */
 const reap = (spawner: ReturnType<typeof makeSpawner>, wait: Duration.Input, grace: Duration.Input) =>
@@ -539,11 +547,12 @@ const recordHooks = (
         matchers ?? [],
         (matcher): HookCallbackMatcher => ({
           ...matcher,
-          hooks: Arr.map(matcher.hooks, (callback) => async (input, toolUseId, opts) => {
+          hooks: Arr.map(matcher.hooks, (callback) => (input, toolUseId, opts) => {
             const at = position()
-            const output = await callback(input, toolUseId, opts)
-            record({ dir: "hook", event: event as HookEvent, position: at, input, output })
-            return output
+            return callback(input, toolUseId, opts).then((output) => {
+              record({ dir: "hook", event: input.hook_event_name, position: at, input, output })
+              return output
+            })
           }),
         }),
       ),
@@ -689,7 +698,7 @@ const openQuery = Effect.fnUntraced(function* (
 
 /** An input stream that never yields: the CLI starts and initializes, but no turn runs. */
 const idleInput = (): AsyncIterable<SDKUserMessage> => ({
-  [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<SDKUserMessage>>(() => {}) }),
+  [Symbol.asyncIterator]: () => ({ next: () => Effect.runPromise(Effect.never) }),
 })
 
 const statusQuery = (options: Options, launch: Launch) =>

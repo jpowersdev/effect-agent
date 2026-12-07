@@ -21,7 +21,7 @@ const encodeMillis = (input: Duration.Input): string | number => {
  * @since 0.2.0
  * @category models
  */
-export const DurationInput = Schema.Union([Schema.String, Schema.Number]).pipe(
+export const DurationInput = Schema.Union([Schema.String, Schema.Finite]).pipe(
   Schema.check(Schema.makeFilter(isDurationInput)),
   Schema.decodeTo(Schema.declare(isDurationInput), {
     decode: SchemaGetter.transform((spec) => Duration.fromInputUnsafe(spec as Duration.Input)),

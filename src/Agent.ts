@@ -131,7 +131,7 @@ export const RunSettings = Schema.Struct({
    */
   mcpServers: Schema.optionalKey(Schema.Record(Schema.String, McpServer)),
   /** Spend cap in USD. Native for Claude; estimated from tokens for Codex. */
-  spendCapUsd: Schema.optionalKey(Schema.Number),
+  spendCapUsd: Schema.optionalKey(Schema.Finite),
   /** Resume an existing session; fails with `SessionNotFound` if the provider has no record of it. */
   resume: Schema.optionalKey(SessionId),
   /**
@@ -416,4 +416,4 @@ export class Agent extends Context.Service<
       options: { readonly cwd: string },
     ) => Effect.Effect<ReadonlyArray<AgentEvent>, SessionNotFound | AgentError>
   }
->()("effect-agent/Agent") {}
+>()("@jpowersdev/effect-agent/Agent") {}

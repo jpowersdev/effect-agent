@@ -66,10 +66,10 @@ export const ClaudeOptionsSpec = Schema.Struct({
 export type ClaudeOptionsSpec = typeof ClaudeOptionsSpec.Type
 
 const ModelPrice = Schema.Struct({
-  input: Schema.Number,
-  cachedInput: Schema.optionalKey(Schema.Number),
-  output: Schema.Number,
-  reasoning: Schema.optionalKey(Schema.Number),
+  input: Schema.Finite,
+  cachedInput: Schema.optionalKey(Schema.Finite),
+  output: Schema.Finite,
+  reasoning: Schema.optionalKey(Schema.Finite),
 })
 
 /**
@@ -260,7 +260,7 @@ export const Manifest = Schema.Struct({
   provider: Provider,
   socket: Schema.String,
   /** The host process's pid. */
-  pid: Schema.Number,
+  pid: Schema.Finite,
   cwd: Schema.String,
   startedAt: Schema.DateTimeUtcFromMillis,
 })
@@ -282,7 +282,7 @@ export type Manifest = typeof Manifest.Type
 export const Ready = Schema.TaggedStruct("Ready", {
   sessionId: SessionId,
   socket: Schema.String,
-  pid: Schema.Number,
+  pid: Schema.Finite,
 })
 
 /**

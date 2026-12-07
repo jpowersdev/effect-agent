@@ -35,7 +35,7 @@ export type Frame =
 
 const RecordingLine = Schema.Union([
   Schema.Struct({ dir: Schema.Literals(["out", "in"]), msg: Schema.Unknown }),
-  Schema.Struct({ dir: Schema.Literal("exit"), exitCode: Schema.NullOr(Schema.Number), signal: Schema.NullOr(Schema.String) }),
+  Schema.Struct({ dir: Schema.Literal("exit"), exitCode: Schema.NullOr(Schema.Finite), signal: Schema.NullOr(Schema.String) }),
 ])
 const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(RecordingLine))
 

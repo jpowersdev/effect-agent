@@ -69,7 +69,7 @@ export interface AgentSession {
  * @since 0.1.0
  * @category errors
  */
-export class SessionNotFound extends Schema.TaggedError<SessionNotFound>()("SessionNotFound", {
+export class SessionNotFound extends Schema.TaggedError<SessionNotFound, { readonly brand: unique symbol }>()("SessionNotFound", {
   message: Schema.String,
   sessionId: SessionId,
 }) {}
@@ -82,7 +82,7 @@ export class SessionNotFound extends Schema.TaggedError<SessionNotFound>()("Sess
  * @since 0.2.0
  * @category errors
  */
-export class SessionClosed extends Schema.TaggedError<SessionClosed>()("SessionClosed", {
+export class SessionClosed extends Schema.TaggedError<SessionClosed, { readonly brand: unique symbol }>()("SessionClosed", {
   message: Schema.String,
   provider: Schema.String,
 }) {}
@@ -95,7 +95,7 @@ export class SessionClosed extends Schema.TaggedError<SessionClosed>()("SessionC
  * @since 0.2.0
  * @category errors
  */
-export class ConnectionLost extends Schema.TaggedError<ConnectionLost>()("ConnectionLost", {
+export class ConnectionLost extends Schema.TaggedError<ConnectionLost, { readonly brand: unique symbol }>()("ConnectionLost", {
   message: Schema.String,
   provider: Schema.String,
 }) {}

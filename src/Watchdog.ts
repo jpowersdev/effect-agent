@@ -108,14 +108,14 @@ export const make = (options: Options): Effect.Effect<Watchdog, never, Scope.Sco
  * @since 0.2.0
  * @category models
  */
-export interface Supervisor {
+export interface Supervisor<E = unknown> {
   /** How long an interrupted turn has to end before the agent process is killed. */
   readonly grace: Duration.Input
   /** Mark the turn as stalled (so it ends `Stalled`). False if it is no longer running: nothing to do. */
   readonly stall: (expiry: Expiry) => Effect.Effect<boolean>
-  readonly interrupt: (expiry: Expiry) => Effect.Effect<unknown, unknown>
+  readonly interrupt: (expiry: Expiry) => Effect.Effect<unknown, E>
   /** Waits for the turn to end (failing counts: the session ended). */
-  readonly turnEnded: (turnId: TurnId) => Effect.Effect<unknown, unknown>
+  readonly turnEnded: (turnId: TurnId) => Effect.Effect<unknown, E>
   /** Kill the agent process, which ends the turn (and the session). */
   readonly kill: Effect.Effect<void>
 }
@@ -129,7 +129,7 @@ export interface Supervisor {
  * @since 0.2.0
  * @category constructors
  */
-export const supervise = (watchdog: Watchdog, supervisor: Supervisor): Effect.Effect<void, never, Scope.Scope> =>
+export const supervise = <E>(watchdog: Watchdog, supervisor: Supervisor<E>): Effect.Effect<void, never, Scope.Scope> =>
   watchdog.expirations.pipe(
     Stream.runForEach((expiry) =>
       Effect.gen(function* () {

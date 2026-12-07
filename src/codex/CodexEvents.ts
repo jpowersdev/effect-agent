@@ -7,6 +7,7 @@
  * @since 0.1.0
  */
 import { Array as Arr, DateTime, Option, Order, pipe, Record } from "effect"
+import * as Json from "../internal/json.ts"
 import type { AccountStatus } from "../Agent.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import { MessageId } from "../Message.ts"
@@ -331,7 +332,7 @@ const textOf = (c: unknown): string | undefined =>
   typeof c === "object" && c !== null && typeof (c as { text?: unknown }).text === "string" ? (c as { text: string }).text : undefined
 
 const textOfContent = (content: ReadonlyArray<unknown> | null | undefined): string =>
-  pipe(content ?? [], Arr.map((c) => textOf(c) ?? JSON.stringify(c)), Arr.join("\n"))
+  pipe(content ?? [], Arr.map((c) => textOf(c) ?? Json.stringify(c)), Arr.join("\n"))
 
 /**
  * The result of a tool-call item, or null if it isn't a tool call.
@@ -361,7 +362,7 @@ export const toolResultOf = (item: P.ThreadItem): { readonly isError: boolean; r
   if (P.isItem(item, "dynamicToolCall")) {
     return { isError: item.status === "failed" || item.success === false, output: textOfContent(item.contentItems) }
   }
-  if (P.isItem(item, "webSearch")) return { isError: false, output: item.results != null ? JSON.stringify(item.results) : "" }
+  if (P.isItem(item, "webSearch")) return { isError: false, output: item.results != null ? Json.stringify(item.results) : "" }
   if (P.isItem(item, "collabAgentToolCall")) return { isError: item.status === "failed", output: item.status ?? "" }
   return null
 }

@@ -57,7 +57,7 @@ export class Launcher extends Context.Service<
      */
     readonly prepare: (context: LaunchContext) => Effect.Effect<Wrap, AgentError, Scope.Scope>
   }
->()("effect-agent/Launcher") {}
+>()("@jpowersdev/effect-agent/Launcher") {}
 
 /**
  * A `Launcher` layer from its `prepare` function.

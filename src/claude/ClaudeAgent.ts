@@ -76,6 +76,7 @@ import type { LimitWindow, LimitWindowStatus } from "../UsageLimit.ts"
 import * as Env from "../internal/env.ts"
 import * as Mcp from "../internal/mcp.ts"
 import * as Session from "../internal/session.ts"
+import * as Json from "../internal/json.ts"
 import * as Launcher from "../Launcher.ts"
 import * as ClaudeSdk from "./ClaudeSdk.ts"
 
@@ -279,36 +280,30 @@ export const sdkHooks = (hooks: Hooks, run: RunHook = Effect.runPromise): NonNul
     )
   }
   if (afterTool !== undefined) {
-    out.PostToolUse = matcher("PostToolUse", async (input, signal) =>
-      addContext(
-        "PostToolUse",
-        await runHook(
-          run,
-          () =>
-            afterTool({
-              callId: input.tool_use_id,
-              name: input.tool_name,
-              input: input.tool_input,
-              output: toolResponseText(input.tool_response),
-              isError: false,
-            }),
-          signal,
-        ),
-      ),
+    out.PostToolUse = matcher("PostToolUse", (input, signal) =>
+      runHook(
+        run,
+        () =>
+          afterTool({
+            callId: input.tool_use_id,
+            name: input.tool_name,
+            input: input.tool_input,
+            output: toolResponseText(input.tool_response),
+            isError: false,
+          }),
+        signal,
+      ).then((text) => addContext("PostToolUse", text)),
     )
-    out.PostToolUseFailure = matcher("PostToolUseFailure", async (input, signal) =>
-      addContext(
-        "PostToolUseFailure",
-        await runHook(
-          run,
-          () => afterTool({ callId: input.tool_use_id, name: input.tool_name, input: input.tool_input, output: input.error, isError: true }),
-          signal,
-        ),
-      ),
+    out.PostToolUseFailure = matcher("PostToolUseFailure", (input, signal) =>
+      runHook(
+        run,
+        () => afterTool({ callId: input.tool_use_id, name: input.tool_name, input: input.tool_input, output: input.error, isError: true }),
+        signal,
+      ).then((text) => addContext("PostToolUseFailure", text)),
     )
   }
   if (beforeStop !== undefined) {
-    out.Stop = matcher("Stop", async (_input, signal) => addContext("Stop", await runHook(run, beforeStop, signal)))
+    out.Stop = matcher("Stop", (_input, signal) => runHook(run, beforeStop, signal).then((text) => addContext("Stop", text)))
   }
   return out
 }
@@ -331,15 +326,17 @@ export const mcpResourceTools: ReadonlyArray<string> = ["ListMcpResourcesTool", 
 export const mcpHooks = (mcp: NonNullable<RunOptions["mcp"]>): Array<HookCallbackMatcher> => {
   const policy = Mcp.policy(mcp)
   const resources = new Set(mcpResourceTools)
-  return matcher("PreToolUse", async (input) => {
+  return matcher("PreToolUse", (input) => {
     const reason = resources.has(input.tool_name)
       ? `${input.tool_name} reads MCP resources, which mcp.allow can't allow`
       : Mcp.isMcpTool(input.tool_name)
         ? Mcp.refusal(policy, input.tool_name)
         : null
-    return reason === null
-      ? {}
-      : { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: Mcp.refusalMessage(reason) } }
+    return Promise.resolve(
+      reason === null
+        ? {}
+        : { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: Mcp.refusalMessage(reason) } },
+    )
   })
 }
 
@@ -512,7 +509,7 @@ export const toolSummary = (name: string, input: unknown): string => {
  */
 export const flattenToolContent = (content: unknown): string => {
   if (typeof content === "string") return content
-  if (!Arr.isArray(content)) return content === undefined || content === null ? "" : JSON.stringify(content)
+  if (!Arr.isArray(content)) return content === undefined || content === null ? "" : Json.stringify(content)
   return pipe(
     content,
     Arr.map((block) => {
@@ -1140,7 +1137,7 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
           if (event._tag === "TurnEnded") lastTurnFailed = event.outcome._tag !== "Succeeded"
           return runtime.emit(event)
         },
-        { discard: true },
+        { concurrency: 1, discard: true },
       )
     })
 

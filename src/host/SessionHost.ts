@@ -37,11 +37,11 @@ import { ensureDir, HostSpec, logPath, ReadyLine } from "./HostSpec.ts"
  * @since 0.1.0
  * @category errors
  */
-export class HostFailed extends Schema.TaggedError<HostFailed>()("HostFailed", {
+export class HostFailed extends Schema.TaggedError<HostFailed, { readonly brand: unique symbol }>()("HostFailed", {
   message: Schema.String,
 }) {}
 
-const encodeReady = Schema.encodeSync(Schema.fromJsonString(ReadyLine))
+const encodeReady = Schema.encodeEffect(Schema.fromJsonString(ReadyLine))
 const describe = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 type Reason = "ended" | "stop" | "sigterm" | "orphan"
@@ -87,7 +87,10 @@ export const run: Effect.Effect<
         if (readySent) return Effect.void
         readySent = true
         // The parent may be gone already; then there is nobody to tell.
-        return Stream.make(`${encodeReady(line)}\n`).pipe(Stream.run(stdio.stdout()), Effect.ignore)
+        return encodeReady(line).pipe(
+          Effect.flatMap((text) => Stream.run(Stream.make(`${text}\n`), stdio.stdout())),
+          Effect.ignore,
+        )
       }).pipe(
         Effect.andThen(
           Effect.sync(() => {
@@ -174,7 +177,7 @@ export const run: Effect.Effect<
         write(`host failed: ${pretty}`)
         return failed(`host failed: ${Str.split(pretty, "\n")[0]}`)
       }),
-      Effect.provide(Logger.layer([fileLogger])),
+      Effect.provideService(Logger.CurrentLoggers, new Set([fileLogger])),
     )
 
     if (!readySent) return yield* failed("host exited before it was ready")

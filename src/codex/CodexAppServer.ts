@@ -22,7 +22,7 @@
  *
  * @since 0.1.0
  */
-import { Array as Arr, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Layer, Option, Path, pipe, Queue, Schema, Scope, Stream } from "effect"
+import { Array as Arr, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Layer, Option, Path, pipe, Predicate, Queue, Schema, Scope, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { AgentError } from "../AgentError.ts"
 import * as Json from "../internal/json.ts"
@@ -39,9 +39,9 @@ const provider = "codex"
  * @since 0.1.0
  * @category errors
  */
-export class CodexRpcError extends Schema.TaggedError<CodexRpcError>()("CodexRpcError", {
+export class CodexRpcError extends Schema.TaggedError<CodexRpcError, { readonly brand: unique symbol }>()("CodexRpcError", {
   method: Schema.String,
-  code: Schema.Number,
+  code: Schema.Finite,
   message: Schema.String,
   data: Schema.optional(Schema.Unknown),
 }) {}
@@ -157,7 +157,7 @@ export class CodexAppServer extends Context.Service<
     /** The codex version, without starting a session. */
     readonly version: Effect.Effect<string | null, AgentError>
   }
->()("effect-agent/codex/CodexAppServer") {}
+>()("@jpowersdev/effect-agent/codex/CodexAppServer") {}
 
 /**
  * Notifications we never use; opting out keeps recordings small and free of account metadata.
@@ -241,6 +241,7 @@ export const makeRpcCore = Effect.fnUntraced(function* (write: (msg: P.Message) 
       const all = [...pending.values()]
       pending.clear()
       return Effect.forEach(all, (p) => Deferred.fail(p.deferred, agentError(`${reason} (waiting for ${p.method})`)), {
+        concurrency: 1,
         discard: true,
       })
     })
@@ -299,7 +300,7 @@ export const makeRpcCore = Effect.fnUntraced(function* (write: (msg: P.Message) 
 })
 
 const RpcErrorBody = Schema.Struct({
-  code: Schema.Number,
+  code: Schema.Finite,
   message: Schema.String,
   data: Schema.optionalKey(Schema.Unknown),
 })
@@ -309,12 +310,12 @@ const RpcErrorBody = Schema.Struct({
  * servers send alongside a result) counts as no error.
  */
 const WireMessage = Schema.Struct({
-  id: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
+  id: Schema.optionalKey(Schema.Union([Schema.String, Schema.Finite])),
   method: Schema.optionalKey(Schema.String),
   params: Schema.optionalKey(Schema.Unknown),
   result: Schema.optionalKey(Schema.Unknown),
   error: RpcErrorBody.pipe(Schema.NullOr, Schema.optionalKey),
-  emittedAtMs: Schema.optionalKey(Schema.Number),
+  emittedAtMs: Schema.optionalKey(Schema.Finite),
 })
 const fromWire = ({ error, ...rest }: typeof WireMessage.Type): P.Message =>
   error === null || error === undefined ? rest : { ...rest, error }
@@ -342,7 +343,8 @@ const INTERNAL_ERROR = -32603
 const childEnv = (env: Readonly<Record<string, string | undefined>> | undefined) => ({ ...env })
 
 const signalOf = (error: unknown): string | null => {
-  const text = `${String(error)} ${String((error as { cause?: unknown })?.cause ?? "")}`
+  const cause: unknown = Predicate.hasProperty(error, "cause") ? (error.cause ?? "") : ""
+  const text = `${String(error)} ${String(cause)}`
   return /signal:? '?(SIG[A-Z0-9]+)/.exec(text)?.[1] ?? null
 }
 

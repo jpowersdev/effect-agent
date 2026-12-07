@@ -411,6 +411,9 @@ export const clientHooks = (bridge: HookBridge.HookBridge): Hooks => ({
 /** A hook's text; only `beforeTool` can refuse, so the bridge never refuses the others. */
 const textOf = (result: BeforeToolResult): Option.Option<string> => (isToolRefusal(result) ? Option.none() : result)
 
+const isAgentError = Schema.is(AgentError)
+const isSessionNotFound = Schema.is(SessionNotFound)
+
 const describe = (cause: Cause.Cause<unknown>): string => {
   const error = Cause.squash(cause)
   return error instanceof Error ? error.message : String(error)
@@ -463,7 +466,7 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       let hooksRun = hasHooks
       if (spec.hooks !== true && Exit.isFailure(opened)) {
         const failure = Cause.findErrorOption(opened.cause)
-        if (Option.isSome(failure) && failure.value instanceof AgentError && failure.value.cause instanceof Session.HooksNotRun) {
+        if (Option.isSome(failure) && isAgentError(failure.value) && Session.isHooksNotRun(failure.value.cause)) {
           yield* Effect.logWarning(`opening without hooks: ${failure.value.message}`)
           yield* Scope.close(sessionScope, Exit.void)
           sessionScope = yield* Scope.fork(hostScope)
@@ -474,7 +477,7 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       if (Exit.isFailure(opened)) {
         const failure = Cause.findErrorOption(opened.cause)
         const error =
-          Option.isSome(failure) && (failure.value instanceof SessionNotFound || failure.value instanceof AgentError)
+          Option.isSome(failure) && (isSessionNotFound(failure.value) || isAgentError(failure.value))
             ? failure.value
             : agentError(`open failed: ${describe(opened.cause)}`)
         yield* Effect.logError("open failed", error)
@@ -589,7 +592,7 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       const once = makeOnce(onceScope, defaults.requestResults)
       /** A span per call (the RPC server's own tracing is off: clients don't send trace context). */
       const traced = (rpc: string) => Effect.withSpan(`Host.${rpc}`, { attributes: { provider, sessionId } })
-      const handlers = HostRpcs.toLayer({
+      const handlers = yield* Layer.build(HostRpcs.toLayer({
         Info: () =>
           Effect.gen(function* () {
             const capabilities = yield* agent.capabilities
@@ -636,7 +639,7 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
                 ),
               )
             : Effect.fail(agentError("TestInvokeHook is for tests only")),
-      })
+      }))
 
       const serverContext = yield* Layer.build(NodeSocketServer.layer({ path: socket })).pipe(Effect.exit)
       if (Exit.isFailure(serverContext)) {
@@ -663,11 +666,11 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       })
       const protocol = yield* RpcServer.makeProtocolSocketServer.pipe(
         Effect.provideService(SocketServer.SocketServer, tracked),
-        Effect.provide(RpcSerialization.layerNdjson),
+        Effect.provideService(RpcSerialization.RpcSerialization, RpcSerialization.ndjson),
       )
       yield* RpcServer.make(HostRpcs, { concurrency: "unbounded", disableTracing: true }).pipe(
         Effect.provideService(RpcServer.Protocol, protocol),
-        Effect.provide(handlers),
+        Effect.provideContext(handlers),
         Effect.forkScoped,
       )
       const clients = Effect.map(protocol.clientIds, (ids) => ids.size)
