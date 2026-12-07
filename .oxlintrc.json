@@ -231,7 +231,8 @@
               "it.layer",
               "it.effect.skipIf",
               "it.live.skipIf",
-              "layer"
+              "layer",
+              "liveNode"
             ]
           }
         ]
