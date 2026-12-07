@@ -1,5 +1,51 @@
 # @jpowersdev/effect-agent
 
+## 0.10.0
+
+### Minor Changes
+
+- [#28](https://github.com/jpowersdev/effect-agent/pull/28) [`e347fdd`](https://github.com/jpowersdev/effect-agent/commit/e347fddc299601ac1dad3edbbd4458c002e49e67) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Add `RunOptions.fork`: with `resume`, `fork: true` goes on with a copy of that session under a new id and leaves the original untouched, so one session can be resumed later or forked many times. `AgentSession.sessionId` and `SessionStarted` report the new id. On Claude it is the SDK's `forkSession`; on Codex, `thread/fork` in place of `thread/resume`, with the same thread overrides. `fork` without `resume` fails `open` with an `AgentError`, and forking a session the provider has no record of fails with `SessionNotFound` naming that session. `capabilities.fork` says whether a provider can. Detached sessions fork too; a host from a release before 0.10.0 doesn't know `fork`, and `open` fails rather than let it write to the session you meant to copy.
+
+- [#28](https://github.com/jpowersdev/effect-agent/pull/28) [`a78eee4`](https://github.com/jpowersdev/effect-agent/commit/a78eee47f1cc0a9da7573d14a54044fa288d2237) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Files, paths, environment variables and random ids now go through Effect's services (`FileSystem`, `Path`, `Config`, `SecureRandom`) instead of Node's built-in modules. The Node calls Effect has no service for (the process the Claude SDK spawns, a detached host, the host's synchronous event log, the Codex hook relay's socket) are in one internal module.
+  
+  **Breaking: every provider layer needs your platform's services.** Provide `NodeServices.layer` from `@effect/platform-node` (or `BunServices.layer`) to the Claude layers too, as the Codex and detached ones already needed:
+  
+  ```ts
+  ClaudeAgent.layer().pipe(
+    Layer.provide(ClaudeSdk.layer()),
+    Layer.provide(NodeServices.layer)
+  )
+  ```
+  
+  - `ClaudeSdk.layer`, `ClaudeAgent.layer`, `CodexAgent.layer`, `CodexAppServer.layer` and `DetachedAgent.layer` now require `FileSystem | Path`, and `SessionHost.run` requires them beside `Stdio` and `ChildProcessSpawner`. `ClaudeReplay.layerFile` requires `FileSystem`.
+  - `ClaudeReplay.load` returns an Effect (`Effect<Recording, PlatformError, FileSystem>`); `ClaudeReplay.parse` still takes the text.
+  - `ProcessTree.markedProcesses`, `ProcessTree.kill` and `ProcessTree.killNow` return Effects that require `FileSystem`.
+  - `HostSpec.defaultDir` is an Effect (`Effect<string>`), no longer a function.
+  
+  Also:
+  
+  - `ReplayOptions.onHook` may return an Effect, which is run before the replay goes on.
+  - On macOS a unix socket path is checked against the platform's limit (103 bytes) rather than Linux's (107), and the Codex hook relay fails with `cannot serve hooks` for a path that is too long, where Node used to cut the path short and the relay could not connect.
+
+- [#28](https://github.com/jpowersdev/effect-agent/pull/28) [`a78eee4`](https://github.com/jpowersdev/effect-agent/commit/a78eee47f1cc0a9da7573d14a54044fa288d2237) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Changes that came with a strict lint ruleset (oxlint with the Effect rules):
+  
+  - **Breaking: service keys** are now `@jpowersdev/effect-agent/<module>` (`Agent`, `Launcher`, `ClaudeSdk`, `CodexAppServer`, `AgentHosts`). This matters only if two copies of the library are loaded, or if you looked a service up by its key string.
+  - **Breaking (types): the error classes carry a brand** (`AgentError`, `SessionNotFound`, `SessionClosed`, `ConnectionLost`, the turn failures, `ClaudeSdkError`, `CodexRpcError`, `EventsTrimmed`, `HostFailed`), so a plain object with the same fields is no longer assignable to one. Build them with `new` or `make`, as before.
+  - **Numbers in schemas are `Schema.Finite`**: `NaN` and the infinities no longer decode or encode (JSON could not carry them anyway). This covers `spendCapUsd`, usage and cost, retry and stall fields, pids and sequence numbers.
+  - `HostSpec`'s Codex `config` is typed as JSON (`Schema.Json`), as `CodexAgent`'s already was, where it was `unknown`.
+  - `Watchdog.Supervisor` takes the error type of its `interrupt` and `turnEnded` effects as a parameter (default `unknown`, as before), and `Watchdog.supervise` is generic in it.
+  - `DetachedAgent.sessionId` is a function declaration rather than an alias of `SessionId.make`; it takes and returns the same.
+
+- [#28](https://github.com/jpowersdev/effect-agent/pull/28) [`bf02ff2`](https://github.com/jpowersdev/effect-agent/commit/bf02ff268fd7b5be7cf402174a2ae7beb4a69e30) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Add `RunOptions.outputSchema`: a JSON Schema every turn of the session answers in. A turn that succeeds carries the parsed answer as `TurnSucceeded.structured` (also on `TurnEnded.outcome`), with `finalText` the same answer as JSON text. A turn that ends without an answer in the schema fails with the new `StructuredOutputFailed`, a member of `TurnFailure`: on Claude when Claude Code gives up asking (`error_max_structured_output_retries`) or lets the turn end without one, on Codex when the final message isn't JSON. The schema is the session's rather than a turn's, because Claude Code takes it once, when it starts (the SDK's `outputFormat`); Codex is sent the same one on every `turn/start`. It isn't stored with the session, so a resume or fork can pass a different one. `capabilities.structuredOutput` says whether a provider can. Detached sessions take it too; `open` fails against a host from a release before 0.10.0, which would drop it.
+  
+  If you match on every `TurnFailure` member exhaustively, add a case for `StructuredOutputFailed`. It only occurs on sessions opened with `outputSchema`.
+
+- [#28](https://github.com/jpowersdev/effect-agent/pull/28) [`44e4a4d`](https://github.com/jpowersdev/effect-agent/commit/44e4a4d348acdd829577f8aa5d51debc2429c42d) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Add `Worktree`: make a git worktree for a session under `~/.effect-agent/worktrees/<project>/<name>`, list every worktree a repository has with what would be lost by deleting it (uncommitted changes, unpushed commits, whether it is merged or squash-merged into the base branch, last commit time), remove one on request (refused when work would be lost unless forced) and prune the records of worktrees whose folders are gone. Nothing is ever removed automatically.
+
+### Patch Changes
+
+- [#26](https://github.com/jpowersdev/effect-agent/pull/26) [`5c5f9e2`](https://github.com/jpowersdev/effect-agent/commit/5c5f9e284eab009a435baa6b725eef845a70ee19) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Update `CodexAgent.defaultPrices` to OpenAI's prices as of 2026-12-07.
+
 ## 0.9.0
 
 ### Minor Changes
