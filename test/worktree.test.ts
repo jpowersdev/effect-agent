@@ -2,6 +2,7 @@
  * Worktree against real git repositories in a temporary folder: a "remote"
  * (bare), a clone of it, and worktrees of the clone.
  */
+import { NodeServices } from "@effect/platform-node"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
 import { execFileSync } from "node:child_process"
@@ -44,10 +45,13 @@ const setup = () => {
   return { dir, remote, repository, root }
 }
 
-const withRepository = <A, E>(use: (paths: ReturnType<typeof setup>) => Effect.Effect<A, E>) =>
+const withRepository = <A, E>(use: (paths: ReturnType<typeof setup>) => Effect.Effect<A, E, Worktree.Services>) =>
   Effect.suspend(() => {
     const paths = setup()
-    return use(paths).pipe(Effect.ensuring(Effect.sync(() => rmSync(paths.dir, { recursive: true, force: true }))))
+    return use(paths).pipe(
+      Effect.ensuring(Effect.sync(() => rmSync(paths.dir, { recursive: true, force: true }))),
+      Effect.provide(NodeServices.layer),
+    )
   })
 
 const find = (all: ReadonlyArray<Worktree.Worktree>, path: string) => {

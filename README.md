@@ -219,6 +219,7 @@ Without one, processes are still stopped when the session ends, and as soon as a
 ## Worktrees
 
 `Worktree` gives a session its own checkout and tells you which checkouts can go.
+It runs git through `ChildProcessSpawner` and uses `FileSystem` and `Path`, so provide `NodeServices.layer` (or Bun's).
 
 ```ts
 import { Worktree } from "@jpowersdev/effect-agent"
