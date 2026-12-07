@@ -363,7 +363,7 @@ CodexAgent.layer().pipe(
 Record with the transports' `record` option. A Codex connection truncates the file and records until it closes; one that starts while another is recording (a `status` call during a session, say) isn't recorded. A Codex replay runs no commands, so it never calls your hooks; test those by calling them directly, or with a real `codex`. Claude recordings also capture SDK hook calls (the event, the CLI's input, what the hooks returned, and where in the frame stream they came). `ClaudeReplay` calls the session's own hooks at those points and reports what they answered to `onHook`. `test/conformance.test.ts` runs the same programs against both providers.
 
 ```sh
-pnpm typecheck && pnpm test
+pnpm typecheck && pnpm lint && pnpm test
 node scripts/live-claude.ts   # live, against the real CLIs (small cost)
 node scripts/live-codex.ts
 ```
