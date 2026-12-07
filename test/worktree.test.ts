@@ -145,7 +145,7 @@ describe("Worktree", () => {
         const theirs = join(dir, "by-hand")
         git(repository, "worktree", "add", "-b", "theirs", theirs, "origin/main")
         const all = yield* Worktree.list({ repository, root })
-        expect(all.map(({ path }) => path).sort()).toEqual([repository, ours.path, theirs].sort())
+        expect(all.map(({ path }) => path).toSorted()).toEqual([repository, ours.path, theirs].toSorted())
         expect(find(all, repository)).toMatchObject({ isMain: true, isOurs: false, safeToRemove: false })
         expect(find(all, ours.path)).toMatchObject({ isMain: false, isOurs: true, branch: Option.some("ours") })
         expect(find(all, theirs)).toMatchObject({ isOurs: false })
@@ -157,7 +157,8 @@ describe("Worktree", () => {
     withRepository(({ repository, root }) =>
       Effect.gen(function* () {
         const made = yield* Worktree.create({ repository, branch: "empty", base: "origin/main", root })
-        expect(find(yield* Worktree.list({ repository, root }), made.path)).toMatchObject({
+        const all = yield* Worktree.list({ repository, root })
+        expect(find(all, made.path)).toMatchObject({
           merged: "merged",
           upstream: "none",
           uncommittedChanges: 0,
@@ -281,9 +282,10 @@ describe("Worktree", () => {
         const before = yield* Worktree.list({ repository, root })
         expect(find(before, gone.path)).toMatchObject({ isMissing: true })
 
-        expect(yield* Worktree.prune({ repository })).toEqual([gone.path])
+        const pruned = yield* Worktree.prune({ repository })
+        expect(pruned).toEqual([gone.path])
         const after = yield* Worktree.list({ repository, root })
-        expect(after.map(({ path }) => path).sort()).toEqual([repository, kept.path].sort())
+        expect(after.map(({ path }) => path).toSorted()).toEqual([repository, kept.path].toSorted())
       }),
     ),
   )
