@@ -529,8 +529,12 @@ export const location = (
   config: ClaudeAgentOptions = {}
 ): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path> => {
   const env = { ...config.env, ...run.env }
-  // Without an override, `transcriptPath` reads the variable itself.
-  return ClaudeSdk.transcriptPath(run.cwd, sessionId, "CLAUDE_CONFIG_DIR" in env ? env.CLAUDE_CONFIG_DIR : undefined)
+  // Without an override, `transcriptPath` reads the variable itself; explicit `undefined` clears it (`null`).
+  return ClaudeSdk.transcriptPath(
+    run.cwd,
+    sessionId,
+    "CLAUDE_CONFIG_DIR" in env ? (env.CLAUDE_CONFIG_DIR ?? null) : undefined
+  )
 }
 
 /**
@@ -972,15 +976,23 @@ export const classifyOutcome = (input: OutcomeInput): TurnOutcome => {
  * @internal
  */
 export const turnUsage = (result: SDKResultMessage): TokenUsage | null => {
-  const u = result.usage as Partial<SDKResultMessage["usage"]> | undefined
+  const u = result.usage as
+    | (Partial<SDKResultMessage["usage"]> & {
+      readonly output_tokens_details?: { readonly thinking_tokens?: number } | null
+    })
+    | undefined
   if (u === undefined || u === null) return null
   const cacheRead = u.cache_read_input_tokens ?? 0
+  const totalOutput = u.output_tokens ?? 0
+  const rawThinking = u.output_tokens_details?.thinking_tokens
+  const reasoningTokens = typeof rawThinking === "number" && Number.isFinite(rawThinking) && rawThinking >= 0
+    ? rawThinking
+    : null
   return {
     inputTokens: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + cacheRead,
     cachedInputTokens: cacheRead,
-    outputTokens: u.output_tokens ?? 0,
-    // Claude's output_tokens already include thinking.
-    reasoningTokens: null
+    outputTokens: reasoningTokens !== null ? Math.max(0, totalOutput - reasoningTokens) : totalOutput,
+    reasoningTokens
   }
 }
 

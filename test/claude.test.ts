@@ -7,12 +7,13 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk"
 import { NodeServices } from "@effect/platform-node"
 import { describe, expect, it } from "@effect/vitest"
-import { DateTime, Effect, Option, Schema } from "effect"
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
+import { ConfigProvider, DateTime, Effect, Layer, Option, Schema } from "effect"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { ClaudeAgent, ClaudeReplay, ClaudeSdk } from "../src/claude/index.ts"
-import { AccountStatus, AgentEvent, refuseTool, SessionId, TurnId } from "../src/index.ts"
+import { AccountStatus, Agent, AgentEvent, refuseTool, SessionId, TurnId } from "../src/index.ts"
 import { standIn } from "./support/fixture.ts"
+import { tmpRoot } from "./support/node.ts"
 
 const sessionId = SessionId.make("11111111-1111-4111-8111-111111111111")
 const turnId = TurnId.make("t1")
@@ -1341,4 +1342,106 @@ describe("ClaudeAgent.isCleanExitAfterFailedTurn", () => {
     expect(ClaudeAgent.isCleanExitAfterFailedTurn({ exitCode: 2, signal: null }, ctx)).toBe(false)
     expect(ClaudeAgent.isCleanExitAfterFailedTurn({ exitCode: null, signal: "SIGKILL" }, ctx)).toBe(false)
   })
+})
+
+describe("ClaudeAgent.turnUsage", () => {
+  it("splits output_tokens_details.thinking_tokens into reasoningTokens when reported", () => {
+    const usage = ClaudeAgent.turnUsage(
+      result({
+        usage: {
+          input_tokens: 6,
+          cache_creation_input_tokens: 387,
+          cache_read_input_tokens: 65700,
+          output_tokens: 259,
+          output_tokens_details: { thinking_tokens: 51 }
+        }
+      })
+    )
+    expect(usage).toEqual({
+      inputTokens: 66093,
+      cachedInputTokens: 65700,
+      outputTokens: 208,
+      reasoningTokens: 51
+    })
+
+    const legacy = ClaudeAgent.turnUsage(result())
+    expect(legacy).toEqual({
+      inputTokens: 113,
+      cachedInputTokens: 100,
+      outputTokens: 7,
+      reasoningTokens: null
+    })
+  })
+})
+
+describe("ClaudeSdk config dir isolation", () => {
+  it.live("history and sessionExists do not fall back to the host CLAUDE_CONFIG_DIR when another dir is configured", () =>
+    Effect.gen(function*() {
+      const root = mkdtempSync(join(tmpRoot, "ea-claude-cfg-"))
+      const hostCfg = join(root, "host-cfg")
+      const emptyCfg = join(root, "empty-cfg")
+      const projectCwd = join(root, "project")
+      mkdirSync(hostCfg, { recursive: true })
+      mkdirSync(emptyCfg, { recursive: true })
+      mkdirSync(projectCwd, { recursive: true })
+      const prev = process.env.CLAUDE_CONFIG_DIR
+      process.env.CLAUDE_CONFIG_DIR = hostCfg
+      try {
+        const sid = SessionId.make("22222222-2222-4222-8222-222222222222")
+        const hostTranscript = yield* ClaudeSdk.transcriptPath(projectCwd, sid, hostCfg).pipe(
+          Effect.provide(NodeServices.layer)
+        )
+        mkdirSync(dirname(hostTranscript), { recursive: true })
+        writeFileSync(
+          hostTranscript,
+          `${
+            JSON.stringify({
+              type: "user",
+              uuid: "u-host",
+              sessionId: sid,
+              parentUuid: null,
+              parent_tool_use_id: null,
+              isSidechain: false,
+              message: { role: "user", content: "from host config" }
+            })
+          }\n`
+        )
+
+        const isolatedLayer = ClaudeAgent.layer({ env: { CLAUDE_CONFIG_DIR: emptyCfg } }).pipe(
+          Layer.provide(ClaudeSdk.layer()),
+          Layer.provide(NodeServices.layer)
+        )
+        const historyErr = yield* Effect.flatMap(Agent, (a) => a.history(sid, { cwd: projectCwd })).pipe(
+          Effect.provide(isolatedLayer),
+          Effect.flip
+        )
+        expect(historyErr._tag).toBe("SessionNotFound")
+
+        const emptyTranscript = yield* ClaudeSdk.transcriptPath(projectCwd, sid, emptyCfg).pipe(
+          Effect.provide(NodeServices.layer)
+        )
+        const exists = yield* Effect.flatMap(
+          ClaudeSdk.ClaudeSdk,
+          (sdk) => sdk.sessionExists({ sessionId: sid, cwd: projectCwd, transcript: emptyTranscript })
+        ).pipe(Effect.provide(ClaudeSdk.layer().pipe(Layer.provide(NodeServices.layer))))
+        expect(exists).toBe(false)
+
+        // Same isolation when CLAUDE_CONFIG_DIR is overridden via Effect's ConfigProvider rather than layer env.
+        const cpProvider = ConfigProvider.fromEnv({ env: { CLAUDE_CONFIG_DIR: emptyCfg } })
+        const cpLayer = ClaudeAgent.layer().pipe(
+          Layer.provide(ClaudeSdk.layer()),
+          Layer.provide(NodeServices.layer),
+          Layer.provideMerge(ConfigProvider.layer(cpProvider))
+        )
+        const cpHistoryErr = yield* Effect.flatMap(Agent, (a) => a.history(sid, { cwd: projectCwd })).pipe(
+          Effect.provide(cpLayer),
+          Effect.flip
+        )
+        expect(cpHistoryErr._tag).toBe("SessionNotFound")
+      } finally {
+        if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR
+        else process.env.CLAUDE_CONFIG_DIR = prev
+        rmSync(root, { recursive: true, force: true })
+      }
+    }))
 })
