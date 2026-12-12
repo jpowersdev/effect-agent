@@ -322,7 +322,7 @@ interface HookChannel {
     readonly hooks: ReadonlyArray<HookName>
     readonly timeoutMs: number
   }) => Stream.Stream<HookStreamItem, unknown>
-  readonly respond: (hookId: string, answer: HookAnswer) => Effect.Effect<void>
+  readonly respond: (hookId: string, answer: HookAnswer, deliveryId?: string) => Effect.Effect<void>
   /** Hooks run here, so they outlive the request that delivered them. */
   readonly scope: Scope.Scope
   readonly agentError: (message: string) => AgentError
@@ -400,7 +400,7 @@ const answerHooks = (channel: HookChannel, hooks: Hooks, timeout: Duration.Durat
           )
         }
         const hookAnswer = yield* Deferred.await(result)
-        yield* channel.respond(request.hookId, hookAnswer)
+        yield* channel.respond(request.hookId, hookAnswer, request.deliveryId)
       })
     const registered = Deferred.makeUnsafe<void, AgentError>()
     yield* channel.requests({ clientId, hooks: names, timeoutMs }).pipe(
@@ -954,7 +954,9 @@ export const layer = (
             yield* answerHooks(
               {
                 requests: (registration) => follow((client) => client.HookRequests(registration)),
-                respond: (hookId, answer) => call((c) => c.HookResponse({ hookId, ...answer })).pipe(Effect.ignore),
+                respond: (hookId, answer, deliveryId) =>
+                  call((c) => c.HookResponse({ hookId, ...answer, ...(deliveryId !== undefined && { deliveryId }) }))
+                    .pipe(Effect.ignore),
                 scope: sessionScope,
                 agentError
               },

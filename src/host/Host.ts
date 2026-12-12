@@ -673,7 +673,8 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
         AwaitMessage: ({ messageId }) =>
           log.awaitMessage(messageId).pipe(Effect.flatMap(settle), replyOrDrop("AwaitMessage"), traced("AwaitMessage")),
         HookRequests: (answerer) => hookBridge.register(answerer),
-        HookResponse: ({ hookId, result, refuse }) => hookBridge.respond(hookId, result, refuse),
+        HookResponse: ({ hookId, result, refuse, deliveryId }) =>
+          hookBridge.respond(hookId, result, refuse, deliveryId),
         TestInvokeHook: ({ requestId, hook, call }) =>
           spec.testInvokeHook === true
             ? once(
