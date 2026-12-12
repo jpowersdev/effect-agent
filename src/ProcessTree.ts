@@ -121,8 +121,10 @@ export const kill = (
 ): Effect.Effect<void, never, FileSystem.FileSystem> =>
   Effect.gen(function*() {
     const group = options.pid !== undefined ? -options.pid : undefined
-    /** Marked processes found so far; each is sent SIGTERM once, when found. */
-    const known = new Set<number>()
+    /** Marked processes already sent SIGTERM, so each is signalled at most once. */
+    const signalled = new Set<number>()
+    /** Marked processes still alive at the most recent `/proc` scan. */
+    let live = new Set<number>()
     const signalAll = (pids: Iterable<number>, sig: NodeJS.Signals | 0) => {
       let alive = false
       for (const p of pids) alive = signal(p, sig) || alive
@@ -131,13 +133,14 @@ export const kill = (
     /** Sweep /proc for marked processes not seen yet, and SIGTERM them (but not `skip`). Whether any is alive. */
     const terminateNew = Effect.fnUntraced(function*(skip: ReadonlySet<number> = new Set()) {
       const marked = yield* markedProcesses(marker)
-      const found = Arr.filter(marked, (p) => !known.has(p))
-      for (const p of found) known.add(p)
-      const signalled = signalAll(
+      live = new Set(marked)
+      const found = Arr.filter(marked, (p) => !signalled.has(p))
+      for (const p of found) signalled.add(p)
+      const sent = signalAll(
         Arr.filter(found, (p) => !skip.has(p)),
         "SIGTERM"
       )
-      return signalled || Arr.some(found, isAlive)
+      return sent || Arr.some(marked, isAlive)
     })
     // Sweep before signalling the group, so the members found now are exactly those the
     // group signal reaches: they aren't signalled twice. Anything found later is.
@@ -157,7 +160,7 @@ export const kill = (
     // environ), and every time the known ones have gone (the group may live on through one).
     let checks = 0
     const allGone = Effect.gen(function*() {
-      const knownAlive = signalAll(known, 0)
+      const knownAlive = signalAll(live, 0)
       const sweep = !knownAlive || ++checks % 4 === 0
       const swept = sweep ? yield* terminateNew() : false
       if (knownAlive || swept) return false
@@ -168,10 +171,10 @@ export const kill = (
       Effect.timeoutOption(options.grace ?? Duration.seconds(3))
     )
     if (Option.isSome(done)) return
+    // Only escalate to processes currently carrying the marker (never stale PIDs that may have been reused).
     const left = yield* markedProcesses(marker)
-    for (const p of left) known.add(p)
     if (group !== undefined) signal(group, "SIGKILL")
-    signalAll(known, "SIGKILL")
+    signalAll(left, "SIGKILL")
   })
 
 /**
