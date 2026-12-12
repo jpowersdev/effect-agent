@@ -502,6 +502,16 @@ export const make = (options: Options = {}) =>
             })
           )
 
+        let closing = false
+        let exitRecorded = false
+        const recordExit = (info: ProcessExit): Effect.Effect<void> =>
+          Effect.suspend(() => {
+            if (closing || exitRecorded) return Effect.void
+            exitRecorded = true
+            recorder.record({ dir: "exit", exitCode: info.exitCode, signal: info.signal })
+            return flush
+          })
+
         const reader = yield* Stream.decodeText(handle.stdout).pipe(
           Stream.splitLines,
           Stream.runForEach((line) =>
@@ -531,6 +541,7 @@ export const make = (options: Options = {}) =>
               ? { exitCode: exit.value, signal: null }
               : { exitCode: null, signal: exit.cause.pipe(Cause.squash, signalOf) }
             const ended = Effect.gen(function*() {
+              yield* recordExit(info)
               yield* core.failPending(
                 `codex app-server exited (${info.signal ?? `code ${info.exitCode}`})${
                   stderrTail.length > 0 ? `: ${pipe(stderrTail, Arr.takeRight(3), Arr.join(" | "))}` : ""
@@ -549,13 +560,21 @@ export const make = (options: Options = {}) =>
           Effect.forkScoped
         )
 
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            closing = true
+          })
+        )
+
         const close = Effect.gen(function*() {
+          closing = true
           yield* core.failPending("connection closed")
           yield* Effect.ignore(handle.kill({ killSignal: "SIGTERM", forceKillAfter }))
           yield* sweep
           yield* flush
         })
         const kill = Effect.gen(function*() {
+          closing = true
           yield* core.failPending("connection killed")
           yield* Effect.ignore(handle.kill({ killSignal: "SIGTERM", forceKillAfter: Duration.seconds(2) }))
           yield* withFs(ProcessTree.kill(marker, { pid: handle.pid, grace: Duration.seconds(2) }))
