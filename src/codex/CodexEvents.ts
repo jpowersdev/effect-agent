@@ -238,8 +238,15 @@ export const stalledFailure = (stall: { readonly idleMs: number; readonly inTool
 const throttleKinds: ReadonlySet<string> = new Set<P.CodexErrorKind>([
   "rateLimitExceeded",
   "serverOverloaded",
+  "policyCapacityUnavailable",
   "responseStreamDisconnected",
   "responseTooManyFailedAttempts"
+])
+
+const providerSpendLimitKinds: ReadonlySet<string> = new Set<P.CodexErrorKind>([
+  "apiKeySpendLimitExceeded",
+  "projectSpendLimitExceeded",
+  "organizationSpendLimitExceeded"
 ])
 
 /**
@@ -294,6 +301,9 @@ export const classifyOutcome = (turn: P.Turn, ctx: OutcomeContext): TurnOutcome 
   if (is("contextWindowExceeded")) return ContextExhausted.make({ message })
   if (is("sessionBudgetExceeded")) {
     return SpendCapReached.make({ message, capUsd: ctx.capUsd ?? 0, spentUsd: null, estimated: false })
+  }
+  if (kind !== null && providerSpendLimitKinds.has(kind)) {
+    return SpendCapReached.make({ message, capUsd: null, spentUsd: null, estimated: false })
   }
   if (kind !== null && throttleKinds.has(kind)) return Throttled.make({ message, retriesLeft: 0 })
   return AgentFailed.make({ message, kind })
