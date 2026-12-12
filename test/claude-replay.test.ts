@@ -494,4 +494,52 @@ describe("ClaudeAgent over recordings", () => {
       )
     )
   })
+
+  it.effect("end() with zero sends does not replay unsubmitted turns from the recording", () =>
+    Effect.gen(function*() {
+      const session = yield* (yield* Agent).open({ cwd })
+      const { events, fiber } = yield* collect(session)
+      yield* session.end
+      yield* Fiber.join(fiber)
+      expect(events.filter((e) => e._tag === "TurnEnded")).toEqual([])
+    }).pipe(Effect.provide(replay("queue"))))
+
+  it.effect("indexed hook recordings invoke each PreToolUse callback once when mcp and beforeTool are both set", () => {
+    const base = ClaudeReplay.parse(readFileSync(fixture("simple-turn"), "utf8"))
+    const hookInput = {
+      hook_event_name: "PreToolUse",
+      tool_name: "Bash",
+      tool_use_id: "t1",
+      tool_input: { command: "ls" }
+    }
+    const recording: ClaudeReplay.Recording = [
+      ...base.slice(0, 2),
+      { dir: "hook", event: "PreToolUse", position: 1, index: 0, input: hookInput, output: {} },
+      { dir: "hook", event: "PreToolUse", position: 1, index: 1, input: hookInput, output: {} },
+      ...base.slice(2)
+    ]
+    return Effect.gen(function*() {
+      let calls = 0
+      const session = yield* (yield* Agent).open({
+        cwd,
+        mcp: { allow: ["*"] },
+        hooks: {
+          beforeTool: () =>
+            Effect.sync(() => {
+              calls++
+              return Option.none()
+            })
+        }
+      })
+      yield* session.turn("pong")
+      expect(calls).toBe(1)
+    }).pipe(
+      Effect.provide(
+        ClaudeAgent.layer().pipe(
+          Layer.provide(ClaudeReplay.layer(recording)),
+          Layer.provide(NodeServices.layer)
+        )
+      )
+    )
+  })
 })

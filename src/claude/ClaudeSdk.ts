@@ -213,6 +213,8 @@ export type RecordLine =
     readonly dir: "hook"
     readonly event: HookEvent
     readonly position: number
+    /** Index of the recorded callback within `hooks[event]` (omitted in older recordings). */
+    readonly index?: number
     readonly input: unknown
     readonly output: unknown
   }
@@ -581,22 +583,28 @@ const recordHooks = (
 ): NonNullable<Options["hooks"]> =>
   pipe(
     Record.toEntries<string, Array<HookCallbackMatcher> | undefined>(hooks),
-    Arr.map(([event, matchers]): [string, Array<HookCallbackMatcher>] => [
-      event,
-      Arr.map(
-        matchers ?? [],
-        (matcher): HookCallbackMatcher => ({
-          ...matcher,
-          hooks: Arr.map(matcher.hooks, (callback) => (input, toolUseId, opts) => {
-            const at = position()
-            return callback(input, toolUseId, opts).then((output) => {
-              record({ dir: "hook", event: input.hook_event_name, position: at, input, output })
-              return output
+    Arr.map(([event, matchers]): [string, Array<HookCallbackMatcher>] => {
+      let nextIndex = 0
+      return [
+        event,
+        Arr.map(
+          matchers ?? [],
+          (matcher): HookCallbackMatcher => ({
+            ...matcher,
+            hooks: Arr.map(matcher.hooks, (callback) => {
+              const index = nextIndex++
+              return (input, toolUseId, opts) => {
+                const at = position()
+                return callback(input, toolUseId, opts).then((output) => {
+                  record({ dir: "hook", event: input.hook_event_name, position: at, index, input, output })
+                  return output
+                })
+              }
             })
           })
-        })
-      )
-    ]),
+        )
+      ]
+    }),
     Record.fromEntries
   )
 

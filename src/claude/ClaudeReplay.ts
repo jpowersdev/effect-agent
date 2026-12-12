@@ -233,15 +233,17 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
             const toolUseId = Predicate.hasProperty(input, "tool_use_id") && typeof input.tool_use_id === "string"
               ? input.tool_use_id
               : undefined
+            const callbacks = Arr.flatMap(sdkOptions.hooks?.[line.event] ?? [], (matcher) => matcher.hooks)
+            const targets = line.index !== undefined
+              ? (callbacks[line.index] !== undefined ? [callbacks[line.index]] : [])
+              : callbacks
             const outputs: Array<unknown> = []
-            for (const matcher of sdkOptions.hooks?.[line.event] ?? []) {
-              for (const callback of matcher.hooks) {
-                const hookOutput: unknown = yield* Effect.tryPromise({
-                  try: () => callback(input, toolUseId, { signal: hooksSignal }),
-                  catch: (error) => ({ error: String(error) })
-                }).pipe(Effect.catch((failure) => Effect.succeed(failure)))
-                outputs.push(hookOutput)
-              }
+            for (const callback of targets) {
+              const hookOutput: unknown = yield* Effect.tryPromise({
+                try: () => callback(input, toolUseId, { signal: hooksSignal }),
+                catch: (error) => ({ error: String(error) })
+              }).pipe(Effect.catch((failure) => Effect.succeed(failure)))
+              outputs.push(hookOutput)
             }
             const observed = options.onHook?.({ event: line.event, input, outputs, recorded: line.output })
             if (Effect.isEffect(observed)) yield* observed
@@ -262,13 +264,19 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
           })
 
         /** Emit `in` frames until the next client action; returns a recorded transport error. */
-        const advance = (untilEnd: boolean): Effect.Effect<ClaudeSdk.ClaudeSdkError | undefined> =>
+        const advance = (ending: boolean): Effect.Effect<ClaudeSdk.ClaudeSdkError | undefined> =>
           Effect.gen(function*() {
             while (cursor < recording.length) {
               if (ended) return undefined
               const l = recording[cursor]
               if (l.dir === "ctl" && l.call === "open") break
-              if ((l.dir === "out" || l.dir === "ctl") && !untilEnd) return undefined
+              if (l.dir === "out" || l.dir === "ctl") {
+                if (!ending) return undefined
+                // Never replay turns the caller did not submit.
+                ended = true
+                Queue.endUnsafe(output)
+                return undefined
+              }
               cursor++
               if (l.dir === "in") {
                 yield* hooksBefore(received)
@@ -336,8 +344,15 @@ export const layer = (all: Recording, options: ReplayOptions = {}): Layer.Layer<
           endInput: Effect.suspend(() => {
             if (ended) return Effect.void
             const l = recording[cursor]
-            if (l !== undefined && l.dir === "ctl" && l.call === "end") cursor++
-            return Effect.asVoid(advance(true))
+            if (l !== undefined && l.dir === "ctl" && l.call === "end") {
+              cursor++
+              return Effect.asVoid(advance(true))
+            }
+            if (l === undefined || (l.dir === "ctl" && l.call === "open")) return Effect.asVoid(advance(true))
+            // Caller ended before recorded client actions: close cleanly without replaying unsubmitted turns.
+            ended = true
+            Queue.endUnsafe(output)
+            return Effect.void
           }).pipe(withPermit),
           close: Effect.suspend(() => {
             ended = true
