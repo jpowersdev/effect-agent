@@ -28,6 +28,7 @@ export {
   fstatSync,
   ftruncateSync,
   futimesSync,
+  linkSync,
   openSync,
   readFileSync,
   readSync,
@@ -50,6 +51,10 @@ export { homedir, tmpdir } from "node:os"
 // semantics without a redesign of the relay.
 // oxlint-disable-next-line effecttsgo/node-builtin-import
 export { createServer, type Socket } from "node:net"
+
+// Synchronous SHA-256 for deriving fixed-length abstract Unix socket lock names on Linux.
+// oxlint-disable-next-line effecttsgo/node-builtin-import
+export { createHash } from "node:crypto"
 
 /**
  * The longest unix socket path, in bytes: `sun_path` is 104 bytes on macOS

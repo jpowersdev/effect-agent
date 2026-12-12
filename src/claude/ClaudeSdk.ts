@@ -213,6 +213,8 @@ export type RecordLine =
     readonly dir: "hook"
     readonly event: HookEvent
     readonly position: number
+    /** Index of the recorded callback within `hooks[event]` (omitted in older recordings). */
+    readonly index?: number
     readonly input: unknown
     readonly output: unknown
   }
@@ -284,13 +286,14 @@ export const configDirFromEnv: Effect.Effect<string | undefined> = Env.variable(
 export const transcriptPath = (
   cwd: string,
   sessionId: string,
-  configDir?: string
+  /** `undefined`: inherit `$CLAUDE_CONFIG_DIR` or `~/.claude`; `null`: explicitly unset (`~/.claude`). */
+  configDir?: string | null
 ): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     const paths = yield* Path.Path
     const fromEnv = configDir === undefined ? yield* configDirFromEnv : undefined
-    const root = configDir ?? fromEnv ?? paths.join(homedir(), ".claude")
+    const root = (configDir === null ? undefined : configDir) ?? fromEnv ?? paths.join(homedir(), ".claude")
     const canonicalCwd = yield* fs.realPath(cwd).pipe(Effect.orElseSucceed(() => paths.resolve(cwd)))
     return paths.join(Str.normalize("NFC")(root), "projects", encodeProjectDir(canonicalCwd), `${sessionId}.jsonl`)
   })
@@ -580,22 +583,28 @@ const recordHooks = (
 ): NonNullable<Options["hooks"]> =>
   pipe(
     Record.toEntries<string, Array<HookCallbackMatcher> | undefined>(hooks),
-    Arr.map(([event, matchers]): [string, Array<HookCallbackMatcher>] => [
-      event,
-      Arr.map(
-        matchers ?? [],
-        (matcher): HookCallbackMatcher => ({
-          ...matcher,
-          hooks: Arr.map(matcher.hooks, (callback) => (input, toolUseId, opts) => {
-            const at = position()
-            return callback(input, toolUseId, opts).then((output) => {
-              record({ dir: "hook", event: input.hook_event_name, position: at, input, output })
-              return output
+    Arr.map(([event, matchers]): [string, Array<HookCallbackMatcher>] => {
+      let nextIndex = 0
+      return [
+        event,
+        Arr.map(
+          matchers ?? [],
+          (matcher): HookCallbackMatcher => ({
+            ...matcher,
+            hooks: Arr.map(matcher.hooks, (callback) => {
+              const index = nextIndex++
+              return (input, toolUseId, opts) => {
+                const at = position()
+                return callback(input, toolUseId, opts).then((output) => {
+                  record({ dir: "hook", event: input.hook_event_name, position: at, index, input, output })
+                  return output
+                })
+              }
             })
           })
-        })
-      )
-    ]),
+        )
+      ]
+    }),
     Record.fromEntries
   )
 
@@ -773,10 +782,26 @@ const sessionInfo = (sessionId: string, cwd: string): Effect.Effect<SDKSessionIn
     Effect.orElseSucceed(() => undefined)
   )
 
-const readHistory = ({ sessionId, cwd, transcript }: SessionLookup, fs: FileSystem.FileSystem) =>
+const isHostDefaultTranscript = (
+  { sessionId, cwd, transcript }: SessionLookup,
+  fs: FileSystem.FileSystem,
+  paths: Path.Path
+): Effect.Effect<boolean> =>
+  // Compare against the actual process environment directory the Claude SDK reads,
+  // not Effect's ConfigProvider (which may override CLAUDE_CONFIG_DIR independently).
+  transcriptPath(cwd, sessionId, Env.host()["CLAUDE_CONFIG_DIR"] ?? null).pipe(
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(Path.Path, paths),
+    Effect.map((hostDefault) => paths.resolve(transcript) === paths.resolve(hostDefault))
+  )
+
+const readHistory = (lookup: SessionLookup, fs: FileSystem.FileSystem, paths: Path.Path) =>
   Effect.gen(function*() {
+    const { sessionId, cwd, transcript } = lookup
     const failed = toSdkError("history")
-    const info = (yield* sessionInfo(sessionId, cwd)) ?? null
+    const usesHostConfigDir = yield* isHostDefaultTranscript(lookup, fs, paths)
+    // Only consult host-env SDK lookups when the effective config dir matches the host's.
+    const info = usesHostConfigDir ? ((yield* sessionInfo(sessionId, cwd)) ?? null) : null
     const there = yield* fs.exists(transcript).pipe(Effect.orElseSucceed(() => false))
     const text = there ? yield* fs.readFileString(transcript).pipe(Effect.mapError(failed)) : null
     if (info === null && text === null) return null
@@ -795,10 +820,11 @@ const readHistory = ({ sessionId, cwd, transcript }: SessionLookup, fs: FileSyst
       append: () => Promise.resolve(),
       load: (key) => Promise.resolve(key.subpath === undefined ? bridged : null)
     }
-    const messages = yield* Effect.tryPromise({
+    const fromStore = Effect.tryPromise({
       try: () => getSessionMessages(sessionId, { dir: cwd, includeSystemMessages: true, sessionStore: store }),
       catch: failed
-    }).pipe(Effect.catch(() => plain))
+    })
+    const messages = yield* (usesHostConfigDir ? fromStore.pipe(Effect.catch(() => plain)) : fromStore)
     const snapshot: HistorySnapshot = { info, messages: restoreSystemFields(messages, entries) }
     return snapshot
   })
@@ -824,12 +850,14 @@ export const layer = (options: LayerOptions = {}): Layer.Layer<ClaudeSdk, never,
       const record = (line: RecordLine) => recorder?.record(line)
       return ClaudeSdk.of({
         open: (sdkOptions, launch = noLaunch) => openQuery(sdkOptions, launch, recorder, fs),
-        sessionExists: ({ sessionId, cwd, transcript }) =>
-          Effect.flatMap(
-            sessionInfo(sessionId, cwd),
-            (info) =>
-              info !== undefined ? Effect.succeed(true) : fs.exists(transcript).pipe(Effect.orElseSucceed(() => false))
-          ),
+        sessionExists: (lookup) =>
+          Effect.gen(function*() {
+            const usesHostConfigDir = yield* isHostDefaultTranscript(lookup, fs, paths)
+            if (!usesHostConfigDir) return yield* fs.exists(lookup.transcript).pipe(Effect.orElseSucceed(() => false))
+            const info = yield* sessionInfo(lookup.sessionId, lookup.cwd)
+            if (info !== undefined) return true
+            return yield* fs.exists(lookup.transcript).pipe(Effect.orElseSucceed(() => false))
+          }),
         version: bundledVersion.pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
           Effect.provideService(Path.Path, paths)
@@ -840,7 +868,7 @@ export const layer = (options: LayerOptions = {}): Layer.Layer<ClaudeSdk, never,
             Effect.tap((status) => Effect.sync(() => record({ dir: "status", status })))
           ),
         history: (lookup) =>
-          readHistory(lookup, fs).pipe(
+          readHistory(lookup, fs, paths).pipe(
             Effect.tap((history) =>
               Effect.sync(() => record({ dir: "history", sessionId: lookup.sessionId, cwd: lookup.cwd, history }))
             )

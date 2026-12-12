@@ -124,7 +124,9 @@ export type HookCall = typeof HookCall.Type
 export const HookRequest = Schema.TaggedStruct("HookRequest", {
   hookId: Schema.String,
   hook: HookName,
-  call: Schema.NullOr(HookCall)
+  call: Schema.NullOr(HookCall),
+  /** Identifies one assignment of `hookId` to a client, so stale answers after reassignment are ignored. */
+  deliveryId: Schema.optionalKey(Schema.String)
 })
 /**
  * @since 0.1.0
@@ -193,7 +195,12 @@ export class HostRpcs extends RpcGroup.make(
    * `refuse`, and adds the reason as text. Late or repeated answers are ignored.
    */
   Rpc.make("HookResponse", {
-    payload: { hookId: Schema.String, result: Schema.NullOr(Schema.String), refuse: Schema.optionalKey(Schema.Boolean) }
+    payload: {
+      hookId: Schema.String,
+      result: Schema.NullOr(Schema.String),
+      refuse: Schema.optionalKey(Schema.Boolean),
+      deliveryId: Schema.optionalKey(Schema.String)
+    }
   }),
   /** Internal, tests only (`HostSpec.testInvokeHook`): run a hook through the bridge as the agent would. */
   Rpc.make("TestInvokeHook", {

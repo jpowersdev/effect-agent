@@ -61,7 +61,7 @@ import { type Hooks, isToolRefusal } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import * as Json from "../internal/json.ts"
 import * as Mcp from "../internal/mcp.ts"
-import { createServer, maxSocketPathBytes, type Socket } from "../internal/node.ts"
+import { createServer, maxSocketPathBytes, type Socket, tmpdir } from "../internal/node.ts"
 import * as P from "./protocol.ts"
 
 /**
@@ -417,6 +417,49 @@ export const answer = (
     Effect.succeed(Str.startsWith("mcp ")(line) ? Mcp.refusalMessage("effect-agent could not check it") : "")
   ))
 
+const shortSocketPath = (
+  fs: FileSystem.FileSystem,
+  paths: Path.Path
+): Effect.Effect<string, AgentError, Scope.Scope> =>
+  Effect.gen(function*() {
+    const mapDirError = Effect.mapError((cause: unknown) =>
+      AgentError.make({ message: "cannot make a directory for the hooks socket", provider: "codex", cause })
+    )
+    const fallbackRoot = "/tmp"
+    const tryFallback = () =>
+      Effect.gen(function*() {
+        const hasFallback = yield* fs.exists(fallbackRoot).pipe(Effect.orElseSucceed(() => false))
+        if (!hasFallback) return null
+        const dir = yield* fs.makeTempDirectoryScoped({ directory: fallbackRoot, prefix: "ea-hk-" }).pipe(mapDirError)
+        yield* fs.chmod(dir, 0o700).pipe(Effect.ignore)
+        return dir
+      })
+
+    const estimated = paths.join(tmpdir(), "ea-hooks-123456", "s")
+    let dir: string
+    if (Buffer.byteLength(estimated) > maxSocketPathBytes) {
+      const fb = yield* tryFallback()
+      dir = fb ?? (yield* fs.makeTempDirectoryScoped({ prefix: "ea-hooks-" }).pipe(mapDirError))
+    } else {
+      dir = yield* fs.makeTempDirectoryScoped({ prefix: "ea-hooks-" }).pipe(mapDirError)
+      if (Buffer.byteLength(paths.join(dir, "s")) > maxSocketPathBytes) {
+        const fb = yield* tryFallback()
+        if (fb !== null) {
+          yield* fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore)
+          dir = fb
+        }
+      }
+    }
+    const path = paths.join(dir, "s")
+    if (Buffer.byteLength(path) > maxSocketPathBytes) {
+      return yield* AgentError.make({
+        message: `cannot serve hooks on ${path}: too long for a unix socket`,
+        provider: "codex"
+      })
+    }
+    return path
+  })
+
 /**
  * Serves the relay (hooks, and MCP checks against `mcp`) for the session's
  * scope, and returns the socket's path. A relay that goes away (Codex stopped
@@ -437,18 +480,7 @@ export const serve = (
     const context = yield* Effect.context()
     const run = Effect.runForkWith(Context.omit(Tracer.ParentSpan)(context))
     // Removed when the scope closes, after the server has stopped (finalizers run in reverse).
-    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "ea-hooks-" }).pipe(
-      Effect.mapError((cause) =>
-        AgentError.make({ message: "cannot make a directory for the hooks socket", provider: "codex", cause })
-      )
-    )
-    const path = paths.join(dir, "s")
-    if (Buffer.byteLength(path) > maxSocketPathBytes) {
-      return yield* AgentError.make({
-        message: `cannot serve hooks on ${path}: too long for a unix socket`,
-        provider: "codex"
-      })
-    }
+    const path = yield* shortSocketPath(fs, paths)
     return yield* Effect.acquireRelease(
       Effect.callback<
         { readonly path: string; readonly stop: () => void; readonly running: Set<Fiber.Fiber<void>> },

@@ -290,4 +290,36 @@ describe("Worktree", () => {
         expect(after.map(({ path }) => path).toSorted()).toEqual([repository, kept.path].toSorted())
       })
     ))
+
+  it.live("does not treat a detached commit as merged when origin/HEAD is absent", () =>
+    withRepository(({ dir, repository, root }) =>
+      Effect.gen(function*() {
+        git(repository, "remote", "remove", "origin")
+        const detached = join(dir, "detached-wt")
+        git(repository, "worktree", "add", "--detach", detached, "HEAD")
+        commit(detached, "detached.txt", "only here\n", "Detached commit")
+
+        const listed = yield* Worktree.list({ repository: detached, root })
+        const entry = find(listed, detached)
+        expect(entry).toMatchObject({ merged: "no", safeToRemove: false })
+
+        const refused = yield* Effect.flip(Worktree.remove({ repository: detached, path: detached, root }))
+        expect(refused._tag).toBe("WorkWouldBeLost")
+        expect(existsSync(detached)).toBe(true)
+      })
+    ))
+
+  it.live("prune does not report a locked offline worktree as pruned", () =>
+    withRepository(({ repository, root }) =>
+      Effect.gen(function*() {
+        const locked = yield* Worktree.create({ repository, branch: "locked-offline", base: "origin/main", root })
+        git(repository, "worktree", "lock", locked.path)
+        rmSync(locked.path, { recursive: true, force: true })
+
+        const pruned = yield* Worktree.prune({ repository })
+        expect(pruned).toEqual([])
+        const listed = yield* Worktree.list({ repository, root })
+        expect(find(listed, locked.path)).toMatchObject({ isLocked: true, isMissing: true })
+      })
+    ))
 })

@@ -333,17 +333,18 @@ const mainCheckout = (
     return path.basename(commonDir) === ".git" ? path.dirname(commonDir) : commonDir
   })
 
-/** The branch a repository's work is merged into, as its remote names it. */
+/** The branch (or main checkout commit) a repository's work is merged into. Never returns literal `HEAD`. */
 const defaultBase = (
-  repository: string
-): Effect.Effect<string, WorktreeError, ChildProcessSpawner.ChildProcessSpawner> =>
-  Effect.flatMap(
-    run(repository, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]),
-    ({ code, stdout }) =>
-      code === 0
-        ? Effect.succeed(Str.trim(stdout))
-        : Effect.map(git(repository, ["branch", "--show-current"]), (current) => current || "HEAD")
-  )
+  main: string
+): Effect.Effect<string | null, WorktreeError, ChildProcessSpawner.ChildProcessSpawner> =>
+  Effect.gen(function*() {
+    const remote = yield* run(main, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+    if (remote.code === 0 && Str.trim(remote.stdout) !== "") return Str.trim(remote.stdout)
+    const current = yield* git(main, ["branch", "--show-current"])
+    if (current !== "") return current
+    const sha = yield* run(main, ["rev-parse", "--verify", "HEAD"])
+    return sha.code === 0 && Str.trim(sha.stdout) !== "" ? Str.trim(sha.stdout) : null
+  })
 
 /** The most changed files a squash check will look for; past this it says no. */
 const SQUASH_FILE_LIMIT = 2000
@@ -385,7 +386,12 @@ const isSquashed = (
 
 const inspect = (
   listed: Listed,
-  context: { readonly main: string; readonly root: string; readonly base: string; readonly detectSquash: boolean }
+  context: {
+    readonly main: string
+    readonly root: string
+    readonly base: string | null
+    readonly detectSquash: boolean
+  }
 ): Effect.Effect<Worktree, WorktreeError, Services> =>
   Effect.gen(function*() {
     const path = yield* Path.Path
@@ -430,10 +436,11 @@ const inspect = (
       ? yield* git(listed.path, ["rev-list", "--count", `${upstreamRef}..HEAD`])
       : undefined
     const unpushedCommits = ahead === undefined ? Option.none<number>() : Option.some(Number(ahead))
-    const isAncestor = (yield* run(listed.path, ["merge-base", "--is-ancestor", "HEAD", context.base])).code === 0
+    const isAncestor = context.base !== null &&
+      (yield* run(listed.path, ["merge-base", "--is-ancestor", "HEAD", context.base])).code === 0
     const merged: Merged = isAncestor
       ? "merged"
-      : context.detectSquash && (yield* isSquashed(listed.path, context.base))
+      : context.base !== null && context.detectSquash && (yield* isSquashed(listed.path, context.base))
       ? "squashed"
       : "no"
     const committedAt = yield* git(listed.path, ["log", "-1", "--format=%ct"])
@@ -476,10 +483,11 @@ export const list = (options: {
       ({ code }) => code === 0,
       ({ stderr }) => WorktreeError.make({ message: Str.trim(stderr), command: "worktree list" })
     )
+    const main = yield* mainCheckout(options.repository)
     const context = {
-      main: yield* mainCheckout(options.repository),
+      main,
       root: options.root ?? (yield* defaultRoot),
-      base: options.base ?? (yield* defaultBase(options.repository)),
+      base: options.base ?? (yield* defaultBase(main)),
       detectSquash: options.detectSquash ?? true
     }
     return yield* Effect.forEach(
@@ -589,11 +597,15 @@ export const prune = (options: {
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
 > =>
   Effect.gen(function*() {
-    const listing = yield* git(options.repository, ["worktree", "list", "--porcelain", "-z"])
-    const gone = yield* Effect.filter(
-      Arr.filter(parseList(listing), ({ isBare }) => !isBare),
-      ({ isPrunable, path }) => (isPrunable ? Effect.succeed(true) : Effect.map(exists(path), (there) => !there))
-    )
+    const beforeOut = yield* git(options.repository, ["worktree", "list", "--porcelain", "-z"])
+    const before = Arr.filter(parseList(beforeOut), ({ isBare }) => !isBare)
     yield* git(options.repository, ["worktree", "prune"])
-    return Arr.map(gone, ({ path }) => path)
+    const afterOut = yield* git(options.repository, ["worktree", "list", "--porcelain", "-z"])
+    const after = Arr.filter(parseList(afterOut), ({ isBare }) => !isBare)
+    const remaining = new Set(Arr.map(after, ({ path }) => path))
+    return pipe(
+      before,
+      Arr.filter(({ path }) => !remaining.has(path)),
+      Arr.map(({ path }) => path)
+    )
   })

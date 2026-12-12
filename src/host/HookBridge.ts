@@ -35,9 +35,13 @@ interface Registration {
 }
 
 interface Pending {
-  readonly request: HookRequest
+  readonly hook: HookName
+  readonly call: HookCall | null
   readonly result: Deferred.Deferred<BeforeToolResult>
+  activeHookId: string
+  lastClientId: string | null
   assigned: Registration | null
+  deliveryId: string | null
 }
 
 export const make = (options: {
@@ -59,10 +63,28 @@ export const make = (options: {
 
     const deliver = (p: Pending) => {
       p.assigned = null
-      const r = best(p.request.hook)
+      p.deliveryId = null
+      const r = best(p.hook)
       if (r === null || options.dropDelivery?.() === true) return
+      // Reassigning to a different client rotates `activeHookId` so even legacy clients
+      // that don't echo `deliveryId` cannot settle a reassigned hook with a stale answer.
+      // Redelivering to the same client keeps `activeHookId` so reconnect dedup still works.
+      if (p.lastClientId !== null && p.lastClientId !== r.clientId) {
+        pending.delete(p.activeHookId)
+        p.activeHookId = SecureRandom.uuidV4Unsafe()
+        pending.set(p.activeHookId, p)
+      }
+      const deliveryId = SecureRandom.uuidV4Unsafe()
+      p.lastClientId = r.clientId
       p.assigned = r
-      Queue.offerUnsafe(r.queue, p.request)
+      p.deliveryId = deliveryId
+      Queue.offerUnsafe(r.queue, {
+        _tag: "HookRequest",
+        hookId: p.activeHookId,
+        hook: p.hook,
+        call: p.call,
+        deliveryId
+      })
     }
 
     /** Register `answerer`; the stream carries the calls it should run, until the session ends. */
@@ -103,9 +125,13 @@ export const make = (options: {
         if (closed || answerer === null) return Effect.succeedNone
         const hookId = SecureRandom.uuidV4Unsafe()
         const p: Pending = {
-          request: { _tag: "HookRequest", hookId, hook, call: input },
+          hook,
+          call: input,
           result: Deferred.makeUnsafe(),
-          assigned: null
+          activeHookId: hookId,
+          lastClientId: null,
+          assigned: null,
+          deliveryId: null
         }
         pending.set(hookId, p)
         deliver(p)
@@ -119,18 +145,19 @@ export const make = (options: {
                 Option.none<string>() as BeforeToolResult
               )
           ),
-          Effect.ensuring(Effect.sync(() => pending.delete(hookId))),
+          Effect.ensuring(Effect.sync(() => pending.delete(p.activeHookId))),
           // The host's logger, even when the provider's SDK runs the hook outside the host's fibers.
           Effect.provideContext(services)
         )
       })
 
-    /** A client's answer; unknown (late, or repeated) ids are ignored. `refuse` counts only for `beforeTool`. */
-    const respond = (hookId: string, result: string | null, refuse = false) =>
+    /** A client's answer; unknown (late, repeated, or superseded) ids are ignored. `refuse` counts only for `beforeTool`. */
+    const respond = (hookId: string, result: string | null, refuse = false, deliveryId?: string) =>
       Effect.sync(() => {
         const p = pending.get(hookId)
         if (p === undefined) return
-        const answer: BeforeToolResult = refuse && p.request.hook === "beforeTool"
+        if (deliveryId !== undefined && p.deliveryId !== deliveryId) return
+        const answer: BeforeToolResult = refuse && p.hook === "beforeTool"
           ? refuseTool(result ?? "")
           : result === null || result === ""
           ? Option.none()

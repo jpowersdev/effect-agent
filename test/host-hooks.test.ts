@@ -8,12 +8,27 @@
  */
 import { NodeServices, NodeSocket } from "@effect/platform-node"
 import { afterAll, describe, expect, it } from "@effect/vitest"
-import { Cause, Duration, Effect, Exit, Fiber, Layer, Option, Ref, Schedule, Schema } from "effect"
+import {
+  Cause,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Ref,
+  Schedule,
+  Schema,
+  Scope,
+  Stream
+} from "effect"
 import { RpcClient, RpcClientError, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
+import * as HookBridge from "../src/host/HookBridge.ts"
 import { AgentHosts, DetachedAgent, HostProtocol, HostSpec } from "../src/host/index.ts"
 import { type Hooks, refuseTool } from "../src/index.ts"
 import { at } from "./support/fixture.ts"
@@ -398,4 +413,54 @@ describe("hooks on detached sessions over a recording with hook calls", () => {
       }),
     timeout
   )
+
+  it.effect("ignores a stale response from a previous hook answerer after reassignment", () =>
+    Effect.gen(function*() {
+      const bridge = yield* HookBridge.make()
+      const scopeA = yield* Scope.make()
+      const scopeB = yield* Scope.make()
+      const reqA = Deferred.makeUnsafe<HostProtocol.HookRequest>()
+      const reqB = Deferred.makeUnsafe<HostProtocol.HookRequest>()
+      const regA = Deferred.makeUnsafe<void>()
+      const regB = Deferred.makeUnsafe<void>()
+
+      yield* bridge.register({ clientId: "A", hooks: ["beforeTool"], timeoutMs: 5_000 }).pipe(
+        Stream.runForEach((item) =>
+          item._tag === "Registered"
+            ? Deferred.succeed(regA, undefined).pipe(Effect.asVoid)
+            : Deferred.succeed(reqA, item).pipe(Effect.asVoid)
+        ),
+        Effect.forkIn(scopeA)
+      )
+      yield* Deferred.await(regA)
+
+      yield* bridge.register({ clientId: "B", hooks: ["beforeTool"], timeoutMs: 5_000 }).pipe(
+        Stream.runForEach((item) =>
+          item._tag === "Registered"
+            ? Deferred.succeed(regB, undefined).pipe(Effect.asVoid)
+            : Deferred.succeed(reqB, item).pipe(Effect.asVoid)
+        ),
+        Effect.forkIn(scopeB)
+      )
+      yield* Deferred.await(regB)
+
+      const pending = yield* bridge.call("beforeTool", bash).pipe(Effect.forkScoped)
+      const firstDelivery = yield* Deferred.await(reqB)
+      expect(firstDelivery.deliveryId).toBeDefined()
+
+      // B disconnects -> bridge reassigns to A with a rotated hookId and new deliveryId.
+      yield* Scope.close(scopeB, Exit.void)
+      const secondDelivery = yield* Deferred.await(reqA)
+      expect(secondDelivery.hookId).not.toBe(firstDelivery.hookId)
+      expect(secondDelivery.deliveryId).not.toBe(firstDelivery.deliveryId)
+
+      // Both modern (with deliveryId) and legacy (without deliveryId) stale responses from B are ignored.
+      yield* bridge.respond(firstDelivery.hookId, "stale-modern", false, firstDelivery.deliveryId)
+      yield* bridge.respond(firstDelivery.hookId, "stale-legacy", false)
+      yield* bridge.respond(secondDelivery.hookId, "blocked-by-A", true, secondDelivery.deliveryId)
+
+      const result = yield* Fiber.join(pending)
+      expect(result).toEqual(refuseTool("blocked-by-A"))
+      yield* Scope.close(scopeA, Exit.void)
+    }).pipe(Effect.scoped))
 })

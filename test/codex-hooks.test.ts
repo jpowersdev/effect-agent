@@ -3,7 +3,7 @@
  * the answers, and a real relay process talking to a real socket.
  */
 import { describe, expect, it } from "@effect/vitest"
-import { Deferred, Effect, Exit, Layer, Option, Scope } from "effect"
+import { Deferred, Effect, Exit, FileSystem, Layer, Option, Scope } from "effect"
 import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, rmSync } from "node:fs"
 import { connect } from "node:net"
@@ -283,19 +283,51 @@ describe("the relay process", () => {
       yield* Deferred.await(interrupted)
     }).pipe(Effect.scoped))
 
+  liveNode(
+    "falls back to a short temp directory when TMPDIR is too long for a unix socket",
+    () =>
+      Effect.gen(function*() {
+        const previous = process.env.TMPDIR
+        const longTmp = `/tmp/${"x".repeat(200)}`
+        process.env.TMPDIR = longTmp
+        mkdirSync(longTmp, { recursive: true })
+        let socketPath = ""
+        try {
+          yield* Effect.gen(function*() {
+            socketPath = yield* CodexHooks.serve({ beforeTool: () => Effect.succeedSome("note") }, () => false)
+            expect(Buffer.byteLength(socketPath)).toBeLessThanOrEqual(107)
+            const relayed = yield* relay(
+              nodePath,
+              socketPath,
+              JSON.stringify({
+                hook_event_name: "PreToolUse",
+                tool_name: "Bash",
+                tool_use_id: "c1",
+                tool_input: { command: "ls" }
+              })
+            )
+            expect(relayed.code).toBe(0)
+            expect(JSON.parse(relayed.stdout)).toMatchObject({ hookSpecificOutput: { additionalContext: "note" } })
+          }).pipe(Effect.scoped)
+          expect(existsSync(socketPath)).toBe(false)
+        } finally {
+          rmSync(longTmp, { recursive: true, force: true })
+          if (previous === undefined) delete process.env.TMPDIR
+          else process.env.TMPDIR = previous
+        }
+      })
+  )
+
   liveNode("a socket it can't listen on fails, rather than hanging", () =>
     Effect.gen(function*() {
-      const previous = process.env.TMPDIR
-      process.env.TMPDIR = `/tmp/${"x".repeat(200)}`
-      mkdirSync(process.env.TMPDIR, { recursive: true })
+      const fs = yield* FileSystem.FileSystem
+      const oversizedFs = FileSystem.FileSystem.of({
+        ...fs,
+        exists: () => Effect.succeed(false),
+        makeTempDirectoryScoped: () => Effect.succeed(`/tmp/${"y".repeat(200)}`)
+      })
       const error = yield* CodexHooks.serve({ beforeTool }, () => false).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            rmSync(process.env.TMPDIR!, { recursive: true, force: true })
-            if (previous === undefined) delete process.env.TMPDIR
-            else process.env.TMPDIR = previous
-          })
-        ),
+        Effect.provideService(FileSystem.FileSystem, oversizedFs),
         Effect.scoped,
         Effect.flip
       )

@@ -84,7 +84,7 @@ import { closeSync, openSync, spawn } from "../internal/node.ts"
 import { HooksNotRun, isHooksNotRun } from "../internal/session.ts"
 import type { MessageId } from "../Message.ts"
 import type { TurnFailure, TurnId, TurnSucceeded } from "../Turn.ts"
-import { defaults as hostDefaults, isLive, pruneEvents, readManifest } from "./Host.ts"
+import { acquireSessionLock, defaults as hostDefaults, isLive, pruneEvents, readManifest } from "./Host.ts"
 import {
   defaultDir,
   ensureDir,
@@ -307,11 +307,22 @@ export class AgentHosts extends Context.Service<
   }
 >()("@jpowersdev/effect-agent/host/DetachedAgent/AgentHosts") {}
 
-const removeHostFiles = (dir: string, sessionId: string): Effect.Effect<void, never, FileSystem.FileSystem> =>
+const removeHostFiles = (
+  dir: string,
+  sessionId: string
+): Effect.Effect<void, never, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
-    yield* Effect.ignore(fs.remove(manifestPath(dir, sessionId), { force: true }))
-    yield* Effect.ignore(fs.remove(socketPath(dir, sessionId), { force: true }))
+    // Only remove stale host files when we hold the session lock, so a client can never
+    // unlink a replacement host's socket while it is starting up.
+    const lock = yield* acquireSessionLock(dir, sessionId).pipe(Effect.exit)
+    if (Exit.isFailure(lock) || !("acquired" in lock.value)) return
+    yield* Effect.gen(function*() {
+      const current = yield* readManifest(manifestPath(dir, sessionId))
+      if (current !== undefined && isLive(current)) return
+      yield* Effect.ignore(fs.remove(manifestPath(dir, sessionId), { force: true }))
+      yield* Effect.ignore(fs.remove(socketPath(dir, sessionId), { force: true }))
+    }).pipe(Effect.ensuring(lock.value.release))
   })
 
 /** What `answerHooks` needs from a connection to a host. */
@@ -322,7 +333,7 @@ interface HookChannel {
     readonly hooks: ReadonlyArray<HookName>
     readonly timeoutMs: number
   }) => Stream.Stream<HookStreamItem, unknown>
-  readonly respond: (hookId: string, answer: HookAnswer) => Effect.Effect<void>
+  readonly respond: (hookId: string, answer: HookAnswer, deliveryId?: string) => Effect.Effect<void>
   /** Hooks run here, so they outlive the request that delivered them. */
   readonly scope: Scope.Scope
   readonly agentError: (message: string) => AgentError
@@ -400,7 +411,7 @@ const answerHooks = (channel: HookChannel, hooks: Hooks, timeout: Duration.Durat
           )
         }
         const hookAnswer = yield* Deferred.await(result)
-        yield* channel.respond(request.hookId, hookAnswer)
+        yield* channel.respond(request.hookId, hookAnswer, request.deliveryId)
       })
     const registered = Deferred.makeUnsafe<void, AgentError>()
     yield* channel.requests({ clientId, hooks: names, timeoutMs }).pipe(
@@ -485,7 +496,7 @@ export const layer = (
       /** Run with the layer's file services, so sessions and streams need none of their own. */
       const withFiles = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>): Effect.Effect<A, E> =>
         effect.pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.provideService(Path.Path, paths))
-      const dir = options.dir ?? (yield* defaultDir)
+      const dir = paths.resolve(options.dir ?? (yield* defaultDir))
       const onScopeClose = options.onScopeClose ?? "stop"
       const retainEvents = Duration.fromInputUnsafe(options.retainEvents ?? hostDefaults.retainEvents)
       const prune = withFiles(pruneEvents(dir, retainEvents))
@@ -954,7 +965,9 @@ export const layer = (
             yield* answerHooks(
               {
                 requests: (registration) => follow((client) => client.HookRequests(registration)),
-                respond: (hookId, answer) => call((c) => c.HookResponse({ hookId, ...answer })).pipe(Effect.ignore),
+                respond: (hookId, answer, deliveryId) =>
+                  call((c) => c.HookResponse({ hookId, ...answer, ...(deliveryId !== undefined && { deliveryId }) }))
+                    .pipe(Effect.ignore),
                 scope: sessionScope,
                 agentError
               },

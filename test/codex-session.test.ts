@@ -9,10 +9,13 @@ import { NodeServices } from "@effect/platform-node"
 import { describe, expect, it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { CodexAgent, CodexAppServer } from "../src/codex/index.ts"
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { CodexAgent, CodexAppServer, CodexReplay } from "../src/codex/index.ts"
 import type * as P from "../src/codex/protocol.ts"
-import { Agent, type AgentSession, type RunOptions, SessionClosed } from "../src/index.ts"
+import { Agent, type AgentEvent, type AgentSession, type RunOptions, SessionClosed } from "../src/index.ts"
 import { record, string } from "./support/fixture.ts"
+import { tmpRoot } from "./support/node.ts"
 
 const threadId = "th-1"
 
@@ -646,4 +649,161 @@ describe("CodexAgent session lifecycle", () => {
       const secondResult = yield* Fiber.join(second)
       expect(secondResult).toEqual(Exit.void)
     }).pipe(Effect.scoped))
+
+  it.effect("emits MessageDropped when spendCapUsd drains a queued message or a queued turn/start fails", () =>
+    Effect.gen(function*() {
+      const server = yield* scripted()
+      const session = yield* open(server, { spendCapUsd: 0.01 })
+      const events: Array<AgentEvent> = []
+      const sub = yield* session.subscribe
+      yield* Stream.runForEach(sub, (e) => Effect.sync(() => void events.push(e))).pipe(
+        Effect.forkScoped
+      )
+      const t1 = yield* startTurn(server, session, "first", "t-1")
+      const queuedId = yield* session.send("second")
+      // Push turn 1 past the $0.01 cap (default model pricing).
+      yield* server.notify("thread/tokenUsage/updated", {
+        threadId,
+        turnId: "t-1",
+        tokenUsage: {
+          total: { inputTokens: 1_000_000, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 },
+          last: { inputTokens: 1_000_000, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 }
+        }
+      })
+      const interruptReq = yield* server.next("turn/interrupt")
+      yield* interruptReq.reply({})
+      yield* server.completed("t-1", "interrupted")
+      const t1Exit = yield* Fiber.join(t1.turn)
+      expect(Exit.isFailure(t1Exit)).toBe(true)
+      for (let i = 0; i < 20 && !events.some((e) => e._tag === "MessageDropped"); i++) yield* Effect.yieldNow
+      expect(events.some((e) => e._tag === "MessageDropped" && e.messageId === queuedId)).toBe(true)
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(CodexAgent.CodexPricing, { "gpt-test": { input: 1, cachedInput: 0.1, output: 1 } })
+    ))
+
+  it.effect("malformed turn/started notification and malformed turn/start response do not strand turn() or end()", () =>
+    Effect.gen(function*() {
+      const server = yield* scripted()
+      const session = yield* open(server)
+      // Malformed turn/started with empty params must be ignored cleanly rather than crashing the actor.
+      yield* server.notify("turn/started", {})
+      const first = yield* session.turn("hi").pipe(Effect.exit, Effect.forkScoped)
+      const start = yield* server.next("turn/start")
+      // Malformed turn/start result missing `turn.id` fails the turn and kills the transport cleanly.
+      yield* start.reply({})
+      const firstExit = yield* Fiber.join(first)
+      expect(Exit.isFailure(firstExit)).toBe(true)
+      const endExit = yield* session.end.pipe(Effect.exit)
+      expect(Exit.isFailure(endExit)).toBe(true)
+    }).pipe(Effect.scoped))
+
+  it.live("end() releases per-session resources (hook relay socket and recording claim) inside a long-lived scope", () =>
+    Effect.gen(function*() {
+      const dir = mkdtempSync(join(tmpRoot, "ea-codex-end-"))
+      try {
+        const fakeCodex = join(dir, "fake-codex")
+        const recordPath = join(dir, "rec.jsonl")
+        const script = [
+          `#!/usr/bin/env sh`,
+          `if [ "$1" = "--version" ]; then echo "codex-cli 0.162.1"; exit 0; fi`,
+          `exec ${JSON.stringify(process.execPath)} -e '`,
+          `const rl = require("node:readline").createInterface({ input: process.stdin });`,
+          `rl.on("line", (line) => {`,
+          `  const m = JSON.parse(line);`,
+          `  if (m.method === "initialize") process.stdout.write(JSON.stringify({ id: m.id, result: { userAgent: "codex/0.162.1" } }) + "\\n");`,
+          `  else if (m.method === "thread/start") process.stdout.write(JSON.stringify({ id: m.id, result: { thread: { id: "th-" + process.pid, path: null }, model: "gpt-5.4" } }) + "\\n");`,
+          `  else if (m.method === "turn/start") {`,
+          `    const tid = m.params.threadId;`,
+          `    const turnId = "t-1";`,
+          `    process.stdout.write(JSON.stringify({ id: m.id, result: { turn: { id: turnId, items: [], status: "inProgress", error: null } } }) + "\\n");`,
+          `    process.stdout.write(JSON.stringify({ method: "turn/started", params: { threadId: tid, turn: { id: turnId, items: [], status: "inProgress", error: null } } }) + "\\n");`,
+          `    process.stdout.write(JSON.stringify({ method: "item/started", params: { threadId: tid, turnId, item: { type: "userMessage", id: "u1", clientId: m.params.clientUserMessageId, content: [] } } }) + "\\n");`,
+          `    process.stdout.write(JSON.stringify({ method: "turn/completed", params: { threadId: tid, turn: { id: turnId, items: [], status: "completed", error: null } } }) + "\\n");`,
+          `  }`,
+          `});`,
+          `'`
+        ].join("\n")
+        writeFileSync(fakeCodex, script)
+        chmodSync(fakeCodex, 0o755)
+
+        const layer = CodexAgent.layer().pipe(
+          Layer.provide(CodexAppServer.layer({ codexPath: fakeCodex, record: recordPath })),
+          Layer.provide(NodeServices.layer)
+        )
+        yield* Effect.gen(function*() {
+          const agent = yield* Agent
+          const s1 = yield* agent.open({ cwd: dir })
+          yield* s1.turn("first")
+          yield* s1.end
+          const firstRecording = readFileSync(recordPath, "utf8")
+          expect(firstRecording).toContain("first")
+
+          // Still inside the same parent scope: opening a second session must claim recording cleanly.
+          const s2 = yield* agent.open({ cwd: dir })
+          yield* s2.turn("second")
+          yield* s2.end
+          const secondRecording = readFileSync(recordPath, "utf8")
+          expect(secondRecording).toContain("second")
+          expect(secondRecording).not.toContain("first")
+        }).pipe(Effect.scoped, Effect.provide(layer))
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }))
+
+  it.live("live CodexAppServer records unexpected process exits so replay ends as ProcessKilled", () =>
+    Effect.gen(function*() {
+      const dir = mkdtempSync(join(tmpRoot, "ea-codex-crash-rec-"))
+      try {
+        const fakeCodex = join(dir, "fake-codex")
+        const recordPath = join(dir, "crash.jsonl")
+        const script = [
+          `#!/usr/bin/env sh`,
+          `if [ "$1" = "--version" ]; then echo "codex-cli 0.162.1"; exit 0; fi`,
+          `exec ${JSON.stringify(process.execPath)} -e '`,
+          `const rl = require("node:readline").createInterface({ input: process.stdin });`,
+          `rl.on("line", (line) => {`,
+          `  const m = JSON.parse(line);`,
+          `  if (m.method === "initialize") process.stdout.write(JSON.stringify({ id: m.id, result: { userAgent: "codex/0.162.1" } }) + "\\n");`,
+          `  else if (m.method === "thread/start") process.stdout.write(JSON.stringify({ id: m.id, result: { thread: { id: "th-crash", path: null }, model: "gpt-5.4" } }) + "\\n");`,
+          `  else if (m.method === "turn/start") {`,
+          `    const tid = m.params.threadId;`,
+          `    process.stdout.write(JSON.stringify({ id: m.id, result: { turn: { id: "t-1", items: [], status: "inProgress", error: null } } }) + "\\n");`,
+          `    process.stdout.write(JSON.stringify({ method: "turn/started", params: { threadId: tid, turn: { id: "t-1", items: [], status: "inProgress", error: null } } }) + "\\n");`,
+          `    setTimeout(() => process.exit(9), 20);`,
+          `  }`,
+          `});`,
+          `'`
+        ].join("\n")
+        writeFileSync(fakeCodex, script)
+        chmodSync(fakeCodex, 0o755)
+
+        const liveLayer = CodexAgent.layer().pipe(
+          Layer.provide(CodexAppServer.layer({ codexPath: fakeCodex, record: recordPath })),
+          Layer.provide(NodeServices.layer)
+        )
+        const liveErr = yield* Effect.gen(function*() {
+          const s = yield* (yield* Agent).open({ cwd: dir })
+          return yield* s.turn("boom").pipe(Effect.flip)
+        }).pipe(Effect.scoped, Effect.provide(liveLayer))
+        expect(liveErr._tag).toBe("ProcessKilled")
+        expect(existsSync(recordPath)).toBe(true)
+
+        const recorded = readFileSync(recordPath, "utf8")
+        expect(recorded).toContain("\"dir\":\"exit\"")
+
+        const replayLayer = CodexAgent.layer().pipe(
+          Layer.provide(CodexReplay.layer(recorded)),
+          Layer.provide(NodeServices.layer)
+        )
+        const replayErr = yield* Effect.gen(function*() {
+          const s = yield* (yield* Agent).open({ cwd: dir })
+          return yield* s.turn("boom").pipe(Effect.flip)
+        }).pipe(Effect.scoped, Effect.provide(replayLayer))
+        expect(replayErr._tag).toBe("ProcessKilled")
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }))
 })

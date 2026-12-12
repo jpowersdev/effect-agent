@@ -16,7 +16,7 @@ import { Deferred, Effect, Exit } from "effect"
 import { AgentError } from "../AgentError.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import { SessionClosed } from "../AgentSession.ts"
-import type { TurnId, TurnOutcome } from "../Turn.ts"
+import { Interrupted, type TurnId, type TurnOutcome } from "../Turn.ts"
 
 /** @internal */
 export interface TurnTracker {
@@ -173,6 +173,7 @@ export const make = (options: {
 
   return {
     expect: (messageId) => {
+      if (landedIn.has(messageId) || dropped.has(messageId) || forgotten.has(messageId)) return
       unlanded.add(messageId)
     },
     withdraw: (messageId) => {
@@ -185,7 +186,15 @@ export const make = (options: {
     isForgotten: (id) => forgotten.has(id),
     running: () => running,
     clearRunning: () => {
-      running = null
+      if (running !== null) {
+        const unfinished = running
+        running = null
+        const interrupted = Interrupted.make({ message: "the previous host ended before this turn finished" })
+        remember(outcomes, unfinished as string, interrupted, limit, forget)
+        const waiter = turnWaiters.get(unfinished)
+        turnWaiters.delete(unfinished)
+        if (waiter !== undefined) Deferred.doneUnsafe(waiter, Exit.succeed(interrupted))
+      }
     },
     busy: () => running !== null || unlanded.size > 0,
     oldestUnlanded: () => unlanded.values().next().value ?? null
