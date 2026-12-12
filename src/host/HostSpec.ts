@@ -93,6 +93,31 @@ export const CodexOptionsSpec = Schema.Struct({
 export type CodexOptionsSpec = typeof CodexOptionsSpec.Type
 
 /**
+ * `AntigravityAgentOptions` plus the serializable `AntigravityAcp` options.
+ *
+ * @since 0.12.0
+ * @category models
+ */
+export const AntigravityOptionsSpec = Schema.Struct({
+  permissionMode: Schema.optionalKey(Schema.Literals(["bypassPermissions", "dontAsk"])),
+  sandbox: Schema.optionalKey(Schema.Boolean),
+  mode: Schema.optionalKey(Schema.Literals(["default", "accept-edits", "auto", "plan"])),
+  agent: Schema.optionalKey(Schema.String),
+  addDirs: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  disableTelemetry: Schema.optionalKey(Schema.Boolean),
+  env: Schema.optionalKey(EnvSpec),
+  stallGrace: Schema.optionalKey(DurationSpec),
+  agyPath: Schema.optionalKey(Schema.String),
+  args: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+  forceKillAfter: Schema.optionalKey(DurationSpec),
+})
+/**
+ * @since 0.12.0
+ * @category models
+ */
+export type AntigravityOptionsSpec = typeof AntigravityOptionsSpec.Type
+
+/**
  * `RunOptions` without `hooks`: `RunSettings`.
  *
  * @since 0.1.0
@@ -111,7 +136,7 @@ export type RunSpec = RunSettings
  * @since 0.1.0
  * @category models
  */
-export const Provider = Schema.Literals(["claude", "codex"])
+export const Provider = Schema.Literals(["claude", "codex", "antigravity"])
 /**
  * @since 0.1.0
  * @category models
@@ -128,6 +153,7 @@ export const ProviderSpec = Schema.Struct({
   provider: Provider,
   claude: Schema.optionalKey(ClaudeOptionsSpec),
   codex: Schema.optionalKey(CodexOptionsSpec),
+  antigravity: Schema.optionalKey(AntigravityOptionsSpec),
   /**
    * Tests: play back this recording (a fixture path) through the provider's
    * replay transport instead of running the CLI.
@@ -155,6 +181,8 @@ export const HostSpec = Schema.Struct({
   run: RunSpec,
   /** Codex: the client's `CodexAgent.CodexPricing` when it opened the session, provided to the host's `open`. */
   codexPricing: Schema.optionalKey(Schema.Record(Schema.String, ModelPrice)),
+  /** Antigravity: the client's `AntigravityAgent.AntigravityPricing` when it opened the session, provided to the host's `open`. */
+  antigravityPricing: Schema.optionalKey(Schema.Record(Schema.String, ModelPrice)),
   /** `open` passed hooks, so it fails if the provider can't run them. Otherwise the session opens without them, unless `run.disable` or `run.mcp` needs them. */
   hooks: Schema.optionalKey(Schema.Boolean),
   /** Where the socket, manifest and log go. */

@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber, Layer, Option, Schema, Stream } from "effect"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
+import { AntigravityAgent, AntigravityReplay } from "../src/antigravity/index.ts"
 import { ClaudeAgent, ClaudeReplay } from "../src/claude/index.ts"
 import { CodexAgent, CodexReplay } from "../src/codex/index.ts"
 import { DetachedAgent } from "../src/host/index.ts"
@@ -32,8 +33,8 @@ type Scenario =
 
 interface Provider {
   readonly name: string
-  /** The underlying provider (`claude` / `codex`); differs from `name` for detached providers. */
-  readonly kind: "claude" | "codex"
+  /** The underlying provider (`claude` / `codex` / `antigravity`); differs from `name` for detached providers. */
+  readonly kind: "claude" | "codex" | "antigravity"
   /** Per-test timeout (detached sessions start a host process). */
   readonly timeout?: number
   readonly cwd: string
@@ -80,10 +81,31 @@ const codexFixtures: Record<Scenario, string> = {
   stall: "stall",
 }
 
-/** Codex prices that make the spend-cap recording hit its cap. */
+const antigravityFixtures: Record<Scenario, string> = {
+  simple: "simple",
+  tool: "tool",
+  steer: "steer",
+  interrupt: "interrupt",
+  queue: "queue",
+  spendCap: "spend-cap",
+  killed: "process-killed",
+  usageLimit: "usage-limit",
+  resumeMissing: "resume-missing",
+  status: "status",
+  statusSignedOut: "status-signed-out",
+  history: "history",
+  historyMissing: "history-missing",
+  stall: "stall",
+}
+
 /** For `spendCap`, a price that makes any turn cross the cap, provided as `CodexPricing` beside the layer. */
 const withPricing = <A, E, R>(scenario: Scenario, layer: Layer.Layer<A, E, R>) =>
   scenario === "spendCap" ? Layer.merge(layer, Layer.succeed(CodexAgent.CodexPricing, { "*": { input: 1000, output: 1000 } })) : layer
+
+const withAntigravityPricing = <A, E, R>(scenario: Scenario, layer: Layer.Layer<A, E, R>) =>
+  scenario === "spendCap"
+    ? Layer.merge(layer, Layer.succeed(AntigravityAgent.AntigravityPricing, { "*": { input: 1000, output: 1000 } }))
+    : layer
 
 const claude: Provider = {
   name: "claude",
@@ -120,6 +142,25 @@ const codex: Provider = {
   },
 }
 
+const antigravity: Provider = {
+  name: "antigravity",
+  kind: "antigravity",
+  cwd: "/tmp/effect-agent-live/antigravity/work",
+  missingId: "00000000-0000-4000-8000-000000000000",
+  spendCapUsd: 0.01,
+  stored: { sessionId: "8fd58086-cc0a-4c94-9931-3f0dd2fbe127", cwd: "/tmp/effect-agent-live/antigravity/work" },
+  layer: (scenario) => {
+    const name = antigravityFixtures[scenario]
+    return withAntigravityPricing(
+      scenario,
+      AntigravityAgent.layer().pipe(
+        Layer.provide(AntigravityReplay.layer(readFileSync(fixture("antigravity", name), "utf8"))),
+        Layer.provide(NodeServices.layer),
+      ),
+    )
+  },
+}
+
 /**
  * The same recordings, each session in its own host process (src/host/main.ts)
  * behind a unix socket. `status` and `history` delegate to a local provider.
@@ -135,15 +176,18 @@ const detached = (local: Provider): Provider => ({
   name: `detached-${local.kind}`,
   timeout: 30_000,
   layer: (scenario) => {
-    const fixtures = local.kind === "claude" ? claudeFixtures : codexFixtures
-    const layer = DetachedAgent.layer({ host,
+    const fixtures = local.kind === "claude" ? claudeFixtures : local.kind === "codex" ? codexFixtures : antigravityFixtures
+    const layer = DetachedAgent.layer({
+      host,
       provider: local.kind,
       replay: fixture(local.kind, fixtures[scenario]),
       dir: hostDir,
       ...(local.kind === "claude" && scenario === "resumeMissing" && { replayKnownSessions: "all" as const }),
     }).pipe(Layer.provide(NodeServices.layer))
-    // The client reads CodexPricing when it opens a session and sends it to the host.
-    return local.kind === "codex" ? withPricing(scenario, layer) : layer
+    // The client reads provider pricing when it opens a session and sends it to the host.
+    if (local.kind === "codex") return withPricing(scenario, layer)
+    if (local.kind === "antigravity") return withAntigravityPricing(scenario, layer)
+    return layer
   },
 })
 
@@ -214,7 +258,7 @@ const checkStream = (events: ReadonlyArray<AgentEvent>, sessionId: string) => {
 const outcomes = (events: ReadonlyArray<AgentEvent>) =>
   events.flatMap((e) => (e._tag === "TurnEnded" ? [e.outcome._tag] : []))
 
-for (const provider of [claude, codex, detached(claude), detached(codex)]) {
+for (const provider of [claude, codex, antigravity, detached(claude), detached(codex), detached(antigravity)]) {
   const base: RunOptions = { cwd: provider.cwd }
 
   describe(`conformance: ${provider.name}`, { timeout: provider.timeout ?? 5_000 }, () => {

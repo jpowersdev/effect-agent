@@ -73,7 +73,7 @@ waits for its turn to end, and `subscribe` streams the session's events.
 your platform's services from context:
 
 - Every provider reads and writes files with `FileSystem` and `Path`.
-- Codex starts `codex app-server` with `ChildProcessSpawner`.
+- Codex and Antigravity start their CLIs (`codex app-server`, `agy acp`) with `ChildProcessSpawner`.
 - A session host talks to its parent over `Stdio`.
 
 Provide your runtime's layer to the provider's layer, as in the example above, or to
@@ -92,6 +92,6 @@ test suite runs session hosts on both.
 
 ## Next
 
-- [Providers](../guides/providers/): what Claude Code and Codex each support.
+- [Providers](../guides/providers/): what Claude Code, Codex, and Antigravity each support.
 - [Sessions](../guides/sessions/): send, steer, interrupt.
 - [API reference](../api/core/): every export, generated from the source.

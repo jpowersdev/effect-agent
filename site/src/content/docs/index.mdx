@@ -1,9 +1,9 @@
 ---
 title: effect-agent
-description: Effect-native control of Claude Code and Codex.
+description: Effect-native control of Claude Code, Codex, and Antigravity.
 template: splash
 hero:
-  tagline: Effect-native control of Claude Code and Codex
+  tagline: Effect-native control of Claude Code, Codex, and Antigravity
   image:
     file: ../../assets/logo.svg
   actions:
@@ -47,8 +47,8 @@ const program = Effect.gen(function*() {
 ```
 
 <CardGrid>
-  <Card title="Claude Code and Codex" icon="puzzle">
-    Both sit behind one `Agent` service. Switching providers is a layer change.
+  <Card title="Claude Code, Codex, and Antigravity" icon="puzzle">
+    All three sit behind one `Agent` service. Switching providers is a layer change.
 
     ```ts
     const AgentLive = ClaudeAgent.layer().pipe(
@@ -56,6 +56,7 @@ const program = Effect.gen(function*() {
       Layer.provide(NodeServices.layer)
     )
     // or CodexAgent.layer() + CodexAppServer.layer()
+    // or AntigravityAgent.layer() + AntigravityAcp.layer()
     ```
 
     <LinkButton href="guides/providers/" variant="minimal" icon="right-arrow">Learn more</LinkButton>

@@ -1,7 +1,7 @@
 {
   "name": "@jpowersdev/effect-agent",
   "version": "0.11.0",
-  "description": "Effect-native control of coding-agent CLIs (Claude Code, Codex): live sessions, steering, typed endings.",
+  "description": "Effect-native control of coding-agent CLIs (Claude Code, Codex, Antigravity): live sessions, steering, typed endings.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -15,6 +15,7 @@
   "keywords": [
     "effect",
     "agent",
+    "antigravity",
     "claude",
     "claude-code",
     "codex",
@@ -24,6 +25,7 @@
   "exports": {
     "./package.json": "./package.json",
     ".": "./dist/index.js",
+    "./antigravity": "./dist/antigravity/index.js",
     "./claude": "./dist/claude/index.js",
     "./codex": "./dist/codex/index.js",
     "./host": "./dist/host/index.js"
@@ -45,6 +47,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "effect-tsgo oxlint --deny-warnings src test scripts examples",
     "test": "vitest run",
+    "live:antigravity": "node scripts/live-antigravity.ts",
     "live:claude": "node scripts/live-claude.ts",
     "live:codex": "node scripts/live-codex.ts",
     "live:reattach": "node scripts/live-reattach.ts",

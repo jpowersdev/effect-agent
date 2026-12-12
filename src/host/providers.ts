@@ -78,9 +78,42 @@ const codex = (spec: ProviderSpec) =>
     }).pipe(Layer.provide(server))
   })
 
+const antigravity = (spec: ProviderSpec) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const [AntigravityAgent, AntigravityAcp, AntigravityReplay] = yield* Effect.all(
+      [
+        Effect.promise(() => import("../antigravity/AntigravityAgent.ts")),
+        Effect.promise(() => import("../antigravity/AntigravityAcp.ts")),
+        Effect.promise(() => import("../antigravity/AntigravityReplay.ts")),
+      ],
+      { concurrency: "unbounded" },
+    )
+    const options = spec.antigravity ?? {}
+    const replay = spec.replay
+    const server =
+      replay !== undefined
+        ? fs.readFileString(replay).pipe(Effect.orDie, Effect.map((text) => AntigravityReplay.layer(text)), Layer.unwrap)
+        : AntigravityAcp.layer({
+            ...(options.agyPath !== undefined && { agyPath: options.agyPath }),
+            ...(options.args !== undefined && { args: options.args }),
+            ...(options.forceKillAfter !== undefined && { forceKillAfter: toDuration(options.forceKillAfter) }),
+          })
+    return AntigravityAgent.layer({
+      ...(options.permissionMode !== undefined && { permissionMode: options.permissionMode }),
+      ...(options.sandbox !== undefined && { sandbox: options.sandbox }),
+      ...(options.mode !== undefined && { mode: options.mode }),
+      ...(options.agent !== undefined && { agent: options.agent }),
+      ...(options.addDirs !== undefined && { addDirs: options.addDirs }),
+      ...(options.disableTelemetry !== undefined && { disableTelemetry: options.disableTelemetry }),
+      ...(options.env !== undefined && { env: options.env }),
+      ...(options.stallGrace !== undefined && { stallGrace: toDuration(options.stallGrace) }),
+    }).pipe(Layer.provide(server))
+  })
+
 /**
  * The real (or replayed) provider `Agent` layer for a spec, with no
- * `Launcher`. Codex spawns its app-server through the platform's
+ * `Launcher`. Codex and Antigravity spawn their servers through the platform's
  * `ChildProcessSpawner` (`NodeServices.layer`, `BunServices.layer`).
  *
  * @internal
@@ -88,4 +121,6 @@ const codex = (spec: ProviderSpec) =>
 export const providerLayer = (
   spec: ProviderSpec,
 ): Layer.Layer<Agent, never, ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path> =>
-  Layer.unwrap(spec.provider === "claude" ? claude(spec) : codex(spec))
+  Layer.unwrap(
+    spec.provider === "claude" ? claude(spec) : spec.provider === "codex" ? codex(spec) : antigravity(spec),
+  )

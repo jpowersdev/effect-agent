@@ -1,8 +1,9 @@
 /**
  * The provider-neutral core: the `Agent` service, its sessions, messages and
  * turns, the event stream, and usage. Providers live in
- * `@jpowersdev/effect-agent/claude` and `@jpowersdev/effect-agent/codex`;
- * sessions that outlive their process in `@jpowersdev/effect-agent/host`.
+ * `@jpowersdev/effect-agent/claude`, `@jpowersdev/effect-agent/codex` and
+ * `@jpowersdev/effect-agent/antigravity`; sessions that outlive their process
+ * in `@jpowersdev/effect-agent/host`.
  *
  * @since 0.1.0
  */
