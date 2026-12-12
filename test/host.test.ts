@@ -6,8 +6,23 @@
  */
 import { NodeServices } from "@effect/platform-node"
 import { afterAll, describe, expect, it } from "@effect/vitest"
-import { Cause, DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Stream } from "effect"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import {
+  Cause,
+  DateTime,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Scope,
+  Stream,
+  String as Str
+} from "effect"
+import { createHash } from "node:crypto"
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { connect } from "node:net"
 import { join, relative } from "node:path"
 import * as Host from "../src/host/Host.ts"
 import { AgentHosts, DetachedAgent, EventsTrimmed, HostSpec } from "../src/host/index.ts"
@@ -527,6 +542,209 @@ describe("host: attach", () => {
           )
         } finally {
           rmSync(absDir, { recursive: true, force: true })
+        }
+      }),
+    timeout
+  )
+
+  it.live(
+    "prevents two simultaneous hosts from taking ownership of the same session",
+    () =>
+      Effect.gen(function*() {
+        const raceDir = mkdtempSync(join(tmpRoot, "ea-race-"))
+        try {
+          // Plant a stale lock for the fixture's thread id to exercise stale-lock takeover serialization.
+          const fixtureText = readFileSync(fixture("codex", "simple"), "utf8")
+          const recordedId = /"thread":\{"id":"([^"]+)"/.exec(fixtureText)?.[1]
+          if (recordedId !== undefined) {
+            writeFileSync(`${HostSpec.manifestPath(raceDir, recordedId)}.lock`, "999999:stale-token\n")
+          }
+          // Launch two hosts concurrently for the same recorded session id via Host.run directly.
+          const [r1, r2] = yield* Effect.gen(function*() {
+            const scope1 = yield* Scope.make()
+            const scope2 = yield* Scope.make()
+            const ready1 = Deferred.makeUnsafe<HostSpec.ReadyLine>()
+            const ready2 = Deferred.makeUnsafe<HostSpec.ReadyLine>()
+            const shutdown1 = Deferred.makeUnsafe<"ended" | "stop" | "sigterm" | "orphan">()
+            const shutdown2 = Deferred.makeUnsafe<"ended" | "stop" | "sigterm" | "orphan">()
+            const spec: HostSpec.HostSpec = {
+              provider: "codex",
+              replay: fixture("codex", "simple"),
+              run: { cwd: "/tmp/effect-agent-replay" },
+              dir: raceDir
+            }
+            const f1 = yield* Host.run(
+              spec,
+              {
+                ready: (line) => Deferred.succeed(ready1, line).pipe(Effect.asVoid),
+                opened: () => {}
+              },
+              shutdown1
+            ).pipe(Scope.provide(scope1), Effect.forkScoped)
+            const f2 = yield* Host.run(
+              spec,
+              {
+                ready: (line) => Deferred.succeed(ready2, line).pipe(Effect.asVoid),
+                opened: () => {}
+              },
+              shutdown2
+            ).pipe(Scope.provide(scope2), Effect.forkScoped)
+            const [l1, l2] = yield* Effect.all([Deferred.await(ready1), Deferred.await(ready2)], {
+              concurrency: "unbounded"
+            })
+            const winner = l1._tag === "Ready" ? l1 : l2._tag === "Ready" ? l2 : null
+            expect(winner).not.toBeNull()
+            expect(existsSync(winner!.socket)).toBe(true)
+            yield* Deferred.succeed(shutdown1, "stop")
+            yield* Deferred.succeed(shutdown2, "stop")
+            yield* Scope.close(scope1, Exit.void)
+            yield* Scope.close(scope2, Exit.void)
+            yield* Effect.all([Fiber.join(f1), Fiber.join(f2)], { concurrency: "unbounded" }).pipe(Effect.ignore)
+            return [l1, l2] as const
+          }).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
+
+          const tags = [r1._tag, r2._tag].toSorted()
+          expect(tags).toEqual(["Failed", "Ready"])
+        } finally {
+          rmSync(raceDir, { recursive: true, force: true })
+        }
+      }),
+    timeout
+  )
+
+  it.live(
+    "listHosts does not unlink a socket while a replacement host holds the session lock, and cross-process concurrent opens pick one winner",
+    () =>
+      Effect.gen(function*() {
+        const lockDir = mkdtempSync(join(tmpRoot, "ea-lock-xproc-"))
+        try {
+          const sid = SessionId.make("01a18950-46e3-7512-ad0c-0ecc10bd8fd5")
+          const manifestFile = HostSpec.manifestPath(lockDir, sid)
+          const sockFile = HostSpec.socketPath(lockDir, sid)
+          const now = yield* DateTime.now
+          const deadManifest = JSON.stringify({
+            sessionId: sid,
+            provider: "codex",
+            socket: sockFile,
+            pid: 999999,
+            cwd: "/tmp/effect-agent-replay",
+            startedAt: DateTime.toEpochMillis(now)
+          })
+
+          // While a replacement host holds the session lock, listHosts must not remove the socket.
+          const lock = yield* Host.acquireSessionLock(lockDir, sid).pipe(Effect.provide(NodeServices.layer))
+          expect("acquired" in lock).toBe(true)
+          writeFileSync(manifestFile, deadManifest)
+          writeFileSync(sockFile, "")
+          const parsedManifest = yield* Host.readManifest(manifestFile).pipe(Effect.provide(NodeServices.layer))
+          expect(parsedManifest).toBeDefined()
+          yield* Effect.gen(function*() {
+            const during = yield* DetachedAgent.listHosts(lockDir)
+            expect(during).toEqual([])
+            expect(existsSync(sockFile)).toBe(true)
+          }).pipe(Effect.ensuring(lock.release), Effect.provide(NodeServices.layer))
+          // Once the lock is released, stale dead files are cleaned up.
+          yield* DetachedAgent.listHosts(lockDir).pipe(Effect.provide(NodeServices.layer))
+          expect(existsSync(sockFile)).toBe(false)
+          expect(existsSync(manifestFile)).toBe(false)
+
+          // Plant stale dead manifest + lock + reap files, then launch two real host processes concurrently.
+          writeFileSync(manifestFile, deadManifest)
+          writeFileSync(`${manifestFile}.lock`, "999999:stale\n")
+          writeFileSync(`${manifestFile}.lock.reap`, "999999:stale-reap\n")
+          const layerX = DetachedAgent.layer({
+            host,
+            provider: "codex",
+            replay: fixture("codex", "simple"),
+            dir: lockDir,
+            onScopeClose: "detach"
+          }).pipe(Layer.provideMerge(NodeServices.layer))
+
+          const [e1, e2] = yield* Effect.gen(function*() {
+            const hosts = yield* AgentHosts
+            const f1 = yield* hosts.open({ cwd: "/tmp/effect-agent-replay" }).pipe(Effect.exit, Effect.forkScoped)
+            const f2 = yield* hosts.open({ cwd: "/tmp/effect-agent-replay" }).pipe(Effect.exit, Effect.forkScoped)
+            return yield* Effect.all([Fiber.join(f1), Fiber.join(f2)], { concurrency: "unbounded" })
+          }).pipe(Effect.scoped, Effect.provide(layerX))
+
+          const successes = [e1, e2].filter(Exit.isSuccess)
+          const failures = [e1, e2].filter(Exit.isFailure)
+          expect(successes).toHaveLength(1)
+          expect(failures).toHaveLength(1)
+          const winner = successes[0].value
+          started.add(winner.hostPid)
+          expect(existsSync(winner.socket)).toBe(true)
+          yield* winner.stop
+        } finally {
+          rmSync(lockDir, { recursive: true, force: true })
+        }
+      }),
+    timeout
+  )
+
+  it.live(
+    "abstract lock release is not stalled by an open client socket, and file-lock fallback recovers an abandoned reaper cleanly",
+    () =>
+      Effect.gen(function*() {
+        const lockDir = mkdtempSync(join(tmpRoot, "ea-lock-edge-"))
+        try {
+          const sid = SessionId.make("01a18950-46e3-7512-ad0c-0ecc10bd8fd5")
+          const realLockDir = realpathSync(lockDir)
+          const manifestFile = HostSpec.manifestPath(realLockDir, sid)
+
+          if (process.platform === "linux") {
+            const lock = yield* Host.acquireSessionLock(lockDir, sid).pipe(Effect.provide(NodeServices.layer))
+            expect("acquired" in lock).toBe(true)
+            const digest = Str.slice(0, 48)(createHash("sha256").update(`${realLockDir}\0${sid}`).digest("hex"))
+            const client = connect(`\0effect-agent-host:${digest}`)
+            yield* Effect.callback<void>((resume) => {
+              client.once("close", () => resume(Effect.void))
+              client.once("error", () => resume(Effect.void))
+            }).pipe(Effect.timeoutOption("2 seconds"))
+            const released = yield* lock.release.pipe(Effect.timeoutOption("2 seconds"))
+            expect(Option.isSome(released)).toBe(true)
+            client.destroy()
+          }
+
+          // File-lock fallback: seed a stale lock and an abandoned generation-0 reaper, then contend.
+          const staleText = "999999:stale-victim\n"
+          const victimId = Str.slice(0, 24)(createHash("sha256").update(staleText).digest("hex"))
+          const lockFile = `${manifestFile}.lock`
+          const abandonedReap0 = `${lockFile}.reap.${victimId}.0`
+          writeFileSync(lockFile, staleText)
+          writeFileSync(abandonedReap0, "999998:dead-reaper\n")
+
+          const [a, b] = yield* Effect.all(
+            [
+              Host.acquireSessionLock(lockDir, sid, { backend: "file" }),
+              Host.acquireSessionLock(lockDir, sid, { backend: "file" })
+            ],
+            { concurrency: "unbounded" }
+          ).pipe(Effect.provide(NodeServices.layer))
+          try {
+            const winners = [a, b].filter((r) => "acquired" in r)
+            const losers = [a, b].filter((r) => !("acquired" in r))
+            expect(winners).toHaveLength(1)
+            expect(losers).toHaveLength(1)
+            expect(existsSync(abandonedReap0)).toBe(false)
+            // A third contender sees the live holder and does not steal the lock.
+            const third = yield* Host.acquireSessionLock(lockDir, sid, { backend: "file" }).pipe(
+              Effect.provide(NodeServices.layer)
+            )
+            expect("acquired" in third).toBe(false)
+            if (!("acquired" in third)) expect(third.owner).toBe(process.pid)
+          } finally {
+            yield* a.release
+            yield* b.release
+          }
+          // After release, a new caller acquires cleanly.
+          const after = yield* Host.acquireSessionLock(lockDir, sid, { backend: "file" }).pipe(
+            Effect.provide(NodeServices.layer)
+          )
+          expect("acquired" in after).toBe(true)
+          yield* after.release
+        } finally {
+          rmSync(lockDir, { recursive: true, force: true })
         }
       }),
     timeout

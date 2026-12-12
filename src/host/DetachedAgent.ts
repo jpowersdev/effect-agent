@@ -84,7 +84,7 @@ import { closeSync, openSync, spawn } from "../internal/node.ts"
 import { HooksNotRun, isHooksNotRun } from "../internal/session.ts"
 import type { MessageId } from "../Message.ts"
 import type { TurnFailure, TurnId, TurnSucceeded } from "../Turn.ts"
-import { defaults as hostDefaults, isLive, pruneEvents, readManifest } from "./Host.ts"
+import { acquireSessionLock, defaults as hostDefaults, isLive, pruneEvents, readManifest } from "./Host.ts"
 import {
   defaultDir,
   ensureDir,
@@ -307,11 +307,22 @@ export class AgentHosts extends Context.Service<
   }
 >()("@jpowersdev/effect-agent/host/DetachedAgent/AgentHosts") {}
 
-const removeHostFiles = (dir: string, sessionId: string): Effect.Effect<void, never, FileSystem.FileSystem> =>
+const removeHostFiles = (
+  dir: string,
+  sessionId: string
+): Effect.Effect<void, never, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
-    yield* Effect.ignore(fs.remove(manifestPath(dir, sessionId), { force: true }))
-    yield* Effect.ignore(fs.remove(socketPath(dir, sessionId), { force: true }))
+    // Only remove stale host files when we hold the session lock, so a client can never
+    // unlink a replacement host's socket while it is starting up.
+    const lock = yield* acquireSessionLock(dir, sessionId).pipe(Effect.exit)
+    if (Exit.isFailure(lock) || !("acquired" in lock.value)) return
+    yield* Effect.gen(function*() {
+      const current = yield* readManifest(manifestPath(dir, sessionId))
+      if (current !== undefined && isLive(current)) return
+      yield* Effect.ignore(fs.remove(manifestPath(dir, sessionId), { force: true }))
+      yield* Effect.ignore(fs.remove(socketPath(dir, sessionId), { force: true }))
+    }).pipe(Effect.ensuring(lock.value.release))
   })
 
 /** What `answerHooks` needs from a connection to a host. */
