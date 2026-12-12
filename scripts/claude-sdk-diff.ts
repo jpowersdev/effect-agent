@@ -52,17 +52,25 @@ const Manifest = Schema.Struct({ version: Schema.String, claudeCodeVersion: Sche
 
 const readRelease = (dir: string): Release => {
   const manifest = Schema.decodeUnknownSync(Manifest)(JSON.parse(readFileSync(join(dir, "package.json"), "utf8")))
-  return { version: manifest.version, claudeCodeVersion: manifest.claudeCodeVersion ?? null, dts: readFileSync(join(dir, "sdk.d.ts"), "utf8") }
+  return {
+    version: manifest.version,
+    claudeCodeVersion: manifest.claudeCodeVersion ?? null,
+    dts: readFileSync(join(dir, "sdk.d.ts"), "utf8")
+  }
 }
 
 const work = mkdtempSync(join(tmpdir(), "claude-sdk-diff-"))
 
 /** `npm pack` one version and unpack it in its own directory. */
 const fetchRelease = (spec: string): Release => {
-  const version = run("npm", ["view", `${pkg}@${spec}`, "version"]).trim().split("\n").at(-1)!.replace(/^.*'(.*)'$/, "$1")
+  const version = run("npm", ["view", `${pkg}@${spec}`, "version"]).trim().split("\n").at(-1)!.replace(
+    /^.*'(.*)'$/,
+    "$1"
+  )
   const dir = join(work, version)
   mkdirSync(join(dir, "extract"), { recursive: true })
-  const tarball = run("npm", ["pack", `${pkg}@${version}`, "--pack-destination", dir, "--silent"]).trim().split("\n").at(-1)!
+  const tarball = run("npm", ["pack", `${pkg}@${version}`, "--pack-destination", dir, "--silent"]).trim().split("\n")
+    .at(-1)!
   run("tar", ["-xzf", join(dir, tarball), "-C", join(dir, "extract")])
   return readRelease(join(dir, "extract", "package"))
 }
@@ -102,7 +110,8 @@ const roots = (): Map<string, Array<string>> => {
 // Declarations
 // ---------------------------------------------------------------------------
 
-const declStart = /^(?:export )?(?:declare )?(?:abstract )?(?:type|interface|function|const|let|var|class|namespace|enum) (\w+)/
+const declStart =
+  /^(?:export )?(?:declare )?(?:abstract )?(?:type|interface|function|const|let|var|class|namespace|enum) (\w+)/
 
 /**
  * Top-level declarations of a bundled .d.ts: each starts at column 0 (with
@@ -202,12 +211,20 @@ const missingRoots = [...imported.keys()].filter((r) => oldDecls.has(r) && !newD
 const pathOf = (n: string) => newReach.get(n) ?? oldReach.get(n)!
 
 console.log(
-  `${pkg} ${before.version} -> ${after.version} (Claude Code ${before.claudeCodeVersion ?? "?"} -> ${after.claudeCodeVersion ?? "?"})`,
+  `${pkg} ${before.version} -> ${after.version} (Claude Code ${before.claudeCodeVersion ?? "?"} -> ${
+    after.claudeCodeVersion ?? "?"
+  })`
 )
 console.log(`imported names: ${imported.size}; reachable declarations: ${oldReach.size} -> ${newReach.size}`)
 const unknownRoots = [...imported.keys()].filter((r) => !oldDecls.has(r) && !newDecls.has(r))
 if (unknownRoots.length > 0) console.log(`not found in sdk.d.ts (re-exports?): ${unknownRoots.join(", ")}`)
-console.log(missingRoots.length === 0 ? "no imported name was removed" : `REMOVED, imported by effect-agent: ${missingRoots.map((r) => `${r} (${imported.get(r)!.join(", ")})`).join("; ")}`)
+console.log(
+  missingRoots.length === 0
+    ? "no imported name was removed"
+    : `REMOVED, imported by effect-agent: ${
+      missingRoots.map((r) => `${r} (${imported.get(r)!.join(", ")})`).join("; ")
+    }`
+)
 
 const list = (title: string, items: ReadonlyArray<string>) => {
   console.log(`\n${title}: ${items.length === 0 ? "none" : ""}`)

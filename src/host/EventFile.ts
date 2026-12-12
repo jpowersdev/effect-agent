@@ -16,12 +16,25 @@
  */
 import { Clock, DateTime, Effect, Exit, FileSystem, Option, Path, Schema, Stream, String as Str } from "effect"
 import { AgentError } from "../AgentError.ts"
-import { closeSync, fchmodSync, fstatSync, ftruncateSync, futimesSync, openSync, readSync, writeSync } from "../internal/node.ts"
+import {
+  closeSync,
+  fchmodSync,
+  fstatSync,
+  ftruncateSync,
+  futimesSync,
+  openSync,
+  readSync,
+  writeSync
+} from "../internal/node.ts"
 import { SeqEvent } from "./protocol.ts"
 
 export const suffix = ".events.jsonl"
 
-export class EventFileError extends Schema.TaggedError<EventFileError, { readonly brand: unique symbol }>()("EventFileError", { message: Schema.String }) {}
+export class EventFileError
+  extends Schema.TaggedError<EventFileError, { readonly brand: unique symbol }>()("EventFileError", {
+    message: Schema.String
+  })
+{}
 
 const isEventFileError = Schema.is(EventFileError)
 const isAgentError = Schema.is(AgentError)
@@ -37,7 +50,7 @@ const Ending = Schema.Struct({ ended: Schema.NullOr(AgentError) })
 const EndingJson = Schema.fromJsonString(Ending)
 const encodeEnding = Schema.encodeExit(EndingJson)
 const decodeEnding = Schema.decodeUnknownExit(EndingJson)
-const isEnding = (text: string) => Str.startsWith('{"ended":')(text)
+const isEnding = (text: string) => Str.startsWith("{\"ended\":")(text)
 
 /** The line `exit` encoded; throws if it could not be encoded, as a failed write does. */
 const encoded = (exit: Exit.Exit<string, unknown>): string => {
@@ -88,15 +101,16 @@ function* entries(
   from: number,
   until: number | undefined,
   start: number,
-  path: string,
+  path: string
 ): Generator<SeqEvent | EventFileError | AgentError> {
   let expected = from
   for (const line of lines(fd, start)) {
     if (until !== undefined && expected >= until) return
     if (isEnding(line.text)) {
       const ending = decodeEnding(line.text)
-      if (Exit.isFailure(ending)) yield EventFileError.make({ message: `${path}: unreadable ending at byte ${line.offset}` })
-      else if (until !== undefined && expected < until) break
+      if (Exit.isFailure(ending)) {
+        yield EventFileError.make({ message: `${path}: unreadable ending at byte ${line.offset}` })
+      } else if (until !== undefined && expected < until) break
       else if (ending.value.ended !== null) yield ending.value.ended
       return
     }
@@ -129,23 +143,24 @@ function* entries(
 export const read = (
   path: string,
   from: number,
-  options: { readonly until?: number; readonly startOffset?: number } = {},
+  options: { readonly until?: number; readonly startOffset?: number } = {}
 ): Stream.Stream<SeqEvent, EventFileError | AgentError> =>
   Stream.unwrap(
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const fd = yield* Effect.acquireRelease(
         Effect.try({
           try: () => openSync(path, "r"),
-          catch: (e) => EventFileError.make({ message: `cannot open ${path}: ${e instanceof Error ? e.message : String(e)}` }),
+          catch: (e) =>
+            EventFileError.make({ message: `cannot open ${path}: ${e instanceof Error ? e.message : String(e)}` })
         }),
-        (opened) => Effect.sync(() => closeSync(opened)),
+        (opened) => Effect.sync(() => closeSync(opened))
       )
       return Stream.fromIterable(entries(fd, Math.max(0, from), options.until, options.startOffset ?? 0, path)).pipe(
         Stream.mapEffect((item) =>
-          isEventFileError(item) || isAgentError(item) ? Effect.fail(item) : Effect.succeed(item),
-        ),
+          isEventFileError(item) || isAgentError(item) ? Effect.fail(item) : Effect.succeed(item)
+        )
       )
-    }),
+    })
   )
 
 export interface Writer {
@@ -218,7 +233,7 @@ export const openWriter = (path: string, existing: ((entry: SeqEvent) => void) |
           // Best effort.
         }
         closeSync(fd)
-      },
+      }
     }
   } catch (e) {
     closeSync(fd)
@@ -233,9 +248,9 @@ export const openWriter = (path: string, existing: ((entry: SeqEvent) => void) |
 export const prune = <R>(
   dir: string,
   retainMs: number,
-  hosted: (sessionId: string) => Effect.Effect<boolean, never, R>,
+  hosted: (sessionId: string) => Effect.Effect<boolean, never, R>
 ): Effect.Effect<void, never, FileSystem.FileSystem | Path.Path | R> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     const paths = yield* Path.Path
     const names = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed((): Array<string> => []))
@@ -248,7 +263,7 @@ export const prune = <R>(
       // A file that is gone already has no mtime: nothing to remove.
       const mtime = yield* fs.stat(path).pipe(
         Effect.map((info) => info.mtime),
-        Effect.orElseSucceed(() => Option.none<Date>()),
+        Effect.orElseSucceed(() => Option.none<Date>())
       )
       if (Option.isSome(mtime) && now - mtime.value.getTime() >= retainMs) {
         yield* fs.remove(path, { force: true }).pipe(Effect.ignore)

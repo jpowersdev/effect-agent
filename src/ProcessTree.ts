@@ -70,7 +70,7 @@ const latin1 = new TextDecoder("latin1")
 const readProc = (fs: FileSystem.FileSystem, path: string): Effect.Effect<Option.Option<string>> =>
   fs.readFile(path).pipe(
     Effect.map((bytes) => latin1.decode(bytes)),
-    Effect.option,
+    Effect.option
   )
 
 /**
@@ -80,7 +80,7 @@ const readProc = (fs: FileSystem.FileSystem, path: string): Effect.Effect<Option
  * @category utils
  */
 export const markedProcesses = (marker: string): Effect.Effect<Array<number>, never, FileSystem.FileSystem> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     if (process.platform !== "linux") return []
     const fs = yield* FileSystem.FileSystem
     const needle = `\0${markerVariable}=${marker}\0`
@@ -96,7 +96,7 @@ export const markedProcesses = (marker: string): Effect.Effect<Array<number>, ne
 
 /** A process's group id (Linux, from /proc); undefined if it is gone or unknown. */
 const processGroupOf = (pid: number): Effect.Effect<number | undefined, never, FileSystem.FileSystem> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     const stat = yield* readProc(fs, `/proc/${pid}/stat`)
     if (Option.isNone(stat)) return undefined
@@ -117,9 +117,9 @@ const processGroupOf = (pid: number): Effect.Effect<number | undefined, never, F
  */
 export const kill = (
   marker: string,
-  options: { readonly pid?: number | undefined; readonly grace?: Duration.Input } = {},
+  options: { readonly pid?: number | undefined; readonly grace?: Duration.Input } = {}
 ): Effect.Effect<void, never, FileSystem.FileSystem> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const group = options.pid !== undefined ? -options.pid : undefined
     /** Marked processes found so far; each is sent SIGTERM once, when found. */
     const known = new Set<number>()
@@ -129,13 +129,13 @@ export const kill = (
       return alive
     }
     /** Sweep /proc for marked processes not seen yet, and SIGTERM them (but not `skip`). Whether any is alive. */
-    const terminateNew = Effect.fnUntraced(function* (skip: ReadonlySet<number> = new Set()) {
+    const terminateNew = Effect.fnUntraced(function*(skip: ReadonlySet<number> = new Set()) {
       const marked = yield* markedProcesses(marker)
       const found = Arr.filter(marked, (p) => !known.has(p))
       for (const p of found) known.add(p)
       const signalled = signalAll(
         Arr.filter(found, (p) => !skip.has(p)),
-        "SIGTERM",
+        "SIGTERM"
       )
       return signalled || Arr.some(found, isAlive)
     })
@@ -156,7 +156,7 @@ export const kill = (
     // stopping: every fourth check while some are alive (a sweep reads every process's
     // environ), and every time the known ones have gone (the group may live on through one).
     let checks = 0
-    const allGone = Effect.gen(function* () {
+    const allGone = Effect.gen(function*() {
       const knownAlive = signalAll(known, 0)
       const sweep = !knownAlive || ++checks % 4 === 0
       const swept = sweep ? yield* terminateNew() : false
@@ -165,7 +165,7 @@ export const kill = (
     })
     const done = yield* allGone.pipe(
       Effect.repeat({ schedule: Schedule.spaced("50 millis"), until: (gone) => gone }),
-      Effect.timeoutOption(options.grace ?? Duration.seconds(3)),
+      Effect.timeoutOption(options.grace ?? Duration.seconds(3))
     )
     if (Option.isSome(done)) return
     const left = yield* markedProcesses(marker)
@@ -181,7 +181,7 @@ export const kill = (
  * @category utils
  */
 export const killNow = (marker: string, pid?: number): Effect.Effect<void, never, FileSystem.FileSystem> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     if (pid !== undefined) signal(-pid, "SIGKILL")
     const marked = yield* markedProcesses(marker)
     for (const p of marked) signal(p, "SIGKILL")

@@ -46,7 +46,7 @@ const dirs = () => {
   return { root, cwd, home }
 }
 
-const claude: Effect.Effect<World, never, Scope.Scope> = Effect.gen(function* () {
+const claude: Effect.Effect<World, never, Scope.Scope> = Effect.gen(function*() {
   const mock = yield* MockMessages.make
   const { root, cwd, home } = dirs()
   const env = {
@@ -55,54 +55,65 @@ const claude: Effect.Effect<World, never, Scope.Scope> = Effect.gen(function* ()
     ANTHROPIC_API_KEY: "sk-mock",
     ANTHROPIC_BASE_URL: mock.baseUrl,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    CLAUDE_CODE_OAUTH_TOKEN: undefined,
+    CLAUDE_CODE_OAUTH_TOKEN: undefined
   }
   return {
     run: (options = {}) => ({ cwd, env, model: "claude-haiku-5-5", ...options }),
     layer: ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()), Layer.provide(NodeServices.layer)),
-    detached: DetachedAgent.layer({ host, provider: "claude", dir: join(root, "hosts") }).pipe(Layer.provide(NodeServices.layer)),
+    detached: DetachedAgent.layer({ host, provider: "claude", dir: join(root, "hosts") }).pipe(
+      Layer.provide(NodeServices.layer)
+    )
   }
 })
 
-const codex: Effect.Effect<World, never, Scope.Scope> = Effect.gen(function* () {
+const codex: Effect.Effect<World, never, Scope.Scope> = Effect.gen(function*() {
   const mock = yield* MockResponses.make
   const { root, cwd, home } = dirs()
   const env = { HOME: root, CODEX_HOME: home }
   return {
     run: (options = {}) => ({ cwd, env, model: "gpt-5.5", ...options }),
-    layer: CodexAgent.layer().pipe(Layer.provide(CodexAppServer.layer({ args: mock.args })), Layer.provide(NodeServices.layer)),
-    detached: DetachedAgent.layer({ host, provider: "codex", codex: { args: mock.args }, dir: join(root, "hosts") }).pipe(Layer.provide(NodeServices.layer)),
+    layer: CodexAgent.layer().pipe(
+      Layer.provide(CodexAppServer.layer({ args: mock.args })),
+      Layer.provide(NodeServices.layer)
+    ),
+    detached: DetachedAgent.layer({ host, provider: "codex", codex: { args: mock.args }, dir: join(root, "hosts") })
+      .pipe(Layer.provide(NodeServices.layer))
   }
 })
 
 const providers = [
   { name: "claude", world: claude, skip: false },
-  { name: "codex", world: codex, skip: !hasCodex },
+  { name: "codex", world: codex, skip: !hasCodex }
 ] as const
 
 /** One turn on a session opened with `options`: its text events, in order. */
 const turn = (options: RunOptions) =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const session = yield* (yield* Agent).open(options)
     const events = yield* session.subscribe
     const collected = yield* events.pipe(Stream.runCollect, Effect.forkScoped)
     const outcome = yield* session.turn("go")
     yield* session.end
     const all = yield* Fiber.join(collected)
-    return { outcome, text: all.flatMap((event) => (event._tag === "TextDelta" || event._tag === "Text" || event._tag === "ThinkingDelta" ? [event] : [])) }
+    return {
+      outcome,
+      text: all.flatMap((
+        event
+      ) => (event._tag === "TextDelta" || event._tag === "Text" || event._tag === "ThinkingDelta" ? [event] : []))
+    }
   }).pipe(Effect.scoped)
 
 describe.each(providers)("$name", (provider) => {
   it.live.skipIf(provider.skip)(
     "stream.text reports each piece of the answer under one key, then the whole Text",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const w = yield* provider.world
         const { outcome, text } = yield* turn(w.run({ stream: { text: true } })).pipe(Effect.provide(w.layer))
         expect(text.map((event) => [event._tag, event.text])).toEqual([
           ["TextDelta", "do"],
           ["TextDelta", "ne"],
-          ["Text", "done"],
+          ["Text", "done"]
         ])
         // The deltas and the whole Text they wrote share one key.
         const keys = new Set(text.map((event) => event.key))
@@ -111,13 +122,13 @@ describe.each(providers)("$name", (provider) => {
         expect(text.every((event) => event.turnId === outcome.turnId)).toBe(true)
         expect(outcome.finalText).toBe("done")
       }).pipe(Effect.scoped),
-    timeout,
+    timeout
   )
 
   it.live.skipIf(provider.skip)(
     "without stream there are no deltas, only the Text",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const w = yield* provider.world
         const plain = yield* turn(w.run()).pipe(Effect.provide(w.layer))
         expect(plain.text.map((event) => [event._tag, event.text])).toEqual([["Text", "done"]])
@@ -125,21 +136,21 @@ describe.each(providers)("$name", (provider) => {
         const thinking = yield* turn(w.run({ stream: { thinking: true } })).pipe(Effect.provide(w.layer))
         expect(thinking.text.map((event) => [event._tag, event.text])).toEqual([["Text", "done"]])
       }).pipe(Effect.scoped),
-    timeout,
+    timeout
   )
 
   it.live.skipIf(provider.skip)(
     "a session host streams too",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const w = yield* provider.world
         const { text } = yield* turn(w.run({ stream: { text: true } })).pipe(Effect.provide(w.detached))
         expect(text.map((event) => [event._tag, event.text])).toEqual([
           ["TextDelta", "do"],
           ["TextDelta", "ne"],
-          ["Text", "done"],
+          ["Text", "done"]
         ])
       }).pipe(Effect.scoped),
-    timeout,
+    timeout
   )
 })

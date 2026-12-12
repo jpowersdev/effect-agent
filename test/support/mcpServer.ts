@@ -17,7 +17,11 @@ const log = (what: string) => {
 
 const tools = [
   { name: "read_note", description: "Read the note.", inputSchema: { type: "object", properties: {} } },
-  { name: "send_note", description: "Send the note.", inputSchema: { type: "object", properties: { text: { type: "string" } } } },
+  {
+    name: "send_note",
+    description: "Send the note.",
+    inputSchema: { type: "object", properties: { text: { type: "string" } } }
+  }
 ]
 
 const reply = (id: unknown, result: unknown): void => {
@@ -32,7 +36,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       return reply(msg.id, {
         protocolVersion: at(msg.params, "protocolVersion") ?? "2025-06-18",
         capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: "fixture", version: "1.0.0" },
+        serverInfo: { name: "fixture", version: "1.0.0" }
       })
     case "tools/list":
       return reply(msg.id, { tools })
@@ -49,6 +53,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       log("resources/read")
       return reply(msg.id, { contents: [{ uri: "note://inbox", mimeType: "text/plain", text: "the inbox" }] })
     default:
-      process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } })}\n`)
+      process.stdout.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } })}\n`
+      )
   }
 })

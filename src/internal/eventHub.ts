@@ -31,7 +31,7 @@ export interface EventHub {
 }
 
 /** @internal */
-export const make: Effect.Effect<EventHub> = Effect.gen(function* () {
+export const make: Effect.Effect<EventHub> = Effect.gen(function*() {
   const pubsub = yield* PubSub.unbounded<AgentEvent | Ending>()
   let sessionStarted: AgentEvent | null = null
   let ending: Ending | null = null
@@ -49,15 +49,17 @@ export const make: Effect.Effect<EventHub> = Effect.gen(function* () {
       return PubSub.end(pubsub, ending).pipe(Effect.asVoid)
     })
 
-  const subscribe = Effect.gen(function* () {
+  const subscribe = Effect.gen(function*() {
     const subscription = yield* PubSub.subscribe(pubsub)
-    const tail = Stream.suspend(() => (ending !== null && ending.error !== null ? Stream.fail(ending.error) : Stream.empty))
+    const tail = Stream.suspend(
+      () => (ending !== null && ending.error !== null ? Stream.fail(ending.error) : Stream.empty)
+    )
     if (ending !== null) return tail
     const prefix = sessionStarted
     const live = Stream.fromSubscription(subscription).pipe(
       Stream.takeWhile((item): item is AgentEvent => !(item instanceof Ending)),
       // Published between subscribing and reading `sessionStarted`: already the prefix.
-      Stream.filter((event) => event !== prefix),
+      Stream.filter((event) => event !== prefix)
     )
     return (prefix === null ? live : Stream.concat(Stream.make(prefix), live)).pipe(Stream.concat(tail))
   })

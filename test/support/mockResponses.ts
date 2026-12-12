@@ -11,25 +11,40 @@ import { portOf } from "./port.ts"
 /** A tool call or message, as the API streams it. */
 export type ResponseItem = Readonly<Record<string, unknown>>
 
-export const functionCall = (name: string, args: unknown, options: { readonly callId?: string; readonly namespace?: string } = {}): ResponseItem => ({
+export const functionCall = (
+  name: string,
+  args: unknown,
+  options: { readonly callId?: string; readonly namespace?: string } = {}
+): ResponseItem => ({
   type: "function_call",
   id: "fc1",
   call_id: options.callId ?? "call_1",
   name,
   ...(options.namespace !== undefined && { namespace: options.namespace }),
-  arguments: JSON.stringify(args),
+  arguments: JSON.stringify(args)
 })
 
 /** A final assistant message. */
-export const message = (text: string): ResponseItem => ({ type: "message", role: "assistant", id: "m_scripted", content: [{ type: "output_text", text }] })
+export const message = (text: string): ResponseItem => ({
+  type: "message",
+  role: "assistant",
+  id: "m_scripted",
+  content: [{ type: "output_text", text }]
+})
 
-export const applyPatch = (input: string): ResponseItem => ({ type: "custom_tool_call", id: "ct1", call_id: "call_1", name: "apply_patch", input })
+export const applyPatch = (input: string): ResponseItem => ({
+  type: "custom_tool_call",
+  id: "ct1",
+  call_id: "call_1",
+  name: "apply_patch",
+  input
+})
 
 /** A tool as a request offers it: one tool, or a namespace of them. */
 const Tool = Schema.Struct({
   name: Schema.optional(Schema.String),
   type: Schema.optional(Schema.String),
-  tools: Schema.Array(Schema.Struct({ name: Schema.optional(Schema.String) })).pipe(Schema.optional),
+  tools: Schema.Array(Schema.Struct({ name: Schema.optional(Schema.String) })).pipe(Schema.optional)
 })
 type Tool = typeof Tool.Type
 const Tools = Schema.Array(Tool)
@@ -39,8 +54,8 @@ const RequestBody = Schema.fromJsonString(
   Schema.Struct({
     tools: Schema.optional(Tools),
     input: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)).pipe(Schema.optional),
-    text: Schema.optional(Schema.Unknown),
-  }),
+    text: Schema.optional(Schema.Unknown)
+  })
 )
 
 const MessageContent = Schema.Array(Schema.Struct({ text: Schema.optional(Schema.String) }))
@@ -64,9 +79,16 @@ export interface MockResponses {
   readonly args: ReadonlyArray<string>
 }
 
-const sse = (events: ReadonlyArray<{ readonly type: string }>) => events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join("")
+const sse = (events: ReadonlyArray<{ readonly type: string }>) =>
+  events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join("")
 
-const usage = { input_tokens: 1, output_tokens: 1, total_tokens: 2, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } }
+const usage = {
+  input_tokens: 1,
+  output_tokens: 1,
+  total_tokens: 2,
+  input_tokens_details: { cached_tokens: 0 },
+  output_tokens_details: { reasoning_tokens: 0 }
+}
 
 /** The tool outputs sent to the model so far. */
 export const toolOutputs = (mock: MockResponses): ReadonlyArray<string> =>
@@ -90,28 +112,47 @@ export const make: Effect.Effect<MockResponses, never, Scope.Scope> = Effect.acq
         }
         const parsed = Schema.decodeSync(RequestBody)(body)
         // A model whose catalog entry sets `use_responses_lite` is sent its tools in the input instead.
-        const additional = (parsed.input ?? []).flatMap((item) => (item.type === "additional_tools" ? Schema.decodeUnknownSync(Tools)(item.tools) : []))
-        requests.push({ tools: [...(parsed.tools ?? []), ...additional].flatMap(toolNames), input: parsed.input ?? [], text: parsed.text })
+        const additional = (parsed.input ?? []).flatMap((
+          item
+        ) => (item.type === "additional_tools" ? Schema.decodeUnknownSync(Tools)(item.tools) : []))
+        requests.push({
+          tools: [...(parsed.tools ?? []), ...additional].flatMap(toolNames),
+          input: parsed.input ?? [],
+          text: parsed.text
+        })
         const id = `r${requests.length}`
-        const item = script.shift() ?? { type: "message", role: "assistant", id: `m${requests.length}`, content: [{ type: "output_text", text: "done" }] }
+        const item = script.shift() ??
+          {
+            type: "message",
+            role: "assistant",
+            id: `m${requests.length}`,
+            content: [{ type: "output_text", text: "done" }]
+          }
         res.writeHead(200, { "content-type": "text/event-stream" })
         // A message is written in pieces before it is done, as a model writes: a session that streams reports each.
-        const text = item.type === "message" ? Schema.decodeUnknownSync(MessageContent)(item.content)[0]?.text ?? "" : ""
+        const text = item.type === "message"
+          ? Schema.decodeUnknownSync(MessageContent)(item.content)[0]?.text ?? ""
+          : ""
         const half = Math.ceil(text.length / 2)
-        const writing =
-          text === ""
-            ? []
-            : [
-                { type: "response.output_item.added", output_index: 0, item: { ...item, content: [] } },
-                ...[text.slice(0, half), text.slice(half)].map((delta) => ({ type: "response.output_text.delta", item_id: item.id, output_index: 0, content_index: 0, delta })),
-              ]
+        const writing = text === ""
+          ? []
+          : [
+            { type: "response.output_item.added", output_index: 0, item: { ...item, content: [] } },
+            ...[text.slice(0, half), text.slice(half)].map((delta) => ({
+              type: "response.output_text.delta",
+              item_id: item.id,
+              output_index: 0,
+              content_index: 0,
+              delta
+            }))
+          ]
         res.end(
           sse([
             { type: "response.created", response: { id } } as { type: string },
             ...writing,
             { type: "response.output_item.done", item } as { type: string },
-            { type: "response.completed", response: { id, usage } } as { type: string },
-          ]),
+            { type: "response.completed", response: { id, usage } } as { type: string }
+          ])
         )
       })
     })
@@ -121,10 +162,10 @@ export const make: Effect.Effect<MockResponses, never, Scope.Scope> = Effect.acq
         "-c",
         `model_provider="mock"`,
         "-c",
-        `model_providers.mock={name="mock",base_url="http://127.0.0.1:${port}/v1",wire_api="responses"}`,
+        `model_providers.mock={name="mock",base_url="http://127.0.0.1:${port}/v1",wire_api="responses"}`
       ]
       resume(Effect.succeed({ mock: { requests, script, args }, close: () => void server.close() }))
     })
   }),
-  ({ close }) => Effect.sync(close),
+  ({ close }) => Effect.sync(close)
 ).pipe(Effect.map(({ mock }) => mock))

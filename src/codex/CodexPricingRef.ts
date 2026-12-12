@@ -9,6 +9,9 @@ import type { PriceTable } from "../Pricing.ts"
 import { prices } from "./CodexPrices.ts"
 
 /** @internal */
-export const CodexPricing: Context.Reference<PriceTable> = Context.Reference<PriceTable>("@jpowersdev/effect-agent/codex/CodexPricing", {
-  defaultValue: () => prices,
-})
+export const CodexPricing: Context.Reference<PriceTable> = Context.Reference<PriceTable>(
+  "@jpowersdev/effect-agent/codex/CodexPricing",
+  {
+    defaultValue: () => prices
+  }
+)

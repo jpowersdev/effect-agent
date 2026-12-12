@@ -17,8 +17,8 @@
  * @internal
  */
 import { Array as Arr, Glob, Option, Record, String as Str } from "effect"
-import * as Json from "./json.ts"
 import type { RunSettings } from "../Agent.ts"
+import * as Json from "./json.ts"
 
 /**
  * The compiled `RunSettings.mcp`.
@@ -48,7 +48,7 @@ const matches = (reading: string) => (glob: Pattern): boolean => Glob.match(glob
  */
 export const policy = (mcp: NonNullable<RunSettings["mcp"]>): Policy => ({
   allow: Arr.map(mcp.allow, compile),
-  deny: Arr.map(mcp.deny ?? [], compile),
+  deny: Arr.map(mcp.deny ?? [], compile)
 })
 
 /**
@@ -58,14 +58,18 @@ export const policy = (mcp: NonNullable<RunSettings["mcp"]>): Policy => ({
  */
 export const serverNameProblem = (
   mcpServers: RunSettings["mcpServers"],
-  provider: "claude" | "codex" | "antigravity",
+  provider: "claude" | "codex" | "antigravity"
 ): string | null => {
   // The characters each provider keeps in a server name; any other becomes `_`.
-  const [keeps, kept] = provider === "codex" ? [/^[A-Za-z0-9_]+$/, "[A-Za-z0-9_]"] : [/^[A-Za-z0-9_-]+$/, "[A-Za-z0-9_-]"]
+  const [keeps, kept] = provider === "codex"
+    ? [/^[A-Za-z0-9_]+$/, "[A-Za-z0-9_]"]
+    : [/^[A-Za-z0-9_-]+$/, "[A-Za-z0-9_-]"]
   const name = Arr.findFirst(Record.keys(mcpServers ?? {}), (n) => !keeps.test(n))
   if (Option.isNone(name)) return null
   const label = provider === "claude" ? "Claude" : provider === "codex" ? "Codex" : "Antigravity"
-  return `mcpServers: ${label} would rename the server ${Json.stringify(name.value)}, so mcp globs couldn't match it; use only ${kept}`
+  return `mcpServers: ${label} would rename the server ${
+    Json.stringify(name.value)
+  }, so mcp globs couldn't match it; use only ${kept}`
 }
 
 /**

@@ -19,7 +19,20 @@
  *
  * @since 0.10.0
  */
-import { Array as Arr, Config, DateTime, Effect, FileSystem, Option, Path, pipe, Random, Schema, Stream, String as Str } from "effect"
+import {
+  Array as Arr,
+  Config,
+  DateTime,
+  Effect,
+  FileSystem,
+  Option,
+  Path,
+  pipe,
+  Random,
+  Schema,
+  Stream,
+  String as Str
+} from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 
 /**
@@ -37,11 +50,13 @@ export type Services = ChildProcessSpawner.ChildProcessSpawner | FileSystem.File
  * @since 0.10.0
  * @category errors
  */
-export class WorktreeError extends Schema.TaggedError<WorktreeError, { readonly brand: unique symbol }>()("WorktreeError", {
-  message: Schema.String,
-  /** The git arguments that failed, when it was a command. */
-  command: Schema.optional(Schema.String),
-}) {}
+export class WorktreeError
+  extends Schema.TaggedError<WorktreeError, { readonly brand: unique symbol }>()("WorktreeError", {
+    message: Schema.String,
+    /** The git arguments that failed, when it was a command. */
+    command: Schema.optional(Schema.String)
+  })
+{}
 
 /**
  * `remove` was asked for a worktree that holds work found nowhere else, and
@@ -50,11 +65,13 @@ export class WorktreeError extends Schema.TaggedError<WorktreeError, { readonly 
  * @since 0.10.0
  * @category errors
  */
-export class WorkWouldBeLost extends Schema.TaggedError<WorkWouldBeLost, { readonly brand: unique symbol }>()("WorkWouldBeLost", {
-  path: Schema.String,
-  /** What would be lost, one line each. */
-  reasons: Schema.Array(Schema.String),
-}) {
+export class WorkWouldBeLost
+  extends Schema.TaggedError<WorkWouldBeLost, { readonly brand: unique symbol }>()("WorkWouldBeLost", {
+    path: Schema.String,
+    /** What would be lost, one line each. */
+    reasons: Schema.Array(Schema.String)
+  })
+{
   /**
    * @since 0.10.0
    */
@@ -70,10 +87,12 @@ export class WorkWouldBeLost extends Schema.TaggedError<WorkWouldBeLost, { reado
  * @since 0.10.0
  * @category errors
  */
-export class NotAWorktree extends Schema.TaggedError<NotAWorktree, { readonly brand: unique symbol }>()("NotAWorktree", {
-  path: Schema.String,
-  message: Schema.String,
-}) {}
+export class NotAWorktree
+  extends Schema.TaggedError<NotAWorktree, { readonly brand: unique symbol }>()("NotAWorktree", {
+    path: Schema.String,
+    message: Schema.String
+  })
+{}
 
 /**
  * Where a worktree's branch stands against its remote: `tracked` (it has an
@@ -139,7 +158,7 @@ export const Worktree = Schema.Struct({
    */
   safeToRemove: Schema.Boolean,
   /** Why not, one line each. Empty when `safeToRemove`. */
-  wouldLose: Schema.Array(Schema.String),
+  wouldLose: Schema.Array(Schema.String)
 })
 
 /**
@@ -155,7 +174,7 @@ export type Worktree = typeof Worktree.Type
  * @since 0.10.0
  * @category constants
  */
-export const defaultRoot: Effect.Effect<string, WorktreeError, Path.Path> = Effect.gen(function* () {
+export const defaultRoot: Effect.Effect<string, WorktreeError, Path.Path> = Effect.gen(function*() {
   const path = yield* Path.Path
   const home = yield* Config.String("HOME").pipe(Config.orElse(() => Config.String("USERPROFILE")))
   return path.join(home, ".effect-agent", "worktrees")
@@ -173,35 +192,38 @@ const text = <E>(stream: Stream.Stream<Uint8Array, E>) => stream.pipe(Stream.dec
 const run = (
   cwd: string,
   args: ReadonlyArray<string>,
-  options?: { readonly input?: string },
+  options?: { readonly input?: string }
 ): Effect.Effect<GitResult, WorktreeError, ChildProcessSpawner.ChildProcessSpawner> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const child = yield* spawner.spawn(
       ChildProcess.make("git", [...args], {
         cwd,
-        stdin: options?.input === undefined ? "ignore" : Stream.encodeText(Stream.make(options.input)),
-      }),
+        stdin: options?.input === undefined ? "ignore" : Stream.encodeText(Stream.make(options.input))
+      })
     )
     const [stdout, stderr, code] = yield* Effect.all([text(child.stdout), text(child.stderr), child.exitCode], {
-      concurrency: "unbounded",
+      concurrency: "unbounded"
     })
     return { code, stdout, stderr }
   }).pipe(
     Effect.scoped,
-    Effect.mapError((cause) => WorktreeError.make({ message: `Could not run git: ${String(cause)}`, command: Arr.join(args, " ") })),
+    Effect.mapError((cause) =>
+      WorktreeError.make({ message: `Could not run git: ${String(cause)}`, command: Arr.join(args, " ") })
+    )
   )
 
 /** Runs git and fails unless it exits cleanly. */
 const git = (
   cwd: string,
-  args: ReadonlyArray<string>,
+  args: ReadonlyArray<string>
 ): Effect.Effect<string, WorktreeError, ChildProcessSpawner.ChildProcessSpawner> =>
   Effect.flatMap(run(cwd, args), ({ code, stderr, stdout }) =>
     code === 0
       ? Effect.succeed(Str.trim(stdout))
-      : Effect.fail(WorktreeError.make({ message: Str.trim(stderr) || `git exited with ${code}`, command: Arr.join(args, " ") })),
-  )
+      : Effect.fail(
+        WorktreeError.make({ message: Str.trim(stderr) || `git exited with ${code}`, command: Arr.join(args, " ") })
+      ))
 
 /**
  * One record of `git worktree list --porcelain`.
@@ -236,19 +258,18 @@ export const parseList = (output: string): ReadonlyArray<Listed> =>
       const value = (key: string) =>
         Option.map(
           Arr.findFirst(lines, (line) => line === key || Str.startsWith(`${key} `)(line)),
-          Str.slice(key.length + 1),
+          Str.slice(key.length + 1)
         )
       return {
         path: Option.getOrElse(value("worktree"), () => ""),
         head: Option.getOrElse(value("HEAD"), () => ""),
         branch: Option.map(value("branch"), (ref) =>
-          Str.startsWith(BRANCH_PREFIX)(ref) ? Str.slice(BRANCH_PREFIX.length)(ref) : ref,
-        ),
+          Str.startsWith(BRANCH_PREFIX)(ref) ? Str.slice(BRANCH_PREFIX.length)(ref) : ref),
         isBare: Option.isSome(value("bare")),
         isLocked: Option.isSome(value("locked")),
-        isPrunable: Option.isSome(value("prunable")),
+        isPrunable: Option.isSome(value("prunable"))
       }
-    }),
+    })
   )
 
 /**
@@ -263,7 +284,7 @@ export const nameFor = (branch: string): string =>
 
 /** A path with its links followed, when the folder is there to ask; as given otherwise. */
 const real = (target: string): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     return yield* fs.realPath(target).pipe(Effect.orElseSucceed(() => path.resolve(target)))
@@ -304,9 +325,9 @@ export const wouldLose = (facts: {
 
 /** The repository's own checkout, whichever of its worktrees `repository` points into. */
 const mainCheckout = (
-  repository: string,
+  repository: string
 ): Effect.Effect<string, WorktreeError, ChildProcessSpawner.ChildProcessSpawner | Path.Path> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const path = yield* Path.Path
     const commonDir = yield* git(repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
     return path.basename(commonDir) === ".git" ? path.dirname(commonDir) : commonDir
@@ -314,12 +335,14 @@ const mainCheckout = (
 
 /** The branch a repository's work is merged into, as its remote names it. */
 const defaultBase = (
-  repository: string,
+  repository: string
 ): Effect.Effect<string, WorktreeError, ChildProcessSpawner.ChildProcessSpawner> =>
-  Effect.flatMap(run(repository, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]), ({ code, stdout }) =>
-    code === 0
-      ? Effect.succeed(Str.trim(stdout))
-      : Effect.map(git(repository, ["branch", "--show-current"]), (current) => current || "HEAD"),
+  Effect.flatMap(
+    run(repository, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]),
+    ({ code, stdout }) =>
+      code === 0
+        ? Effect.succeed(Str.trim(stdout))
+        : Effect.map(git(repository, ["branch", "--show-current"]), (current) => current || "HEAD")
   )
 
 /** The most changed files a squash check will look for; past this it says no. */
@@ -328,16 +351,15 @@ const SQUASH_FILE_LIMIT = 2000
 /** The ids `git patch-id` gives the patches in `patch`, which stand for a change whatever its commit. */
 const patchIds = (
   cwd: string,
-  patch: string,
+  patch: string
 ): Effect.Effect<ReadonlyArray<string>, WorktreeError, ChildProcessSpawner.ChildProcessSpawner> =>
   Effect.map(run(cwd, ["patch-id", "--stable"], { input: patch }), ({ stdout }) =>
     pipe(
       stdout,
       Str.split("\n"),
       Arr.map((line) => Str.split(" ")(line)[0]),
-      Arr.filter((id) => id !== ""),
-    ),
-  )
+      Arr.filter((id) => id !== "")
+    ))
 
 /**
  * Whether the base holds one commit carrying the whole of `HEAD`'s change,
@@ -346,9 +368,9 @@ const patchIds = (
  */
 const isSquashed = (
   path: string,
-  base: string,
+  base: string
 ): Effect.Effect<boolean, never, ChildProcessSpawner.ChildProcessSpawner> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const forkPoint = yield* run(path, ["merge-base", base, "HEAD"])
     if (forkPoint.code !== 0) return false
     const from = Str.trim(forkPoint.stdout)
@@ -363,9 +385,9 @@ const isSquashed = (
 
 const inspect = (
   listed: Listed,
-  context: { readonly main: string; readonly root: string; readonly base: string; readonly detectSquash: boolean },
+  context: { readonly main: string; readonly root: string; readonly base: string; readonly detectSquash: boolean }
 ): Effect.Effect<Worktree, WorktreeError, Services> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const path = yield* Path.Path
     const here = yield* real(listed.path)
     const isMain = here === (yield* real(context.main))
@@ -378,7 +400,7 @@ const inspect = (
       isMain,
       isOurs: Str.startsWith(root + path.sep)(here),
       isMissing,
-      isLocked: listed.isLocked,
+      isLocked: listed.isLocked
     }
     if (isMissing) {
       // Its folder is gone, so there is nothing in it to lose.
@@ -390,28 +412,30 @@ const inspect = (
         merged: "no" as const,
         lastCommitAt: Option.none(),
         safeToRemove: true,
-        wouldLose: [],
+        wouldLose: []
       }
     }
     const status = yield* git(listed.path, ["--no-optional-locks", "status", "--porcelain"])
     const uncommittedChanges = status === "" ? 0 : Str.split("\n")(status).length
     const track = Option.isSome(listed.branch)
       ? yield* git(listed.path, [
-          "for-each-ref",
-          "--format=%(upstream)%00%(upstream:track)",
-          `${BRANCH_PREFIX}${listed.branch.value}`,
-        ])
+        "for-each-ref",
+        "--format=%(upstream)%00%(upstream:track)",
+        `${BRANCH_PREFIX}${listed.branch.value}`
+      ])
       : ""
     const [upstreamRef, tracking = ""] = Str.split("\0")(track)
     const upstream: Upstream = upstreamRef === "" ? "none" : Str.includes("gone")(tracking) ? "gone" : "tracked"
-    const ahead = upstream === "tracked" ? yield* git(listed.path, ["rev-list", "--count", `${upstreamRef}..HEAD`]) : undefined
+    const ahead = upstream === "tracked"
+      ? yield* git(listed.path, ["rev-list", "--count", `${upstreamRef}..HEAD`])
+      : undefined
     const unpushedCommits = ahead === undefined ? Option.none<number>() : Option.some(Number(ahead))
     const isAncestor = (yield* run(listed.path, ["merge-base", "--is-ancestor", "HEAD", context.base])).code === 0
     const merged: Merged = isAncestor
       ? "merged"
       : context.detectSquash && (yield* isSquashed(listed.path, context.base))
-        ? "squashed"
-        : "no"
+      ? "squashed"
+      : "no"
     const committedAt = yield* git(listed.path, ["log", "-1", "--format=%ct"])
     const committed = Number(committedAt)
     const reasons = wouldLose({ uncommittedChanges, upstream, unpushedCommits, merged })
@@ -423,7 +447,7 @@ const inspect = (
       merged,
       lastCommitAt: Number.isFinite(committed) ? Option.some(DateTime.makeUnsafe(committed * 1000)) : Option.none(),
       safeToRemove: !isMain && reasons.length === 0,
-      wouldLose: reasons,
+      wouldLose: reasons
     }
   })
 
@@ -446,22 +470,22 @@ export const list = (options: {
   readonly detectSquash?: boolean | undefined
   readonly concurrency?: number | undefined
 }): Effect.Effect<ReadonlyArray<Worktree>, WorktreeError, Services> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const { stdout } = yield* Effect.filterOrFail(
       run(options.repository, ["worktree", "list", "--porcelain", "-z"]),
       ({ code }) => code === 0,
-      ({ stderr }) => WorktreeError.make({ message: Str.trim(stderr), command: "worktree list" }),
+      ({ stderr }) => WorktreeError.make({ message: Str.trim(stderr), command: "worktree list" })
     )
     const context = {
       main: yield* mainCheckout(options.repository),
       root: options.root ?? (yield* defaultRoot),
       base: options.base ?? (yield* defaultBase(options.repository)),
-      detectSquash: options.detectSquash ?? true,
+      detectSquash: options.detectSquash ?? true
     }
     return yield* Effect.forEach(
       Arr.filter(parseList(stdout), ({ isBare }) => !isBare),
       (listed) => inspect(listed, context),
-      { concurrency: options.concurrency ?? 8 },
+      { concurrency: options.concurrency ?? 8 }
     )
   })
 
@@ -482,7 +506,7 @@ export const create = (options: {
   /** The folder under the root. Defaults to the repository's own folder name. */
   readonly project?: string | undefined
 }): Effect.Effect<{ readonly path: string; readonly branch: string }, WorktreeError, Services> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     const paths = yield* Path.Path
     const main = yield* mainCheckout(options.repository)
@@ -501,7 +525,7 @@ export const create = (options: {
       main,
       hasBranch
         ? ["worktree", "add", path, options.branch]
-        : ["worktree", "add", "--no-track", "-b", options.branch, path, options.base],
+        : ["worktree", "add", "--no-track", "-b", options.branch, path, options.base]
     )
     return { path, branch: options.branch }
   })
@@ -521,25 +545,25 @@ export const remove = (options: {
   readonly base?: string | undefined
   readonly root?: string | undefined
 }): Effect.Effect<void, WorktreeError | WorkWouldBeLost | NotAWorktree, Services> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const all = yield* list(options)
     const target = yield* real(options.path)
     const resolved = yield* Effect.forEach(
       all,
       (worktree) => Effect.map(real(worktree.path), (path) => ({ worktree, path })),
-      { concurrency: 1 },
+      { concurrency: 1 }
     )
     const found = Option.getOrUndefined(Arr.findFirst(resolved, ({ path }) => path === target))?.worktree
     if (found === undefined) {
       return yield* NotAWorktree.make({
         path: options.path,
-        message: `${options.path} is not a worktree of this repository`,
+        message: `${options.path} is not a worktree of this repository`
       })
     }
     if (found.isMain) {
       return yield* NotAWorktree.make({
         path: options.path,
-        message: `${options.path} is the repository's own checkout`,
+        message: `${options.path} is the repository's own checkout`
       })
     }
     if (found.wouldLose.length > 0 && options.force !== true) {
@@ -559,12 +583,16 @@ export const remove = (options: {
  */
 export const prune = (options: {
   readonly repository: string
-}): Effect.Effect<ReadonlyArray<string>, WorktreeError, ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem> =>
-  Effect.gen(function* () {
+}): Effect.Effect<
+  ReadonlyArray<string>,
+  WorktreeError,
+  ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
+> =>
+  Effect.gen(function*() {
     const listing = yield* git(options.repository, ["worktree", "list", "--porcelain", "-z"])
     const gone = yield* Effect.filter(
       Arr.filter(parseList(listing), ({ isBare }) => !isBare),
-      ({ isPrunable, path }) => (isPrunable ? Effect.succeed(true) : Effect.map(exists(path), (there) => !there)),
+      ({ isPrunable, path }) => (isPrunable ? Effect.succeed(true) : Effect.map(exists(path), (there) => !there))
     )
     yield* git(options.repository, ["worktree", "prune"])
     return Arr.map(gone, ({ path }) => path)

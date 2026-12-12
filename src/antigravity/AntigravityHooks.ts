@@ -37,7 +37,7 @@ import {
   Schema,
   type Scope,
   String as Str,
-  Tracer,
+  Tracer
 } from "effect"
 import type { RunOptions } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
@@ -72,7 +72,7 @@ export const subagentTools: ReadonlyArray<string> = [
   "send_message",
   "manage_subagents",
   "swarm",
-  "run_workflow",
+  "run_workflow"
 ]
 
 /**
@@ -93,8 +93,8 @@ export const refusedTools = (options: Pick<RunOptions, "disable">): ReadonlyArra
     ...(options.disable?.tools ?? []),
     ...(options.disable?.askUser === true ? askUserTools : []),
     ...(options.disable?.subagents === true ? subagentTools : []),
-    ...mcpResourceTools,
-  ]),
+    ...mcpResourceTools
+  ])
 ]
 
 const shellQuote = (s: string) => `'${Str.replaceAll("'", `'\\''`)(s)}'`
@@ -128,7 +128,8 @@ export const refuseCommand = `printf '%s' '{"decision":"deny","reason":"This too
  *
  * @internal
  */
-export const denyAllMcpCommand = `printf '%s' '{"decision":"deny","reason":"This MCP tool call was refused: MCP is disabled for this session."}'`
+export const denyAllMcpCommand =
+  `printf '%s' '{"decision":"deny","reason":"This MCP tool call was refused: MCP is disabled for this session."}'`
 
 /**
  * Fail-closed relay script: sends stdin JSON to the session's Unix socket and
@@ -147,7 +148,7 @@ const mcpScript = Arr.join("")([
   `c.on("close",()=>{finish(o)});`,
   `process.stdin.setEncoding("utf8");`,
   `process.stdin.on("data",(d)=>{i+=d});`,
-  `process.stdin.on("end",()=>{c.write(i.replace(/\\n/g," ")+"\\n")});`,
+  `process.stdin.on("end",()=>{c.write(i.replace(/\\n/g," ")+"\\n")});`
 ])
 
 /**
@@ -157,7 +158,9 @@ const mcpScript = Arr.join("")([
  * @internal
  */
 export const mcpCommand = (execPath: string = process.execPath): string =>
-  `ELECTRON_RUN_AS_NODE=1 BUN_BE_BUN=1 ${shellQuote(execPath)} -e ${shellQuote(mcpScript)} || printf '%s' '{"decision":"deny","reason":"This MCP tool call was refused: effect-agent could not check it."}'`
+  `ELECTRON_RUN_AS_NODE=1 BUN_BE_BUN=1 ${shellQuote(execPath)} -e ${
+    shellQuote(mcpScript)
+  } || printf '%s' '{"decision":"deny","reason":"This MCP tool call was refused: effect-agent could not check it."}'`
 
 // ---------------------------------------------------------------------------
 // MCP policy evaluation
@@ -169,9 +172,9 @@ const PreToolUseInput = Schema.Struct({
     Schema.Struct({
       id: Schema.optionalKey(Schema.String),
       name: Schema.String,
-      args: Schema.optionalKey(Schema.Unknown),
-    }),
-  ),
+      args: Schema.optionalKey(Schema.Unknown)
+    })
+  )
 })
 const decodePreToolUse = Schema.decodeUnknownOption(Schema.fromJsonString(PreToolUseInput))
 
@@ -200,7 +203,7 @@ export const mcpReadingsOf = (
   name: string,
   args: unknown,
   knownServers: ReadonlySet<string>,
-  indexComplete = true,
+  indexComplete = true
 ): ReadonlyArray<string> => {
   if (name === "call_mcp_tool") {
     if (!Predicate.isObject(args)) return []
@@ -251,17 +254,17 @@ export const mcpReadingsOf = (
  */
 export type McpGate =
   | {
-      readonly _tag: "Policy"
-      readonly policy: Mcp.Policy
-      readonly knownServers: ReadonlySet<string>
-      readonly indexComplete?: boolean
-    }
+    readonly _tag: "Policy"
+    readonly policy: Mcp.Policy
+    readonly knownServers: ReadonlySet<string>
+    readonly indexComplete?: boolean
+  }
   | {
-      readonly _tag: "ServersOnly"
-      readonly allowedServers: ReadonlySet<string>
-      readonly knownServers?: ReadonlySet<string>
-      readonly indexComplete?: boolean
-    }
+    readonly _tag: "ServersOnly"
+    readonly allowedServers: ReadonlySet<string>
+    readonly knownServers?: ReadonlySet<string>
+    readonly indexComplete?: boolean
+  }
 
 const denyMcp = (reason: string) => Json.stringify({ decision: "deny", reason: Mcp.refusalMessage(reason) })
 
@@ -320,7 +323,7 @@ interface HookMatcherGroup {
  */
 export const hookEntry = (
   options: Pick<RunOptions, "disable" | "mcp" | "mcpServers">,
-  execPath?: string,
+  execPath?: string
 ): { readonly entry: { readonly PreToolUse: ReadonlyArray<HookMatcherGroup> }; readonly needsRelay: boolean } => {
   const groups: Array<HookMatcherGroup> = []
   const refused = refusedTools(options)
@@ -343,15 +346,15 @@ export const hookEntry = (
 
 const shortSocketDir = (
   fs: FileSystem.FileSystem,
-  paths: Path.Path,
+  paths: Path.Path
 ): Effect.Effect<string, AgentError, Scope.Scope> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const mapDirError = Effect.mapError((cause: unknown) =>
-      AgentError.make({ message: "cannot make a directory for the Antigravity hooks socket", provider, cause }),
+      AgentError.make({ message: "cannot make a directory for the Antigravity hooks socket", provider, cause })
     )
     const fallbackRoot = "/tmp"
     const tryFallback = () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const hasFallback = yield* fs.exists(fallbackRoot).pipe(Effect.orElseSucceed(() => false))
         if (!hasFallback) return null
         const dir = yield* fs.makeTempDirectoryScoped({ directory: fallbackRoot, prefix: "ea-agy-" }).pipe(mapDirError)
@@ -387,16 +390,19 @@ const shortSocketDir = (
  * @internal
  */
 export const serveMcpRelay = (
-  gate: McpGate,
+  gate: McpGate
 ): Effect.Effect<string, AgentError, Scope.Scope | FileSystem.FileSystem | Path.Path> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     const paths = yield* Path.Path
     const context = yield* Effect.context()
     const run = Effect.runForkWith(Context.omit(Tracer.ParentSpan)(context))
     const path = yield* shortSocketDir(fs, paths)
     return yield* Effect.acquireRelease(
-      Effect.callback<{ readonly path: string; readonly stop: () => void; readonly running: Set<Fiber.Fiber<void>> }, AgentError>(
+      Effect.callback<
+        { readonly path: string; readonly stop: () => void; readonly running: Set<Fiber.Fiber<void>> },
+        AgentError
+      >(
         (resume) => {
           const sockets = new Set<Socket>()
           const running = new Set<Fiber.Fiber<void>>()
@@ -417,7 +423,7 @@ export const serveMcpRelay = (
               const line = Str.slice(0, end.value)(input)
               const fiber = Effect.sync(() => checkMcp(gate, line)).pipe(
                 Effect.map((output) => void socket.end(output)),
-                run,
+                run
               )
               running.add(fiber)
               fiber.addObserver(() => running.delete(fiber))
@@ -432,13 +438,13 @@ export const serveMcpRelay = (
             resume(Effect.fail(AgentError.make({ message: `cannot serve hooks on ${path}`, provider, cause })))
           })
           server.listen(path, () => resume(Effect.succeed({ path, stop, running })))
-        },
+        }
       ),
       ({ stop, running }) =>
         Effect.andThen(
           Effect.sync(stop),
-          Effect.withFiber((self) => Fiber.interruptAll(Arr.filter(running, (call) => call.id !== self.id))),
-        ),
+          Effect.withFiber((self) => Fiber.interruptAll(Arr.filter(running, (call) => call.id !== self.id)))
+        )
     ).pipe(Effect.map((served) => served.path))
   })
 
@@ -447,7 +453,7 @@ export const serveMcpRelay = (
 // ---------------------------------------------------------------------------
 
 const McpConfigFile = Schema.Struct({
-  mcpServers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  mcpServers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown))
 })
 const decodeMcpConfig = Schema.decodeUnknownOption(Schema.fromJsonString(McpConfigFile))
 const decodeJsonObject = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
@@ -470,18 +476,20 @@ const configEntriesToSkip = (allowGlobalMcp: boolean): ReadonlySet<string> =>
     "mcp_config.json",
     ".migrated",
     // Plugins (and plugins.json) can bundle their own mcp_config.json; skip them when MCP is isolated.
-    ...(!allowGlobalMcp ? ["plugins", "plugins.json"] : []),
+    ...(!allowGlobalMcp ? ["plugins", "plugins.json"] : [])
   ])
 
 const mapFsError = (what: string) =>
-  Effect.mapError((cause: unknown) => AgentError.make({ message: `cannot prepare Antigravity session dir (${what})`, provider, cause }))
+  Effect.mapError((cause: unknown) =>
+    AgentError.make({ message: `cannot prepare Antigravity session dir (${what})`, provider, cause })
+  )
 
 const indexMcpConfigFile = (
   fs: FileSystem.FileSystem,
   filePath: string,
-  knownServers: Set<string>,
+  knownServers: Set<string>
 ): Effect.Effect<boolean> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const exists = yield* Effect.option(fs.exists(filePath))
     if (Option.isNone(exists)) return false
     if (!exists.value) return true
@@ -499,9 +507,9 @@ const indexPluginsInRoot = (
   fs: FileSystem.FileSystem,
   paths: Path.Path,
   rootDir: string,
-  knownServers: Set<string>,
+  knownServers: Set<string>
 ): Effect.Effect<boolean> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     let complete = true
     // `plugins.json` can register arbitrary external plugin directories.
     const hasPluginsJson = yield* Effect.option(fs.exists(paths.join(rootDir, "plugins.json")))
@@ -531,9 +539,9 @@ export const indexWorkspacePlugins = (
   paths: Path.Path,
   cwd: string | undefined,
   knownServers: Set<string>,
-  maxDepth = 64,
+  maxDepth = 64
 ): Effect.Effect<boolean> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     if (cwd === undefined || cwd === "") return true
     let complete = true
     let reachedBoundary = false
@@ -578,9 +586,9 @@ export const indexWorkspacePlugins = (
  */
 export const prepareGeminiDir = (
   options: Pick<RunOptions, "disable" | "mcp" | "mcpServers"> & { readonly cwd?: string },
-  homeDir: string | undefined,
+  homeDir: string | undefined
 ): Effect.Effect<PreparedSessionDir, AgentError, Scope.Scope | FileSystem.FileSystem | Path.Path> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     const paths = yield* Path.Path
 
@@ -601,13 +609,15 @@ export const prepareGeminiDir = (
         if (info.type !== "Directory") {
           return yield* AgentError.make({
             message: `cannot prepare Antigravity session dir (${realAppData} is not a directory)`,
-            provider,
+            provider
           })
         }
       } else {
         yield* fs.makeDirectory(realAppData, { recursive: true }).pipe(mapFsError("create antigravity-cli dir"))
       }
-      yield* fs.symlink(realAppData, paths.join(geminiDir, "antigravity-cli")).pipe(mapFsError("symlink antigravity-cli"))
+      yield* fs.symlink(realAppData, paths.join(geminiDir, "antigravity-cli")).pipe(
+        mapFsError("symlink antigravity-cli")
+      )
     }
 
     const allowGlobalMcp = options.mcp !== undefined
@@ -633,11 +643,15 @@ export const prepareGeminiDir = (
     if (allowGlobalMcp && Option.isNone(realMcpProbe)) indexComplete = false
     const realMcpExists = realMcpPath !== null && Option.isSome(realMcpProbe) && realMcpProbe.value
     if (allowGlobalMcp && realMcpPath !== null && realMcpExists) {
-      yield* fs.symlink(realMcpPath, paths.join(configDir, "mcp_config.json")).pipe(mapFsError("symlink mcp_config.json"))
+      yield* fs.symlink(realMcpPath, paths.join(configDir, "mcp_config.json")).pipe(
+        mapFsError("symlink mcp_config.json")
+      )
       const rootOk = yield* indexMcpConfigFile(fs, realMcpPath, knownServers)
       if (!rootOk) indexComplete = false
     } else {
-      yield* fs.writeFileString(paths.join(configDir, "mcp_config.json"), '{"mcpServers":{}}\n').pipe(mapFsError("write mcp_config.json"))
+      yield* fs.writeFileString(paths.join(configDir, "mcp_config.json"), "{\"mcpServers\":{}}\n").pipe(
+        mapFsError("write mcp_config.json")
+      )
     }
     if (allowGlobalMcp && realConfig !== null && realConfigExists) {
       const globalPluginsOk = yield* indexPluginsInRoot(fs, paths, realConfig, knownServers)
@@ -650,15 +664,15 @@ export const prepareGeminiDir = (
     // Fail loudly if an existing hooks.json cannot be read or parsed rather than silently dropping user hooks.
     let existingHooks: Record<string, unknown> = {}
     const realHooksPath = realConfig !== null ? paths.join(realConfig, "hooks.json") : null
-    const realHooksExists =
-      realHooksPath !== null && (yield* fs.exists(realHooksPath).pipe(mapFsError("check hooks.json")))
+    const realHooksExists = realHooksPath !== null &&
+      (yield* fs.exists(realHooksPath).pipe(mapFsError("check hooks.json")))
     if (realHooksPath !== null && realHooksExists) {
       const rawHooks = yield* fs.readFileString(realHooksPath).pipe(mapFsError("read hooks.json"))
       const parsed = decodeJsonObject(rawHooks)
       if (Option.isNone(parsed)) {
         return yield* AgentError.make({
           message: `cannot prepare Antigravity session dir (invalid hooks.json at ${realHooksPath})`,
-          provider,
+          provider
         })
       }
       existingHooks = { ...parsed.value }
@@ -669,19 +683,20 @@ export const prepareGeminiDir = (
       groupKey = `effect-agent-${n}`
     }
     const hooksConfig = { ...existingHooks, [groupKey]: entry }
-    yield* fs.writeFileString(paths.join(configDir, "hooks.json"), `${Json.stringify(hooksConfig)}\n`).pipe(mapFsError("write hooks.json"))
+    yield* fs.writeFileString(paths.join(configDir, "hooks.json"), `${Json.stringify(hooksConfig)}\n`).pipe(
+      mapFsError("write hooks.json")
+    )
 
     let socketPath: string | null = null
     if (needsRelay) {
-      const gate: McpGate =
-        options.mcp !== undefined
-          ? { _tag: "Policy", policy: Mcp.policy(options.mcp), knownServers, indexComplete }
-          : {
-              _tag: "ServersOnly",
-              allowedServers: new Set(Record.keys(options.mcpServers ?? {})),
-              knownServers,
-              indexComplete,
-            }
+      const gate: McpGate = options.mcp !== undefined
+        ? { _tag: "Policy", policy: Mcp.policy(options.mcp), knownServers, indexComplete }
+        : {
+          _tag: "ServersOnly",
+          allowedServers: new Set(Record.keys(options.mcpServers ?? {})),
+          knownServers,
+          indexComplete
+        }
       socketPath = yield* serveMcpRelay(gate)
     }
 

@@ -11,7 +11,7 @@ There's nothing to call. When a session's scope closes, its agent and every proc
 agent started are stopped. If an agent dies, its leftovers are stopped right away.
 
 ```ts
-yield* Effect.scoped(
+yield * Effect.scoped(
   Effect.gen(function*() {
     const session = yield* agent.open({ cwd })
     yield* session.turn("Start the dev server and check the home page")
@@ -78,17 +78,20 @@ A turn whose agent was killed fails with `ProcessKilled`. `oomKilled` says wheth
 was the OOM killer.
 
 ```ts
-yield* session.turn(prompt).pipe(
-  Effect.catchTag("ProcessKilled", (killed) =>
-    Effect.flatMap(systemd.oomKilled, (oom) =>
-      // OutOfMemory is your own error
-      Effect.fail(
-        oom ?
-          new OutOfMemory({
-            cause: killed
-          }) :
-          killed
-      )))
+yield * session.turn(prompt).pipe(
+  Effect.catchTag(
+    "ProcessKilled",
+    (killed) =>
+      Effect.flatMap(systemd.oomKilled, (oom) =>
+        // OutOfMemory is your own error
+        Effect.fail(
+          oom ?
+            new OutOfMemory({
+              cause: killed
+            }) :
+            killed
+        ))
+  )
 )
 ```
 

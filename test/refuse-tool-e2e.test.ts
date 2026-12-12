@@ -24,7 +24,7 @@ afterAll(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true })
 })
 
-const world = Effect.gen(function* () {
+const world = Effect.gen(function*() {
   const mock = yield* MockMessages.make
   const root = mkdtempSync(join(tmpRoot, "ea-refuse-"))
   roots.push(root)
@@ -38,19 +38,21 @@ const world = Effect.gen(function* () {
     ANTHROPIC_API_KEY: "sk-mock",
     ANTHROPIC_BASE_URL: mock.baseUrl,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    CLAUDE_CODE_OAUTH_TOKEN: undefined,
+    CLAUDE_CODE_OAUTH_TOKEN: undefined
   }
   return {
     mock,
     cwd,
     local: ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()), Layer.provide(NodeServices.layer)),
-    detached: DetachedAgent.layer({ host, provider: "claude", dir: join(root, "hosts"), onScopeClose: "detach" }).pipe(Layer.provide(NodeServices.layer)),
+    detached: DetachedAgent.layer({ host, provider: "claude", dir: join(root, "hosts"), onScopeClose: "detach" }).pipe(
+      Layer.provide(NodeServices.layer)
+    ),
     turn: (hooks: Hooks) =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const session = yield* (yield* Agent).open({ cwd, env, model: "claude-haiku-5-5", hooks })
         yield* session.turn("go")
         yield* session.end
-      }),
+      })
   }
 })
 
@@ -59,8 +61,10 @@ const pausing = (seen: Array<string>, allowed: string): Hooks => ({
   beforeTool: (call) =>
     Effect.sync(() => {
       seen.push(call.name)
-      return JSON.stringify(call.input).includes(allowed) ? Option.none() : refuseTool("PAUSED_MARK: the board is paused")
-    }),
+      return JSON.stringify(call.input).includes(allowed)
+        ? Option.none()
+        : refuseTool("PAUSED_MARK: the board is paused")
+    })
 })
 
 describe("claude", () => {
@@ -68,7 +72,7 @@ describe("claude", () => {
     it.live(
       `a refused Bash or Write doesn't run, and the model gets the reason (${where})`,
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const w = yield* world
           const ran = join(w.cwd, "ran.txt")
           const written = join(w.cwd, "written.txt")
@@ -76,7 +80,7 @@ describe("claude", () => {
           w.mock.script.push(
             { name: "Bash", input: { command: `echo x > ${ran}` } },
             { name: "Write", input: { file_path: written, content: "x" } },
-            { name: "Bash", input: { command: `echo x > ${allowed}` } },
+            { name: "Bash", input: { command: `echo x > ${allowed}` } }
           )
           const seen: Array<string> = []
           yield* w.turn(pausing(seen, "allowed.txt")).pipe(Effect.scoped, Effect.provide(w[where]))
@@ -86,7 +90,7 @@ describe("claude", () => {
           expect(existsSync(allowed)).toBe(true)
           expect(JSON.stringify(w.mock.requests).match(/PAUSED_MARK/g)?.length).toBeGreaterThanOrEqual(2)
         }).pipe(Effect.scoped),
-      timeout,
+      timeout
     )
   }
 })

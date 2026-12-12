@@ -62,11 +62,9 @@ export const REQUEST_CANCELLED = -32800
 export const isResponse = (msg: Message): msg is Message & { readonly id: RequestId } =>
   msg.id !== undefined && msg.method === undefined
 
-export const isServerRequest = (msg: Message): msg is ServerRequest =>
-  msg.id !== undefined && msg.method !== undefined
+export const isServerRequest = (msg: Message): msg is ServerRequest => msg.id !== undefined && msg.method !== undefined
 
-export const isNotification = (msg: Message): msg is Notification =>
-  msg.id === undefined && msg.method !== undefined
+export const isNotification = (msg: Message): msg is Notification => msg.id === undefined && msg.method !== undefined
 
 // ---------------------------------------------------------------------------
 // Initialize & Authenticate
@@ -146,17 +144,17 @@ export interface AcpHttpHeader {
 
 export type AcpMcpServer =
   | {
-      readonly name: string
-      readonly command: string
-      readonly args: ReadonlyArray<string>
-      readonly env: ReadonlyArray<AcpEnvVariable>
-    }
+    readonly name: string
+    readonly command: string
+    readonly args: ReadonlyArray<string>
+    readonly env: ReadonlyArray<AcpEnvVariable>
+  }
   | {
-      readonly type: "http"
-      readonly name: string
-      readonly url: string
-      readonly headers: ReadonlyArray<AcpHttpHeader>
-    }
+    readonly type: "http"
+    readonly name: string
+    readonly url: string
+    readonly headers: ReadonlyArray<AcpHttpHeader>
+  }
 
 // ---------------------------------------------------------------------------
 // Session setup & config
@@ -301,7 +299,10 @@ export interface SetModeParams {
 export type ContentBlock =
   | { readonly type: "text"; readonly text: string }
   | { readonly type: "image"; readonly data: string; readonly mimeType: string }
-  | { readonly type: "resource"; readonly resource: { readonly uri: string; readonly text?: string; readonly mimeType?: string } }
+  | {
+    readonly type: "resource"
+    readonly resource: { readonly uri: string; readonly text?: string; readonly mimeType?: string }
+  }
   | { readonly type: string; readonly [key: string]: unknown }
 
 export interface PromptParams {
@@ -432,7 +433,7 @@ const knownSessionUpdates: ReadonlySet<string> = new Set([
   "tool_call_update",
   "usage_update",
   "token_usage",
-  "compaction_update",
+  "compaction_update"
 ])
 
 export const isKnownUpdate = (update: SessionUpdate): update is KnownSessionUpdate => {
@@ -490,7 +491,10 @@ export interface ClientRequests {
   readonly "session/close": { readonly params: SessionCloseParams; readonly result: Readonly<Record<string, unknown>> }
   readonly "session/list": { readonly params: SessionListParams; readonly result: SessionListResponse }
   readonly "session/prompt": { readonly params: PromptParams; readonly result: PromptResponse }
-  readonly "session/set_config_option": { readonly params: SetConfigOptionParams; readonly result: SetConfigOptionResponse }
+  readonly "session/set_config_option": {
+    readonly params: SetConfigOptionParams
+    readonly result: SetConfigOptionResponse
+  }
   readonly "session/set_model": { readonly params: SetModelParams; readonly result: Readonly<Record<string, unknown>> }
   readonly "session/set_mode": { readonly params: SetModeParams; readonly result: Readonly<Record<string, unknown>> }
 }
@@ -504,7 +508,7 @@ export interface ClientNotifications {
 export type ClientNotificationMethod = keyof ClientNotifications
 
 export const ServerRequestMethods = {
-  requestPermission: "session/request_permission",
+  requestPermission: "session/request_permission"
 } as const
 
 // ---------------------------------------------------------------------------
@@ -512,7 +516,7 @@ export const ServerRequestMethods = {
 // ---------------------------------------------------------------------------
 
 export const isSessionUpdateNotification = (
-  msg: Incoming,
+  msg: Incoming
 ): msg is Notification & { readonly method: "session/update"; readonly params: SessionUpdateParams } =>
   !("id" in msg && msg.id !== undefined) &&
   msg.method === "session/update" &&
@@ -525,7 +529,7 @@ export const isSessionUpdateNotification = (
   typeof msg.params.update.sessionUpdate === "string"
 
 export const isRequestPermission = (
-  req: ServerRequest,
+  req: ServerRequest
 ): req is ServerRequest & { readonly method: "session/request_permission"; readonly params: RequestPermissionParams } =>
   req.method === ServerRequestMethods.requestPermission && Predicate.isObject(req.params)
 

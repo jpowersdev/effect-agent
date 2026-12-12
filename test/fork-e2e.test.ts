@@ -53,7 +53,7 @@ const dirs = () => {
   return { root, cwd, home }
 }
 
-const claude: Effect.Effect<World, never, Scope.Scope> = Effect.gen(function* () {
+const claude: Effect.Effect<World, never, Scope.Scope> = Effect.gen(function*() {
   const mock = yield* MockMessages.make
   const { root, cwd, home } = dirs()
   const env = {
@@ -62,40 +62,46 @@ const claude: Effect.Effect<World, never, Scope.Scope> = Effect.gen(function* ()
     ANTHROPIC_API_KEY: "sk-mock",
     ANTHROPIC_BASE_URL: mock.baseUrl,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    CLAUDE_CODE_OAUTH_TOKEN: undefined,
+    CLAUDE_CODE_OAUTH_TOKEN: undefined
   }
   return {
     run: (options = {}) => ({ cwd, env, model: "claude-haiku-5-5", ...options }),
     layer: ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()), Layer.provide(NodeServices.layer)),
-    detached: DetachedAgent.layer({ host, provider: "claude", dir: join(root, "hosts") }).pipe(Layer.provide(NodeServices.layer)),
+    detached: DetachedAgent.layer({ host, provider: "claude", dir: join(root, "hosts") }).pipe(
+      Layer.provide(NodeServices.layer)
+    ),
     lastRequestSize: () => mock.requests.at(-1)?.messages.length ?? 0,
     startedId: (raw) => at(raw, "session_id"),
-    unknownId: "00000000-0000-4000-8000-000000000000",
+    unknownId: "00000000-0000-4000-8000-000000000000"
   }
 })
 
-const codex: Effect.Effect<World, never, Scope.Scope> = Effect.gen(function* () {
+const codex: Effect.Effect<World, never, Scope.Scope> = Effect.gen(function*() {
   const mock = yield* MockResponses.make
   const { root, cwd, home } = dirs()
   const env = { HOME: root, CODEX_HOME: home }
   return {
     run: (options = {}) => ({ cwd, env, model: "gpt-5.5", ...options }),
-    layer: CodexAgent.layer().pipe(Layer.provide(CodexAppServer.layer({ args: mock.args })), Layer.provide(NodeServices.layer)),
-    detached: DetachedAgent.layer({ host, provider: "codex", codex: { args: mock.args }, dir: join(root, "hosts") }).pipe(Layer.provide(NodeServices.layer)),
+    layer: CodexAgent.layer().pipe(
+      Layer.provide(CodexAppServer.layer({ args: mock.args })),
+      Layer.provide(NodeServices.layer)
+    ),
+    detached: DetachedAgent.layer({ host, provider: "codex", codex: { args: mock.args }, dir: join(root, "hosts") })
+      .pipe(Layer.provide(NodeServices.layer)),
     lastRequestSize: () => mock.requests.at(-1)?.input.length ?? 0,
     startedId: (raw) => at(raw, "result", "thread", "id"),
-    unknownId: "00000000-0000-7000-8000-000000000000",
+    unknownId: "00000000-0000-7000-8000-000000000000"
   }
 })
 
 const providers = [
   { name: "claude", world: claude, skip: false },
-  { name: "codex", world: codex, skip: !hasCodex },
+  { name: "codex", world: codex, skip: !hasCodex }
 ] as const
 
 /** One turn on a session opened with `options`: its id, where it is stored, and its `SessionStarted`. */
 const turn = (options: RunOptions) =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const session = yield* (yield* Agent).open(options)
     const events = yield* session.subscribe
     const collected = yield* events.pipe(Stream.runCollect, Effect.forkScoped)
@@ -111,7 +117,7 @@ describe.each(providers)("$name", (provider) => {
   it.live.skipIf(provider.skip)(
     "a fork goes on with a copy under a new id, and the session it copied is not written to",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const w = yield* provider.world
         const original = yield* turn(w.run()).pipe(Effect.provide(w.layer))
         const before = original.location !== undefined ? readFileSync(original.location, "utf8") : undefined
@@ -134,15 +140,15 @@ describe.each(providers)("$name", (provider) => {
         expect(again.sessionId).not.toBe(fork.sessionId)
         expect(again.sessionId).not.toBe(original.sessionId)
       }).pipe(Effect.scoped),
-    timeout,
+    timeout
   )
 
   it.live.skipIf(provider.skip)(
     "a session host forks a session another host is running, which a plain resume may not",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const w = yield* provider.world
-        yield* Effect.gen(function* () {
+        yield* Effect.gen(function*() {
           const agent = yield* Agent
           const running = yield* agent.open(w.run())
           yield* running.turn("go")
@@ -160,29 +166,29 @@ describe.each(providers)("$name", (provider) => {
           expect(outcome._tag).toBe("Succeeded")
         }).pipe(Effect.provide(w.detached), Effect.scoped)
       }).pipe(Effect.scoped),
-    timeout,
+    timeout
   )
 
   it.live.skipIf(provider.skip)(
     "forking a session the provider has no record of fails SessionNotFound, naming that session",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const w = yield* provider.world
         const unknown = SessionId.make(w.unknownId)
         const error = yield* turn(w.run({ resume: unknown, fork: true })).pipe(Effect.provide(w.layer), Effect.flip)
         expect(error).toMatchObject({ _tag: "SessionNotFound", sessionId: unknown })
       }).pipe(Effect.scoped),
-    timeout,
+    timeout
   )
 
   it.live.skipIf(provider.skip)(
     "fork without resume fails open, before anything starts",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const w = yield* provider.world
         const error = yield* turn(w.run({ fork: true })).pipe(Effect.provide(w.layer), Effect.flip)
         expect(error).toMatchObject({ _tag: "AgentError", message: expect.stringMatching(/^fork: /) })
       }).pipe(Effect.scoped),
-    timeout,
+    timeout
   )
 })

@@ -9,12 +9,12 @@
  * @since 0.1.0
  */
 import { Duration, Effect, FileSystem, type PlatformError, Schema, String as Str } from "effect"
-import * as Env from "../internal/env.ts"
-import { tmpdir } from "../internal/node.ts"
 import { RunSettings } from "../Agent.ts"
-import { CodexSandbox } from "../codex/CodexSandboxSchema.ts"
 import { AgentError } from "../AgentError.ts"
 import { SessionId, SessionNotFound } from "../AgentSession.ts"
+import { CodexSandbox } from "../codex/CodexSandboxSchema.ts"
+import * as Env from "../internal/env.ts"
+import { tmpdir } from "../internal/node.ts"
 import { DurationInput, EnvOverrides } from "../internal/schema.ts"
 
 /**
@@ -57,7 +57,7 @@ export const ClaudeOptionsSpec = Schema.Struct({
   model: Schema.optionalKey(Schema.String),
   checkResume: Schema.optionalKey(Schema.Boolean),
   env: Schema.optionalKey(EnvSpec),
-  stallGrace: Schema.optionalKey(DurationSpec),
+  stallGrace: Schema.optionalKey(DurationSpec)
 })
 /**
  * @since 0.1.0
@@ -69,7 +69,7 @@ const ModelPrice = Schema.Struct({
   input: Schema.Finite,
   cachedInput: Schema.optionalKey(Schema.Finite),
   output: Schema.Finite,
-  reasoning: Schema.optionalKey(Schema.Finite),
+  reasoning: Schema.optionalKey(Schema.Finite)
 })
 
 /**
@@ -84,7 +84,7 @@ export const CodexOptionsSpec = Schema.Struct({
   sandbox: Schema.optionalKey(CodexSandbox),
   codexPath: Schema.optionalKey(Schema.String),
   args: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-  forceKillAfter: Schema.optionalKey(DurationSpec),
+  forceKillAfter: Schema.optionalKey(DurationSpec)
 })
 /**
  * @since 0.1.0
@@ -109,7 +109,7 @@ export const AntigravityOptionsSpec = Schema.Struct({
   stallGrace: Schema.optionalKey(DurationSpec),
   agyPath: Schema.optionalKey(Schema.String),
   args: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-  forceKillAfter: Schema.optionalKey(DurationSpec),
+  forceKillAfter: Schema.optionalKey(DurationSpec)
 })
 /**
  * @since 0.12.0
@@ -162,7 +162,7 @@ export const ProviderSpec = Schema.Struct({
   /** Claude replays: `ClaudeReplay.ReplayOptions.knownSessions`. */
   replayKnownSessions: Schema.optionalKey(Schema.Union([Schema.Literal("all"), Schema.Array(Schema.String)])),
   /** Tests, Claude replays: append each replayed hook call (`ClaudeReplay.ReplayedHook`) to this file as a JSON line. */
-  replayHookLog: Schema.optionalKey(Schema.String),
+  replayHookLog: Schema.optionalKey(Schema.String)
 })
 /**
  * @since 0.1.0
@@ -207,7 +207,7 @@ export const HostSpec = Schema.Struct({
   /** End an idle session no client has been attached to for this long. Default 30 minutes. */
   orphanTimeout: Schema.optionalKey(DurationSpec),
   /** How long to keep serving after the session ends, for clients to read the last events. Default 5 seconds. */
-  linger: Schema.optionalKey(DurationSpec),
+  linger: Schema.optionalKey(DurationSpec)
 })
 /**
  * @since 0.1.0
@@ -229,10 +229,12 @@ const inDir = (dir: string, name: string): string => (Str.endsWith("/")(dir) ? `
  * @since 0.1.0
  * @category utils
  */
-export const defaultDir: Effect.Effect<string> = Effect.map(Env.variable("XDG_RUNTIME_DIR"), (runtime) =>
-  runtime !== undefined && runtime !== ""
-    ? inDir(runtime, "effect-agent")
-    : inDir(tmpdir(), `effect-agent-${process.getuid?.() ?? "user"}`),
+export const defaultDir: Effect.Effect<string> = Effect.map(
+  Env.variable("XDG_RUNTIME_DIR"),
+  (runtime) =>
+    runtime !== undefined && runtime !== ""
+      ? inDir(runtime, "effect-agent")
+      : inDir(tmpdir(), `effect-agent-${process.getuid?.() ?? "user"}`)
 )
 
 /**
@@ -241,7 +243,7 @@ export const defaultDir: Effect.Effect<string> = Effect.map(Env.variable("XDG_RU
  * @internal
  */
 export const ensureDir = (dir: string): Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 })
     const info = yield* fs.stat(dir)
@@ -290,7 +292,7 @@ export const Manifest = Schema.Struct({
   /** The host process's pid. */
   pid: Schema.Finite,
   cwd: Schema.String,
-  startedAt: Schema.DateTimeUtcFromMillis,
+  startedAt: Schema.DateTimeUtcFromMillis
 })
 /**
  * @since 0.1.0
@@ -310,7 +312,7 @@ export type Manifest = typeof Manifest.Type
 export const Ready = Schema.TaggedStruct("Ready", {
   sessionId: SessionId,
   socket: Schema.String,
-  pid: Schema.Finite,
+  pid: Schema.Finite
 })
 
 /**
@@ -320,7 +322,7 @@ export const Ready = Schema.TaggedStruct("Ready", {
  */
 export const ReadyLine = Schema.Union([
   Ready,
-  Schema.TaggedStruct("Failed", { error: Schema.Union([SessionNotFound, AgentError]) }),
+  Schema.TaggedStruct("Failed", { error: Schema.Union([SessionNotFound, AgentError]) })
 ])
 /** @internal */
 export type ReadyLine = typeof ReadyLine.Type

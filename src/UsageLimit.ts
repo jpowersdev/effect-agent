@@ -37,7 +37,7 @@ export const LimitWindowStatus = Schema.Struct({
    * The model family this window caps, lowercase (e.g. `opus`, `fable`);
    * none for a window that applies to every model. Encoded as `null`.
    */
-  model: Schema.OptionFromNullOr(Schema.String),
+  model: Schema.OptionFromNullOr(Schema.String)
 })
 
 /**

@@ -51,7 +51,7 @@ export interface Watchdog {
  * @category constructors
  */
 export const make = (options: Options): Effect.Effect<Watchdog, never, Scope.Scope> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const idleMs = Duration.toMillis(Duration.fromInputUnsafe(options.idle))
     const toolIdleMs = Duration.toMillis(Duration.fromInputUnsafe(options.toolIdle ?? options.idle))
     const checkMs = Num.clamp(Math.min(idleMs, toolIdleMs) / 4, { minimum: 10, maximum: 1_000 })
@@ -61,7 +61,7 @@ export const make = (options: Options): Effect.Effect<Watchdog, never, Scope.Sco
       turn: null as TurnId | null,
       fired: false,
       openCalls: new Set<string>(),
-      lastMs: yield* Clock.currentTimeMillis,
+      lastMs: yield* Clock.currentTimeMillis
     }
 
     const observe = (event: AgentEvent) =>
@@ -85,8 +85,7 @@ export const make = (options: Options): Effect.Effect<Watchdog, never, Scope.Sco
               state.openCalls.clear()
               break
           }
-        }),
-      )
+        }))
 
     const check = Effect.flatMap(Clock.currentTimeMillis, (now) => {
       if (state.turn === null || state.fired) return Effect.void
@@ -132,13 +131,16 @@ export interface Supervisor<E = unknown> {
 export const supervise = <E>(watchdog: Watchdog, supervisor: Supervisor<E>): Effect.Effect<void, never, Scope.Scope> =>
   watchdog.expirations.pipe(
     Stream.runForEach((expiry) =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         if (!(yield* supervisor.stall(expiry))) return
         yield* supervisor.interrupt(expiry).pipe(Effect.ignore, Effect.forkScoped)
-        const ended = yield* supervisor.turnEnded(expiry.turnId).pipe(Effect.exit, Effect.timeoutOption(supervisor.grace))
+        const ended = yield* supervisor.turnEnded(expiry.turnId).pipe(
+          Effect.exit,
+          Effect.timeoutOption(supervisor.grace)
+        )
         if (Option.isNone(ended)) yield* supervisor.kill
-      }),
+      })
     ),
     Effect.forkScoped,
-    Effect.asVoid,
+    Effect.asVoid
   )

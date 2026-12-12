@@ -36,34 +36,34 @@ import {
   Schedule,
   Schema,
   Scope,
-  Stream,
+  Stream
 } from "effect"
 import { RpcSerialization, RpcServer } from "effect/rpc"
 import { SocketServer } from "effect/socket"
-import { maxSocketPathBytes, readFileSync, rmSync } from "../internal/node.ts"
 import { Agent, type BeforeToolResult, type Hooks, isToolRefusal, type RunOptions } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import { type AgentSession, type SessionClosed, SessionNotFound } from "../AgentSession.ts"
-import type { TurnFailure, TurnOutcome, TurnSucceeded } from "../Turn.ts"
-import {
-  type HostSpec,
-  Manifest,
-  type ReadyLine,
-  eventsPath,
-  manifestPath,
-  socketPath,
-  toDuration,
-} from "./HostSpec.ts"
-import { EventsTrimmed, HostRpcs, type SeqEvent } from "./protocol.ts"
-import { providerLayer } from "./providers.ts"
+import { AntigravityPricing } from "../antigravity/AntigravityPricingRef.ts"
+import { CodexPricing } from "../codex/CodexPricingRef.ts"
+import { maxSocketPathBytes, readFileSync, rmSync } from "../internal/node.ts"
 import * as Session from "../internal/session.ts"
 import * as TurnTracker from "../internal/turnTracker.ts"
 import * as ProcessTree from "../ProcessTree.ts"
+import type { TurnFailure, TurnOutcome, TurnSucceeded } from "../Turn.ts"
 import * as EventFile from "./EventFile.ts"
-import { AntigravityPricing } from "../antigravity/AntigravityPricingRef.ts"
-import { CodexPricing } from "../codex/CodexPricingRef.ts"
 import * as HookBridge from "./HookBridge.ts"
+import {
+  eventsPath,
+  type HostSpec,
+  Manifest,
+  manifestPath,
+  type ReadyLine,
+  socketPath,
+  toDuration
+} from "./HostSpec.ts"
+import { EventsTrimmed, HostRpcs, type SeqEvent } from "./protocol.ts"
+import { providerLayer } from "./providers.ts"
 
 /**
  * Defaults for the optional `HostSpec` settings.
@@ -77,7 +77,7 @@ export const defaults = {
   linger: Duration.seconds(5),
   retainEvents: Duration.hours(24),
   /** Results of `Send` / `Steer` / `Turn` remembered by `requestId`. */
-  requestResults: 1_000,
+  requestResults: 1_000
 } as const
 
 /**
@@ -88,10 +88,13 @@ export const defaults = {
  */
 export const pruneEvents = (
   dir: string,
-  retainEvents: Duration.Duration,
+  retainEvents: Duration.Duration
 ): Effect.Effect<void, never, FileSystem.FileSystem | Path.Path> =>
-  EventFile.prune(dir, Duration.toMillis(retainEvents), (sessionId) =>
-    Effect.map(readManifest(manifestPath(dir, sessionId)), (manifest) => manifest !== undefined && isLive(manifest)),
+  EventFile.prune(
+    dir,
+    Duration.toMillis(retainEvents),
+    (sessionId) =>
+      Effect.map(readManifest(manifestPath(dir, sessionId)), (manifest) => manifest !== undefined && isLive(manifest))
   )
 
 /** Until connections are tracked, no hook delivery is dropped. */
@@ -123,7 +126,7 @@ export const makeOnce = (scope: Scope.Scope, limit: number) => {
       return effect.pipe(
         Effect.onExit((exit) => Deferred.done(result, exit)),
         Effect.forkIn(scope),
-        Effect.andThen(Deferred.await(result)),
+        Effect.andThen(Deferred.await(result))
       )
     })
 }
@@ -153,9 +156,8 @@ export const readManifest = (path: string): Effect.Effect<Manifest | undefined, 
   Effect.flatMap(FileSystem.FileSystem, (fs) =>
     fs.readFileString(path).pipe(
       Effect.map((text) => Option.getOrUndefined(decodeManifest(text))),
-      Effect.orElseSucceed(() => undefined),
-    ),
-  )
+      Effect.orElseSucceed(() => undefined)
+    ))
 
 const ManifestJson = Schema.fromJsonString(Manifest)
 const decodeManifest = Schema.decodeUnknownOption(ManifestJson)
@@ -196,9 +198,9 @@ export const makeLog = (
   max: number,
   provider: string,
   /** `resumed`: continue the file an earlier host of this session left, rather than starting it afresh. */
-  persist: { readonly path: string; readonly resumed: boolean } | null = null,
+  persist: { readonly path: string; readonly resumed: boolean } | null = null
 ) =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     const buffer: Array<SeqEvent | undefined> = []
     let next = 0
@@ -236,7 +238,7 @@ export const makeLog = (
         // A file with a hole in it would pass for the whole log after the host exits.
         return fs.remove(path, { force: true }).pipe(
           Effect.ignore,
-          Effect.andThen(Effect.logError(`cannot write ${path}; events are no longer persisted`, error)),
+          Effect.andThen(Effect.logError(`cannot write ${path}; events are no longer persisted`, error))
         )
       })
 
@@ -276,38 +278,47 @@ export const makeLog = (
         return Effect.andThen(written, PubSub.end(pubsub, End))
       })
 
-    const tail = Stream.suspend(() => (ended !== null && ended.error !== null ? Stream.fail(ended.error) : Stream.empty))
+    const tail = Stream.suspend(
+      () => (ended !== null && ended.error !== null ? Stream.fail(ended.error) : Stream.empty)
+    )
 
     const subscribe = (fromSeq: number, live: boolean): Stream.Stream<SeqEvent, EventsTrimmed | AgentError> =>
       Stream.unwrap(
-        Effect.gen(function* (): Effect.fn.Return<Stream.Stream<SeqEvent, EventsTrimmed | AgentError>, never, Scope.Scope> {
-          const from = Math.max(0, Math.floor(fromSeq))
-          // Everything from here is decided synchronously, so no event can slip between the parts.
-          const boundary = cacheOldest()
-          const trimmed = (why: string) =>
-            EventsTrimmed.make({ message: `events before ${boundary} ${why} (asked for ${from})`, requested: from, oldest: boundary })
-          if (from < boundary && file === null) return Stream.fail(trimmed("are no longer kept"))
-          const subscription = ended === null ? yield* PubSub.subscribe(pubsub) : null
-          const last = next - 1
-          const snapshot: Array<SeqEvent> = []
-          for (let seq = Math.max(from, boundary); seq <= last; seq++) snapshot.push(buffer[seq % max]!)
-          // [from, boundary) from the file; it has every seq up to `last` already.
-          const fromFile =
-            from < boundary && file !== null
+        Effect.gen(
+          function*(): Effect.fn.Return<Stream.Stream<SeqEvent, EventsTrimmed | AgentError>, never, Scope.Scope> {
+            const from = Math.max(0, Math.floor(fromSeq))
+            // Everything from here is decided synchronously, so no event can slip between the parts.
+            const boundary = cacheOldest()
+            const trimmed = (why: string) =>
+              EventsTrimmed.make({
+                message: `events before ${boundary} ${why} (asked for ${from})`,
+                requested: from,
+                oldest: boundary
+              })
+            if (from < boundary && file === null) return Stream.fail(trimmed("are no longer kept"))
+            const subscription = ended === null ? yield* PubSub.subscribe(pubsub) : null
+            const last = next - 1
+            const snapshot: Array<SeqEvent> = []
+            for (let seq = Math.max(from, boundary); seq <= last; seq++) snapshot.push(buffer[seq % max]!)
+            // [from, boundary) from the file; it has every seq up to `last` already.
+            const fromFile = from < boundary && file !== null
               ? EventFile.read(file.path, from, { until: boundary, startOffset: file.offsetFor(from) }).pipe(
-                  Stream.mapError((e) => trimmed(`could not be read from the events file: ${e.message}`)),
-                )
+                Stream.mapError((e) => trimmed(`could not be read from the events file: ${e.message}`))
+              )
               : Stream.empty
-          const prefix = live && sessionStarted !== null && sessionStarted.seq < from ? [sessionStarted] : []
-          const kept = Stream.concat(Stream.fromIterable(prefix), fromFile).pipe(Stream.concat(Stream.fromIterable(snapshot)))
-          if (subscription === null) return Stream.concat(kept, tail)
-          const rest = Stream.fromSubscription(subscription).pipe(
-            Stream.takeWhile((item): item is SeqEvent => item !== End),
-            // Appended between subscribing and taking the snapshot: already in it.
-            Stream.filter((entry) => entry.seq > last && entry.seq >= from),
-          )
-          return Stream.concat(kept, rest).pipe(Stream.concat(tail))
-        }),
+            const prefix = live && sessionStarted !== null && sessionStarted.seq < from ? [sessionStarted] : []
+            const kept = Stream.concat(Stream.fromIterable(prefix), fromFile).pipe(
+              Stream.concat(Stream.fromIterable(snapshot))
+            )
+            if (subscription === null) return Stream.concat(kept, tail)
+            const rest = Stream.fromSubscription(subscription).pipe(
+              Stream.takeWhile((item): item is SeqEvent => item !== End),
+              // Appended between subscribing and taking the snapshot: already in it.
+              Stream.filter((entry) => entry.seq > last && entry.seq >= from)
+            )
+            return Stream.concat(kept, rest).pipe(Stream.concat(tail))
+          }
+        )
       )
 
     /**
@@ -320,11 +331,11 @@ export const makeLog = (
         file === null
           ? Effect.succeedNone
           : EventFile.read(file.path, 0).pipe(
-              Stream.map((entry) => pick(entry.event)),
-              Stream.filter((found): found is A => found !== undefined),
-              Stream.runHead,
-              Effect.orElseSucceed(Option.none),
-            ),
+            Stream.map((entry) => pick(entry.event)),
+            Stream.filter((found): found is A => found !== undefined),
+            Stream.runHead,
+            Effect.orElseSucceed(Option.none)
+          )
       )
 
     /** A turn's ending: from memory, else (if it was forgotten) from the events file. */
@@ -332,9 +343,9 @@ export const makeLog = (
       Effect.suspend(() =>
         turns.isForgotten(turnId)
           ? fromFile((e) => (e._tag === "TurnEnded" && e.turnId === turnId ? e.outcome : undefined)).pipe(
-              Effect.flatMap(Option.match({ onNone: () => turns.outcome(turnId), onSome: Effect.succeed })),
-            )
-          : turns.outcome(turnId),
+            Effect.flatMap(Option.match({ onNone: () => turns.outcome(turnId), onSome: Effect.succeed }))
+          )
+          : turns.outcome(turnId)
       )
 
     /** The ending of the turn a message landed in, found by the `MessageId` that `send` returned. */
@@ -342,18 +353,23 @@ export const makeLog = (
       Effect.suspend(() => {
         const landing = turns.isForgotten(messageId)
           ? fromFile((e) =>
-              (e._tag === "MessageLanded" || e._tag === "MessageDropped") && e.messageId === messageId ? e : undefined,
-            ).pipe(
-              Effect.flatMap(
-                Option.match({
-                  onNone: () => turns.landing(messageId),
-                  onSome: (e) =>
-                    e._tag === "MessageLanded"
-                      ? Effect.succeed(e.turnId)
-                      : Effect.fail(AgentError.make({ message: `message ${messageId} was ${e.reason} before it reached a turn`, provider })),
-                }),
-              ),
+            (e._tag === "MessageLanded" || e._tag === "MessageDropped") && e.messageId === messageId ? e : undefined
+          ).pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () => turns.landing(messageId),
+                onSome: (e) =>
+                  e._tag === "MessageLanded"
+                    ? Effect.succeed(e.turnId)
+                    : Effect.fail(
+                      AgentError.make({
+                        message: `message ${messageId} was ${e.reason} before it reached a turn`,
+                        provider
+                      })
+                    )
+              })
             )
+          )
           : turns.landing(messageId)
         return Effect.flatMap(landing, awaitTurn)
       })
@@ -381,7 +397,7 @@ export const makeLog = (
       touch: Effect.map(Clock.currentTimeMillis, (now) => {
         lastActivity = now
       }),
-      sent: turns.expect,
+      sent: turns.expect
     }
   })
 
@@ -408,7 +424,7 @@ const settle = (outcome: TurnOutcome): Effect.Effect<TurnSucceeded, TurnFailure>
 export const clientHooks = (bridge: HookBridge.HookBridge): Hooks => ({
   beforeTool: (call) => bridge.call("beforeTool", call),
   afterTool: (call) => Effect.map(bridge.call("afterTool", call), textOf),
-  beforeStop: () => Effect.map(bridge.call("beforeStop", null), textOf),
+  beforeStop: () => Effect.map(bridge.call("beforeStop", null), textOf)
 })
 
 /** A hook's text; only `beforeTool` can refuse, so the bridge never refuses the others. */
@@ -431,14 +447,19 @@ const describe = (cause: Cause.Cause<unknown>): string => {
  */
 export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reason>) =>
   Effect.scoped(
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const provider = spec.provider
       const maxEvents = spec.maxEvents ?? defaults.maxEvents
-      const orphanTimeout = Duration.toMillis(spec.orphanTimeout !== undefined ? toDuration(spec.orphanTimeout) : defaults.orphanTimeout)
+      const orphanTimeout = Duration.toMillis(
+        spec.orphanTimeout !== undefined ? toDuration(spec.orphanTimeout) : defaults.orphanTimeout
+      )
       const linger = Duration.toMillis(spec.linger !== undefined ? toDuration(spec.linger) : defaults.linger)
       const persist = spec.persistEvents ?? true
       const fs = yield* FileSystem.FileSystem
-      yield* pruneEvents(spec.dir, spec.retainEvents !== undefined ? toDuration(spec.retainEvents) : defaults.retainEvents)
+      yield* pruneEvents(
+        spec.dir,
+        spec.retainEvents !== undefined ? toDuration(spec.retainEvents) : defaults.retainEvents
+      )
       const agentError = Session.agentError(provider)
 
       const providerContext = yield* Layer.build(providerLayer(spec))
@@ -447,12 +468,13 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       const antigravityPricing = spec.antigravityPricing
       const providePricing = <A, E, R>(self: Effect.Effect<A, E, R>) => {
         const withCodex = codexPricing !== undefined ? Effect.provideService(self, CodexPricing, codexPricing) : self
-        return antigravityPricing !== undefined ? Effect.provideService(withCodex, AntigravityPricing, antigravityPricing) : withCodex
+        return antigravityPricing !== undefined
+          ? Effect.provideService(withCodex, AntigravityPricing, antigravityPricing)
+          : withCodex
       }
-      const agent: typeof built =
-        codexPricing === undefined && antigravityPricing === undefined
-          ? built
-          : { ...built, open: (runOptions) => providePricing(built.open(runOptions)) }
+      const agent: typeof built = codexPricing === undefined && antigravityPricing === undefined
+        ? built
+        : { ...built, open: (runOptions) => providePricing(built.open(runOptions)) }
 
       // ---- hooks: forwarded to an attached client ----
       /** Bound once connections are tracked (below). */
@@ -461,7 +483,7 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       // Registered whether or not `open` passed hooks, so any client can supply any hook later.
       const hasHooks = yield* agent.capabilities.pipe(
         Effect.map((c) => c.hooks),
-        Effect.orElseSucceed(() => false),
+        Effect.orElseSucceed(() => false)
       )
       const runOptions: RunOptions = { ...spec.run, ...(hasHooks && { hooks: clientHooks(hookBridge) }) }
 
@@ -486,10 +508,9 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       }
       if (Exit.isFailure(opened)) {
         const failure = Cause.findErrorOption(opened.cause)
-        const error =
-          Option.isSome(failure) && (isSessionNotFound(failure.value) || isAgentError(failure.value))
-            ? failure.value
-            : agentError(`open failed: ${describe(opened.cause)}`)
+        const error = Option.isSome(failure) && (isSessionNotFound(failure.value) || isAgentError(failure.value))
+          ? failure.value
+          : agentError(`open failed: ${describe(opened.cause)}`)
         yield* Effect.logError("open failed", error)
         yield* io.ready({ _tag: "Failed", error })
         yield* Scope.close(sessionScope, Exit.void)
@@ -515,7 +536,9 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       const madeLog = yield* makeLog(
         maxEvents,
         provider,
-        persist ? { path: eventsPath(spec.dir, sessionId), resumed: spec.run.resume !== undefined && spec.run.fork !== true } : null,
+        persist
+          ? { path: eventsPath(spec.dir, sessionId), resumed: spec.run.resume !== undefined && spec.run.fork !== true }
+          : null
       ).pipe(Effect.exit)
       if (Exit.isFailure(madeLog)) {
         const error = agentError(`cannot open the events file: ${describe(madeLog.cause)}`)
@@ -535,19 +558,19 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
               Exit.isSuccess(exit)
                 ? null
                 : exit.cause.pipe(
-                    Cause.findErrorOption,
-                    Option.match({
-                      onNone: () => agentError(`event stream failed: ${describe(exit.cause)}`),
-                      // A local session's stream fails only with how the session died.
-                      onSome: (e) => (e._tag === "AgentError" ? e : agentError(e.message, e)),
-                    }),
-                  ),
-            ),
-          ),
+                  Cause.findErrorOption,
+                  Option.match({
+                    onNone: () => agentError(`event stream failed: ${describe(exit.cause)}`),
+                    // A local session's stream fails only with how the session died.
+                    onSome: (e) => (e._tag === "AgentError" ? e : agentError(e.message, e))
+                  })
+                )
+            )
+          )
         ),
         Effect.andThen(Effect.logInfo("session ended")),
         Effect.andThen(Deferred.succeed(shutdown, "ended")),
-        Effect.forkScoped,
+        Effect.forkScoped
       )
 
       if (Buffer.byteLength(socket) > maxSocketPathBytes) {
@@ -580,7 +603,7 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       const onUsr2 = () => dropConnections()
       yield* Effect.acquireRelease(
         Effect.sync(() => process.on("SIGUSR2", onUsr2)),
-        () => Effect.sync(() => process.off("SIGUSR2", onUsr2)),
+        () => Effect.sync(() => process.off("SIGUSR2", onUsr2))
       )
       // Internal, tests only: drop them right before replying to the first call of each of these.
       const dropBeforeReply = new Set(spec.testDropBeforeReply ?? [])
@@ -593,7 +616,7 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
         Effect.ensuring(
           Effect.sync(() => {
             if (dropBeforeReply.delete(rpc)) dropConnections()
-          }),
+          })
         )
 
       // ---- server ----
@@ -604,7 +627,7 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       const traced = (rpc: string) => Effect.withSpan(`Host.${rpc}`, { attributes: { provider, sessionId } })
       const handlers = yield* Layer.build(HostRpcs.toLayer({
         Info: () =>
-          Effect.gen(function* () {
+          Effect.gen(function*() {
             const capabilities = yield* agent.capabilities
             const pid = yield* session.pid
             return {
@@ -616,39 +639,54 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
               capabilities: { ...capabilities, hooks: hooksRun, refuseTool: hooksRun, reattach: true },
               lastSeq: log.lastSeq(),
               oldestSeq: log.oldest(),
-              ended: log.ended() !== null,
+              ended: log.ended() !== null
             }
           }).pipe(traced("Info")),
         Subscribe: ({ fromSeq, live }) => log.subscribe(fromSeq, live),
         // `once`: a client that disconnects mid-call doesn't cut a provider call in half,
         // and one that retries it after reconnecting gets the first call's result.
         Send: ({ input, requestId }) =>
-          once("Send", requestId, session.send(input).pipe(Effect.tap((id) => Effect.sync(() => log.sent(id))))).pipe(replyOrDrop("Send"), traced("Send")),
+          once("Send", requestId, session.send(input).pipe(Effect.tap((id) => Effect.sync(() => log.sent(id))))).pipe(
+            replyOrDrop("Send"),
+            traced("Send")
+          ),
         Steer: ({ input, requestId }) =>
-          once("Steer", requestId, session.steer(input).pipe(Effect.tap((o) => Effect.sync(() => log.sent(o.messageId))))).pipe(
+          once(
+            "Steer",
+            requestId,
+            session.steer(input).pipe(Effect.tap((o) => Effect.sync(() => log.sent(o.messageId))))
+          ).pipe(
             replyOrDrop("Steer"),
-            traced("Steer"),
+            traced("Steer")
           ),
         // Deduped like `Send`: a retry after a reconnect must not interrupt a newer turn.
-        Interrupt: ({ requestId }) => once("Interrupt", requestId, session.interrupt).pipe(replyOrDrop("Interrupt"), traced("Interrupt")),
+        Interrupt: ({ requestId }) =>
+          once("Interrupt", requestId, session.interrupt).pipe(replyOrDrop("Interrupt"), traced("Interrupt")),
         End: () => session.end.pipe(traced("End")),
-        Stop: () => Deferred.succeed(shutdown, "stop").pipe(Effect.andThen(Deferred.await(sessionClosed)), traced("Stop")),
+        Stop: () =>
+          Deferred.succeed(shutdown, "stop").pipe(Effect.andThen(Deferred.await(sessionClosed)), traced("Stop")),
         // A retried `Turn` waits on the original turn.
-        Turn: ({ input, requestId }) => once("Turn", requestId, session.turn(input)).pipe(replyOrDrop("Turn"), traced("Turn")),
-        AwaitTurn: ({ turnId }) => log.awaitTurn(turnId).pipe(Effect.flatMap(settle), replyOrDrop("AwaitTurn"), traced("AwaitTurn")),
-        AwaitMessage: ({ messageId }) => log.awaitMessage(messageId).pipe(Effect.flatMap(settle), replyOrDrop("AwaitMessage"), traced("AwaitMessage")),
+        Turn: ({ input, requestId }) =>
+          once("Turn", requestId, session.turn(input)).pipe(replyOrDrop("Turn"), traced("Turn")),
+        AwaitTurn: ({ turnId }) =>
+          log.awaitTurn(turnId).pipe(Effect.flatMap(settle), replyOrDrop("AwaitTurn"), traced("AwaitTurn")),
+        AwaitMessage: ({ messageId }) =>
+          log.awaitMessage(messageId).pipe(Effect.flatMap(settle), replyOrDrop("AwaitMessage"), traced("AwaitMessage")),
         HookRequests: (answerer) => hookBridge.register(answerer),
         HookResponse: ({ hookId, result, refuse }) => hookBridge.respond(hookId, result, refuse),
         TestInvokeHook: ({ requestId, hook, call }) =>
           spec.testInvokeHook === true
             ? once(
-                "TestInvokeHook",
-                requestId,
-                hookBridge.call(hook, call).pipe(
-                  Effect.map((result) => (isToolRefusal(result) ? { _tag: "ToolRefusal" as const, reason: result.reason } : Option.getOrNull(result))),
-                ),
+              "TestInvokeHook",
+              requestId,
+              hookBridge.call(hook, call).pipe(
+                Effect.map((result) => (isToolRefusal(result)
+                  ? { _tag: "ToolRefusal" as const, reason: result.reason }
+                  : Option.getOrNull(result))
+                )
               )
-            : Effect.fail(agentError("TestInvokeHook is for tests only")),
+            )
+            : Effect.fail(agentError("TestInvokeHook is for tests only"))
       }))
 
       const serverContext = yield* Layer.build(NodeSocketServer.layer({ path: socket })).pipe(Effect.exit)
@@ -670,18 +708,18 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
                 if (Option.isNone(connection)) return handler(client)
                 connections.add(connection.value)
                 return handler(client).pipe(Effect.ensuring(Effect.sync(() => connections.delete(connection.value))))
-              }),
-            ),
-          ),
+              })
+            )
+          )
       })
       const protocol = yield* RpcServer.makeProtocolSocketServer.pipe(
         Effect.provideService(SocketServer.SocketServer, tracked),
-        Effect.provideService(RpcSerialization.RpcSerialization, RpcSerialization.ndjson),
+        Effect.provideService(RpcSerialization.RpcSerialization, RpcSerialization.ndjson)
       )
       yield* RpcServer.make(HostRpcs, { concurrency: "unbounded", disableTracing: true }).pipe(
         Effect.provideService(RpcServer.Protocol, protocol),
         Effect.provideContext(handlers),
-        Effect.forkScoped,
+        Effect.forkScoped
       )
       const clients = Effect.map(protocol.clientIds, (ids) => ids.size)
 
@@ -691,7 +729,7 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
         socket,
         pid: process.pid,
         cwd: spec.run.cwd,
-        startedAt: yield* DateTime.now,
+        startedAt: yield* DateTime.now
       }
       // A manifest that can't be written is a host nobody can find: fail, as the synchronous write did.
       const manifestText = yield* Schema.encodeEffect(ManifestJson)(manifest).pipe(Effect.orDie)
@@ -703,7 +741,7 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
 
       // ---- orphan timeout ----
       const tick = Num.clamp(Math.floor(orphanTimeout / 4), { minimum: 10, maximum: 1000 })
-      const orphaned = Effect.gen(function* () {
+      const orphaned = Effect.gen(function*() {
         if ((yield* clients) > 0 || log.busy()) {
           yield* log.touch
           return false
@@ -714,14 +752,14 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
         Effect.repeat({ schedule: Schedule.spaced(Duration.millis(tick)), until: (orphan) => orphan }),
         Effect.andThen(Effect.logInfo(`orphaned: no client and idle for ${orphanTimeout} ms`)),
         Effect.andThen(Deferred.succeed(shutdown, "orphan")),
-        Effect.forkScoped,
+        Effect.forkScoped
       )
 
       // ---- shutdown ----
       let closing = false
       /** Close the session and let its last events reach the log. Runs once. */
       const closeSession = (reason: Reason) =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           if (closing) return
           closing = true
           yield* Effect.logInfo(`shutting down: ${reason}`)
@@ -752,13 +790,13 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
             until: (n) => {
               if (n > 0) hadClients = true
               return n === 0 && hadClients
-            },
+            }
           }),
-          Effect.timeoutOption(Duration.millis(linger)),
+          Effect.timeoutOption(Duration.millis(linger))
         )
       }
       cleanup()
       yield* Effect.logInfo("exiting")
       return 0
-    }),
+    })
   )

@@ -36,12 +36,12 @@ const write = (name: string, frames: Array<unknown>) =>
   const error = { message, codexErrorInfo: "usageLimitExceeded", additionalDetails: null, misalignment: null }
   const failed = {
     ...completed,
-    params: { threadId, turn: { ...turn, items: [], status: "failed", error } },
+    params: { threadId, turn: { ...turn, items: [], status: "failed", error } }
   }
   const errorNotification = {
     method: "error",
     params: { error, willRetry: false, threadId, turnId: turn.id },
-    emittedAtMs: completed.emittedAtMs - 1,
+    emittedAtMs: completed.emittedAtMs - 1
   }
   const window = { usedPercent: 100, windowDurationMins: 10080, resetsAt }
   const snapshot = {
@@ -54,7 +54,7 @@ const write = (name: string, frames: Array<unknown>) =>
     individualLimit: null,
     spendControlReached: false,
     planType: "pro",
-    rateLimitReachedType: "rate_limit_reached",
+    rateLimitReachedType: "rate_limit_reached"
   }
   const lastId = Math.max(...frames.filter((f) => f.dir === "out" && typeof f.msg.id === "number").map((f) => f.msg.id))
   const readId = lastId + 1
@@ -74,10 +74,10 @@ const write = (name: string, frames: Array<unknown>) =>
           rateLimitsByLimitId: { codex: snapshot },
           rateLimitResetCredits: null,
           accountId: "acct-redacted",
-          rateLimitUpsell: null,
-        },
-      },
-    },
+          rateLimitUpsell: null
+        }
+      }
+    }
   ]
   write("usage-limit", out)
 }
@@ -85,7 +85,9 @@ const write = (name: string, frames: Array<unknown>) =>
 // ---- process-killed ----
 {
   const frames = read("command")
-  const i = frames.findIndex((f) => f.dir === "in" && f.msg.method === "item/started" && f.msg.params.item.type === "commandExecution")
+  const i = frames.findIndex((f) =>
+    f.dir === "in" && f.msg.method === "item/started" && f.msg.params.item.type === "commandExecution"
+  )
   write("process-killed", [...frames.slice(0, i + 1), { dir: "exit", exitCode: null, signal: "SIGKILL" }])
 }
 

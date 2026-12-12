@@ -68,28 +68,28 @@ The providers don't support the same options. Ask `capabilities` instead of chec
 provider's name.
 
 ```ts
-const capabilities = yield* agent.capabilities
+const capabilities = yield * agent.capabilities
 // { provider: "codex", version: "0.162.1", steer: true, cost: "estimated", ... }
 
-const session = yield* agent.open(
+const session = yield * agent.open(
   capabilities.spendCap !== "none" ? { cwd, spendCapUsd: 5 } : { cwd }
 )
 ```
 
 ## What each supports
 
-| | Claude | Codex |
-|---|---|---|
-| Steer into the running turn | ✅ at the next tool boundary | ✅ |
-| Resume, history | ✅ | ✅ |
-| Cost | ✅ reported | 🟡 estimated from `pricing` |
-| Spend cap | ✅ | 🟡 estimated, enforced by interrupting |
-| Hooks | ✅ | ✅ |
-| `disable.askUser` | ✅ | ✅ refused when called, on models that have an asynchronous ask tool |
-| `disable.subagents` | ✅ | ✅ refused when called |
-| `disable.tools` | ✅ any tool | ✅ any tool: removed, or refused when called |
-| `mcp` | ✅ servers and claude.ai connectors | ✅ servers in Codex's config, checked by a hook |
-| Account `status` | ✅ | ✅ |
+|                             | Claude                              | Codex                                                                |
+| --------------------------- | ----------------------------------- | -------------------------------------------------------------------- |
+| Steer into the running turn | ✅ at the next tool boundary        | ✅                                                                   |
+| Resume, history             | ✅                                  | ✅                                                                   |
+| Cost                        | ✅ reported                         | 🟡 estimated from `pricing`                                          |
+| Spend cap                   | ✅                                  | 🟡 estimated, enforced by interrupting                               |
+| Hooks                       | ✅                                  | ✅                                                                   |
+| `disable.askUser`           | ✅                                  | ✅ refused when called, on models that have an asynchronous ask tool |
+| `disable.subagents`         | ✅                                  | ✅ refused when called                                               |
+| `disable.tools`             | ✅ any tool                         | ✅ any tool: removed, or refused when called                         |
+| `mcp`                       | ✅ servers and claude.ai connectors | ✅ servers in Codex's config, checked by a hook                      |
+| Account `status`            | ✅                                  | ✅                                                                   |
 
 ## How Codex differs
 

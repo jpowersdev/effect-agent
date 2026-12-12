@@ -44,7 +44,7 @@ export const make = (options: {
   /** Internal, tests only: called before each delivery; true drops it (as a lost connection would). */
   readonly dropDelivery?: () => boolean
 } = {}) =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const services = yield* Effect.context()
     const registrations = new Set<Registration>()
     const ranks = new Map<string, number>()
@@ -68,7 +68,7 @@ export const make = (options: {
     /** Register `answerer`; the stream carries the calls it should run, until the session ends. */
     const register = (answerer: Answerer): Stream.Stream<HookStreamItem> =>
       Stream.unwrap(
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           if (closed) return Stream.empty
           const queue = yield* Queue.unbounded<HookRequest, Cause.Done>()
           let rank = ranks.get(answerer.clientId)
@@ -81,7 +81,7 @@ export const make = (options: {
             rank,
             hooks: new Set(answerer.hooks),
             timeoutMs: answerer.timeoutMs,
-            queue,
+            queue
           }
           registrations.add(registration)
           yield* Effect.addFinalizer(() =>
@@ -89,12 +89,12 @@ export const make = (options: {
               registrations.delete(registration)
               // Unanswered calls go to whoever answers now, or wait for a registration.
               for (const p of pending.values()) if (p.assigned === registration || p.assigned === null) deliver(p)
-            }),
+            })
           )
           // Calls waiting since a connection dropped.
           for (const p of pending.values()) if (p.assigned === null) deliver(p)
           return Stream.concat(Stream.succeed<HookStreamItem>({ _tag: "Registered" }), Stream.fromQueue(queue))
-        }),
+        })
       )
 
     const call = (hook: HookName, input: HookCall | null): Effect.Effect<BeforeToolResult> =>
@@ -102,7 +102,11 @@ export const make = (options: {
         const answerer = best(hook)
         if (closed || answerer === null) return Effect.succeedNone
         const hookId = SecureRandom.uuidV4Unsafe()
-        const p: Pending = { request: { _tag: "HookRequest", hookId, hook, call: input }, result: Deferred.makeUnsafe(), assigned: null }
+        const p: Pending = {
+          request: { _tag: "HookRequest", hookId, hook, call: input },
+          result: Deferred.makeUnsafe(),
+          assigned: null
+        }
         pending.set(hookId, p)
         deliver(p)
         return Deferred.await(p.result).pipe(
@@ -111,13 +115,13 @@ export const make = (options: {
             Option.isSome(answer)
               ? Effect.succeed(answer.value)
               : Effect.as(
-                  Effect.logWarning(`hook ${hook} (${hookId}) timed out after ${answerer.timeoutMs} ms; it adds nothing`),
-                  Option.none<string>() as BeforeToolResult,
-                ),
+                Effect.logWarning(`hook ${hook} (${hookId}) timed out after ${answerer.timeoutMs} ms; it adds nothing`),
+                Option.none<string>() as BeforeToolResult
+              )
           ),
           Effect.ensuring(Effect.sync(() => pending.delete(hookId))),
           // The host's logger, even when the provider's SDK runs the hook outside the host's fibers.
-          Effect.provideContext(services),
+          Effect.provideContext(services)
         )
       })
 
@@ -126,12 +130,11 @@ export const make = (options: {
       Effect.sync(() => {
         const p = pending.get(hookId)
         if (p === undefined) return
-        const answer: BeforeToolResult =
-          refuse && p.request.hook === "beforeTool"
-            ? refuseTool(result ?? "")
-            : result === null || result === ""
-              ? Option.none()
-              : Option.some(result)
+        const answer: BeforeToolResult = refuse && p.request.hook === "beforeTool"
+          ? refuseTool(result ?? "")
+          : result === null || result === ""
+          ? Option.none()
+          : Option.some(result)
         Deferred.doneUnsafe(p.result, Exit.succeed(answer))
       })
 

@@ -10,4 +10,5 @@ minimumReleaseAgeExclude:
   - '@effect/vitest@4.1.0'
 
 allowBuilds:
+  dprint: false
   esbuild: false

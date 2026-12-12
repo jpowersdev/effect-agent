@@ -20,7 +20,14 @@
  */
 import { Array as Arr, Deferred, Effect, Layer, Option, pipe, Predicate, Record, Schema, String as Str } from "effect"
 import { AgentError } from "../AgentError.ts"
-import { CodexAppServer, type Connection, decodeMessageValue, makeRpcCore, parseUserAgentVersion, type ProcessExit } from "./CodexAppServer.ts"
+import {
+  CodexAppServer,
+  type Connection,
+  decodeMessageValue,
+  makeRpcCore,
+  parseUserAgentVersion,
+  type ProcessExit
+} from "./CodexAppServer.ts"
 import * as P from "./protocol.ts"
 
 /**
@@ -35,7 +42,11 @@ export type Frame =
 
 const RecordingLine = Schema.Union([
   Schema.Struct({ dir: Schema.Literals(["out", "in"]), msg: Schema.Unknown }),
-  Schema.Struct({ dir: Schema.Literal("exit"), exitCode: Schema.NullOr(Schema.Finite), signal: Schema.NullOr(Schema.String) }),
+  Schema.Struct({
+    dir: Schema.Literal("exit"),
+    exitCode: Schema.NullOr(Schema.Finite),
+    signal: Schema.NullOr(Schema.String)
+  })
 ])
 const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(RecordingLine))
 
@@ -90,7 +101,7 @@ const clientUserMessageIdOf = (params: unknown): unknown =>
 const ignore = (): Effect.Effect<void> => Effect.void
 
 const connect = (frames: ReadonlyArray<Frame>) =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     let cursor = 0
     /** recorded request id -> client request id */
     const ids = new Map<P.RequestId, P.RequestId>()
@@ -103,7 +114,7 @@ const connect = (frames: ReadonlyArray<Frame>) =>
     let onExit: (exit: ProcessExit) => Effect.Effect<void> = ignore
 
     const write = (msg: P.Message): Effect.Effect<void> =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         if (msg.method === undefined || msg.id === undefined) return // notifications and responses to server requests
         if (exited) return
         let i = cursor
@@ -116,14 +127,16 @@ const connect = (frames: ReadonlyArray<Frame>) =>
         if (recorded === undefined) {
           yield* deliver({
             id: msg.id,
-            error: { code: -32000, message: `replay: no recorded ${msg.method} request left` },
+            error: { code: -32000, message: `replay: no recorded ${msg.method} request left` }
           })
           return
         }
         ids.set(recorded.id!, msg.id)
         const recordedClientId = clientUserMessageIdOf(recorded.params)
         const clientId = clientUserMessageIdOf(msg.params)
-        if (typeof recordedClientId === "string" && typeof clientId === "string") strings.set(recordedClientId, clientId)
+        if (typeof recordedClientId === "string" && typeof clientId === "string") {
+          strings.set(recordedClientId, clientId)
+        }
         cursor = i + 1
         while (cursor < frames.length && !isOutRequest(frames[cursor])) {
           const frame = frames[cursor++]
@@ -147,7 +160,7 @@ const connect = (frames: ReadonlyArray<Frame>) =>
     const core = yield* makeRpcCore(write)
     deliver = (msg) => Effect.asVoid(core.dispatch(msg))
     const finish = (exit: ProcessExit) =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         if (yield* Deferred.isDone(core.exitSignal)) return
         yield* core.failPending(`codex app-server exited (${exit.signal ?? `code ${exit.exitCode}`})`)
         yield* core.endIncoming
@@ -156,7 +169,10 @@ const connect = (frames: ReadonlyArray<Frame>) =>
     onExit = finish
 
     const initialize = yield* core
-      .request("initialize", { clientInfo: { name: "effect_agent", title: null, version: "0.0.0" }, capabilities: { experimentalApi: true, requestAttestation: false } })
+      .request("initialize", {
+        clientInfo: { name: "effect_agent", title: null, version: "0.0.0" },
+        capabilities: { experimentalApi: true, requestAttestation: false }
+      })
       .pipe(Effect.mapError((e) => agentError(`replay initialize failed: ${e.message}`)))
 
     const stop = (signal: string) =>
@@ -174,10 +190,10 @@ const connect = (frames: ReadonlyArray<Frame>) =>
       incoming: core.incomingStream,
       exit: Deferred.await(core.exitSignal),
       exited: Deferred.isDone(core.exitSignal).pipe(
-        Effect.flatMap((done) => (done ? core.exitSignal.pipe(Deferred.await, Effect.asSome) : Effect.succeedNone)),
+        Effect.flatMap((done) => (done ? core.exitSignal.pipe(Deferred.await, Effect.asSome) : Effect.succeedNone))
       ),
       close,
-      kill: stop("SIGKILL"),
+      kill: stop("SIGKILL")
     } satisfies Connection
   })
 
@@ -191,16 +207,21 @@ export const layer = (recording: string | ReadonlyArray<Frame>): Layer.Layer<Cod
   const frames = typeof recording === "string" ? parseRecording(recording) : recording
   const init = pipe(
     frames,
-    Arr.findFirst((f, i) => f.dir === "in" && P.isResponse(f.msg) && i > 0 && Arr.some(Arr.take(frames, i), (g) => g.dir === "out" && g.msg.method === "initialize")),
+    Arr.findFirst((f, i) =>
+      f.dir === "in" && P.isResponse(f.msg) && i > 0 &&
+      Arr.some(Arr.take(frames, i), (g) => g.dir === "out" && g.msg.method === "initialize")
+    ),
     Option.flatMap((f) => (f.dir === "exit" ? Option.none() : Option.some(f.msg.result))),
-    Option.getOrUndefined,
+    Option.getOrUndefined
   )
-  const userAgent = Predicate.hasProperty(init, "userAgent") && typeof init.userAgent === "string" ? init.userAgent : undefined
+  const userAgent = Predicate.hasProperty(init, "userAgent") && typeof init.userAgent === "string"
+    ? init.userAgent
+    : undefined
   return Layer.succeed(
     CodexAppServer,
     CodexAppServer.of({
       connect: () => connect(frames),
-      version: Effect.succeed(userAgent !== undefined ? parseUserAgentVersion(userAgent) : null),
-    }),
+      version: Effect.succeed(userAgent !== undefined ? parseUserAgentVersion(userAgent) : null)
+    })
   )
 }

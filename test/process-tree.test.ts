@@ -22,7 +22,7 @@ const spawnsOnTerm = (marker: string) => {
   `
   const child = spawn(process.execPath, ["-e", script], {
     env: { ...process.env, [ProcessTree.markerVariable]: marker },
-    stdio: ["ignore", "ignore", "ignore", "ipc"],
+    stdio: ["ignore", "ignore", "ignore", "ipc"]
   })
   return Effect.callback<number>((resume) => {
     child.once("message", () => resume(Effect.succeed(child.pid!)))
@@ -31,7 +31,7 @@ const spawnsOnTerm = (marker: string) => {
 
 describe.skipIf(process.platform !== "linux")("ProcessTree.kill", () => {
   liveNode("stops every marked process, including one started while stopping", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const marker = ProcessTree.newMarker()
       const pid = yield* spawnsOnTerm(marker)
       const before = yield* ProcessTree.markedProcesses(marker)
@@ -40,11 +40,10 @@ describe.skipIf(process.platform !== "linux")("ProcessTree.kill", () => {
       expect(ProcessTree.isAlive(pid)).toBe(false)
       const after = yield* ProcessTree.markedProcesses(marker)
       expect(after).toEqual([])
-    }),
-  )
+    }))
 
   liveNode("sends each process one SIGTERM", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const marker = ProcessTree.newMarker()
       const log = join(mkdtempSync(join(tmpdir(), "ea-pt-")), "terms")
       // Counts its SIGTERMs, and takes a moment to exit, as a process cleaning up would.
@@ -59,7 +58,7 @@ describe.skipIf(process.platform !== "linux")("ProcessTree.kill", () => {
       const child = spawn(process.execPath, ["-e", script], {
         env: { ...process.env, [ProcessTree.markerVariable]: marker },
         stdio: ["ignore", "ignore", "ignore", "ipc"],
-        detached: true,
+        detached: true
       })
       yield* Effect.callback<void>((resume) => {
         child.once("message", () => resume(Effect.void))
@@ -67,11 +66,10 @@ describe.skipIf(process.platform !== "linux")("ProcessTree.kill", () => {
       // Its own group too, as the providers pass it: still one SIGTERM.
       yield* ProcessTree.kill(marker, { pid: child.pid!, grace: "3 seconds" })
       expect(readFileSync(log, "utf8")).toBe("term\n")
-    }),
-  )
+    }))
 
   liveNode("a process started in the group after its SIGTERM gets one too", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const marker = ProcessTree.newMarker()
       const log = join(mkdtempSync(join(tmpdir(), "ea-pt-")), "terms")
       const child = `
@@ -87,7 +85,9 @@ describe.skipIf(process.platform !== "linux")("ProcessTree.kill", () => {
       // a SIGTERM that arrives while it is still starting stops it before it listens).
       const script = `
         process.on("SIGTERM", () => {
-          const c = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(child)}], { stdio: ["ignore", "ignore", "ignore", "ipc"] })
+          const c = require("node:child_process").spawn(process.execPath, ["-e", ${
+        JSON.stringify(child)
+      }], { stdio: ["ignore", "ignore", "ignore", "ipc"] })
           c.once("message", () => process.exit(0))
           c.once("exit", (_code, signal) => {
             require("node:fs").appendFileSync(${JSON.stringify(log)}, "exit:" + signal + "\\n")
@@ -100,7 +100,7 @@ describe.skipIf(process.platform !== "linux")("ProcessTree.kill", () => {
       const leader = spawn(process.execPath, ["-e", script], {
         env: { ...process.env, [ProcessTree.markerVariable]: marker },
         stdio: ["ignore", "ignore", "ignore", "ipc"],
-        detached: true,
+        detached: true
       })
       yield* Effect.callback<void>((resume) => {
         leader.once("message", () => resume(Effect.void))
@@ -112,11 +112,10 @@ describe.skipIf(process.platform !== "linux")("ProcessTree.kill", () => {
       expect(Date.now() - started).toBeLessThan(2_000)
       const remaining = yield* ProcessTree.markedProcesses(marker)
       expect(remaining).toEqual([])
-    }),
-  )
+    }))
 
   liveNode("a process started while its parent is still stopping gets a SIGTERM too", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const marker = ProcessTree.newMarker()
       const log = join(mkdtempSync(join(tmpdir(), "ea-pt-")), "terms")
       const child = `
@@ -130,7 +129,9 @@ describe.skipIf(process.platform !== "linux")("ProcessTree.kill", () => {
       // On SIGTERM, the parent starts a cleanup child a little later and waits for it to exit.
       const script = `
         process.on("SIGTERM", () => setTimeout(() => {
-          const c = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(child)}], { stdio: ["ignore", "ignore", "ignore", "ipc"], detached: true })
+          const c = require("node:child_process").spawn(process.execPath, ["-e", ${
+        JSON.stringify(child)
+      }], { stdio: ["ignore", "ignore", "ignore", "ipc"], detached: true })
           c.once("exit", (_code, signal) => {
             require("node:fs").appendFileSync(${JSON.stringify(log)}, "exit:" + signal + "\\n")
             process.exit(0)
@@ -141,7 +142,7 @@ describe.skipIf(process.platform !== "linux")("ProcessTree.kill", () => {
       `
       const parent = spawn(process.execPath, ["-e", script], {
         env: { ...process.env, [ProcessTree.markerVariable]: marker },
-        stdio: ["ignore", "ignore", "ignore", "ipc"],
+        stdio: ["ignore", "ignore", "ignore", "ipc"]
       })
       yield* Effect.callback<void>((resume) => {
         parent.once("message", () => resume(Effect.void))
@@ -153,8 +154,7 @@ describe.skipIf(process.platform !== "linux")("ProcessTree.kill", () => {
       expect(readFileSync(log, "utf8")).toMatch(/^(child\n)?exit:(null|SIGTERM)\n$/)
       const remaining = yield* ProcessTree.markedProcesses(marker)
       expect(remaining).toEqual([])
-    }),
-  )
+    }))
 
   liveNode("is a no-op when nothing carries the marker", () => ProcessTree.kill(ProcessTree.newMarker()))
 })

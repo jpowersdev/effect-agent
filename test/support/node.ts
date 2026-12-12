@@ -5,8 +5,8 @@ import { NodeServices } from "@effect/platform-node"
 import { it } from "@effect/vitest"
 import { Effect, type Scope } from "effect"
 import { tmpdir } from "node:os"
-import { DetachedAgent } from "../../src/host/index.ts"
 import type { Manifest } from "../../src/host/HostSpec.ts"
+import { DetachedAgent } from "../../src/host/index.ts"
 
 /**
  * Where tests make their directories. On macOS the system's temporary
@@ -26,5 +26,5 @@ export const liveHosts = (dir: string): Promise<ReadonlyArray<Manifest>> => runN
 export const liveNode = <A, E>(
   name: string,
   body: () => Effect.Effect<A, E, NodeServices.NodeServices | Scope.Scope>,
-  timeout?: number,
+  timeout?: number
 ): void => it.live(name, () => Effect.provide(body(), NodeServices.layer), timeout)

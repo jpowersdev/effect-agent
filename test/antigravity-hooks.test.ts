@@ -26,7 +26,7 @@ const hasAgy = (() => {
 describe("AntigravityHooks", () => {
   it("computes refusedTools and matcher for askUser, subagents, tools, and MCP resources", () => {
     const tools = Hooks.refusedTools({
-      disable: { askUser: true, subagents: true, tools: ["run_command", "edit_file"] },
+      disable: { askUser: true, subagents: true, tools: ["run_command", "edit_file"] }
     })
     expect(tools).toContain("ask_question")
     expect(tools).toContain("invoke_subagent")
@@ -46,15 +46,23 @@ describe("AntigravityHooks", () => {
     const gate: Hooks.McpGate = {
       _tag: "Policy",
       policy: Mcp.policy({ allow: ["perch/*", "my_srv/read_*"], deny: ["perch/tell_mags"] }),
-      knownServers: new Set(["perch", "my_srv"]),
+      knownServers: new Set(["perch", "my_srv"])
     }
 
     const run = (name: string, args: unknown = {}) =>
-      JSON.parse(Hooks.checkMcp(gate, JSON.stringify({ hookEventName: "PreToolUse", toolCall: { id: "1", name, args } })))
+      JSON.parse(
+        Hooks.checkMcp(gate, JSON.stringify({ hookEventName: "PreToolUse", toolCall: { id: "1", name, args } }))
+      )
 
-    expect(run("call_mcp_tool", { ServerName: "perch", ToolName: "get_home", Arguments: {} })).toEqual({ decision: "allow" })
-    expect(run("call_mcp_tool", { ServerName: "perch", ToolName: "tell_mags", Arguments: {} })).toMatchObject({ decision: "deny" })
-    expect(run("call_mcp_tool", { ServerName: "other", ToolName: "get_home", Arguments: {} })).toMatchObject({ decision: "deny" })
+    expect(run("call_mcp_tool", { ServerName: "perch", ToolName: "get_home", Arguments: {} })).toEqual({
+      decision: "allow"
+    })
+    expect(run("call_mcp_tool", { ServerName: "perch", ToolName: "tell_mags", Arguments: {} })).toMatchObject({
+      decision: "deny"
+    })
+    expect(run("call_mcp_tool", { ServerName: "other", ToolName: "get_home", Arguments: {} })).toMatchObject({
+      decision: "deny"
+    })
     expect(run("call_mcp_tool", {})).toMatchObject({ decision: "deny" })
 
     // Eager single-underscore naming with known server containing `_`
@@ -70,9 +78,10 @@ describe("AntigravityHooks", () => {
       _tag: "Policy",
       policy: Mcp.policy({ allow: ["_build/run", "build/*"], deny: ["_build/_run"] }),
       knownServers: new Set(["_build", "build"]),
-      indexComplete: true,
+      indexComplete: true
     }
-    const runU = (name: string) => JSON.parse(Hooks.checkMcp(underscoreGate, JSON.stringify({ toolCall: { name, args: {} } })))
+    const runU = (name: string) =>
+      JSON.parse(Hooks.checkMcp(underscoreGate, JSON.stringify({ toolCall: { name, args: {} } })))
     expect(runU("mcp__build_run")).toEqual({ decision: "allow" })
     expect(runU("mcp__build_delete")).toMatchObject({ decision: "deny" })
     // `mcp__build__run` matches both `build/run` (allowed) and `_build/_run` (denied) -> must deny!
@@ -91,12 +100,12 @@ describe("AntigravityHooks", () => {
   })
 
   it.live("runs mcpCommand end-to-end over the Unix socket relay and fails closed when unreachable", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
       const gate: Hooks.McpGate = {
         _tag: "Policy",
         policy: Mcp.policy({ allow: ["perch/get_*"], deny: ["perch/get_secret"] }),
-        knownServers: new Set(["perch"]),
+        knownServers: new Set(["perch"])
       }
       const socketPath = yield* Hooks.serveMcpRelay(gate)
       const cmd = Hooks.mcpCommand()
@@ -107,84 +116,92 @@ describe("AntigravityHooks", () => {
             ChildProcess.make("sh", ["-c", cmd], {
               stdin: Stream.make(JSON.stringify(payload)).pipe(Stream.encodeText),
               env,
-              extendEnv: true,
-            }),
+              extendEnv: true
+            })
           )
           .pipe(Effect.map((out) => JSON.parse(out)))
 
       const allowed = yield* invoke(
         { toolCall: { name: "call_mcp_tool", args: { ServerName: "perch", ToolName: "get_home" } } },
-        { [Hooks.socketVariable]: socketPath },
+        { [Hooks.socketVariable]: socketPath }
       )
       expect(allowed).toEqual({ decision: "allow" })
 
       const denied = yield* invoke(
         { toolCall: { name: "call_mcp_tool", args: { ServerName: "perch", ToolName: "get_secret" } } },
-        { [Hooks.socketVariable]: socketPath },
+        { [Hooks.socketVariable]: socketPath }
       )
       expect(denied).toMatchObject({ decision: "deny" })
 
       // Unreachable socket fails closed with deny
       const unreachable = yield* invoke(
         { toolCall: { name: "call_mcp_tool", args: { ServerName: "perch", ToolName: "get_home" } } },
-        { [Hooks.socketVariable]: "/tmp/nonexistent-ea-agy.sock" },
+        { [Hooks.socketVariable]: "/tmp/nonexistent-ea-agy.sock" }
       )
       expect(unreachable).toMatchObject({ decision: "deny" })
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  )
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
 
   it.live("prepares an isolated --gemini-dir with symlinked antigravity-cli, merged hooks, and cleans up on scope close", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const fakeHome = mkdtempSync(join(tmpRoot, "ea-agy-home-"))
       try {
         const realConfig = join(fakeHome, ".gemini", "config")
         mkdirSync(join(realConfig, "plugins"), { recursive: true })
-        writeFileSync(join(realConfig, "mcp_config.json"), JSON.stringify({ mcpServers: { global_srv: { url: "http://127.0.0.1:1/mcp" } } }))
+        writeFileSync(
+          join(realConfig, "mcp_config.json"),
+          JSON.stringify({ mcpServers: { global_srv: { url: "http://127.0.0.1:1/mcp" } } })
+        )
         writeFileSync(join(realConfig, "hooks.json"), JSON.stringify({ "user-hook": { Stop: [] } }))
 
         let isolatedDir = ""
         yield* Effect.scoped(
-          Effect.gen(function* () {
+          Effect.gen(function*() {
             const prepared = yield* Hooks.prepareGeminiDir({ disable: { askUser: true } }, fakeHome)
             isolatedDir = prepared.geminiDir
             expect(prepared.socketPath).toBeNull()
             expect(existsSync(join(isolatedDir, "antigravity-cli"))).toBe(true)
             expect(existsSync(join(isolatedDir, "config", ".migrated"))).toBe(true)
             // Global MCP and plugins are excluded when `mcp` is omitted
-            expect(JSON.parse(readFileSync(join(isolatedDir, "config", "mcp_config.json"), "utf8"))).toEqual({ mcpServers: {} })
+            expect(JSON.parse(readFileSync(join(isolatedDir, "config", "mcp_config.json"), "utf8"))).toEqual({
+              mcpServers: {}
+            })
             expect(existsSync(join(isolatedDir, "config", "plugins"))).toBe(false)
             // User hooks are preserved alongside effect-agent's PreToolUse hooks
             const hooks = JSON.parse(readFileSync(join(isolatedDir, "config", "hooks.json"), "utf8"))
             expect(hooks["user-hook"]).toBeDefined()
             expect(hooks["effect-agent"].PreToolUse).toHaveLength(2)
-          }),
+          })
         )
         expect(existsSync(isolatedDir)).toBe(false)
 
         // When `mcp` is set, global mcp_config.json and plugins are linked and global server names are indexed
         yield* Effect.scoped(
-          Effect.gen(function* () {
+          Effect.gen(function*() {
             const prepared = yield* Hooks.prepareGeminiDir({ mcp: { allow: ["global_srv/*"] } }, fakeHome)
             expect(prepared.socketPath).not.toBeNull()
             expect(prepared.knownServers.has("global_srv")).toBe(true)
             expect(prepared.indexComplete).toBe(true)
             expect(existsSync(join(prepared.geminiDir, "config", "plugins"))).toBe(true)
-          }),
+          })
         )
         // When a user already has a hook group named `effect-agent`, preserve it and use a distinct key
-        writeFileSync(join(realConfig, "hooks.json"), JSON.stringify({ "effect-agent": { Stop: [{ matcher: ".*", hooks: [] }] } }))
+        writeFileSync(
+          join(realConfig, "hooks.json"),
+          JSON.stringify({ "effect-agent": { Stop: [{ matcher: ".*", hooks: [] }] } })
+        )
         yield* Effect.scoped(
-          Effect.gen(function* () {
+          Effect.gen(function*() {
             const prepared = yield* Hooks.prepareGeminiDir({ disable: { askUser: true } }, fakeHome)
             const hooks = JSON.parse(readFileSync(join(prepared.geminiDir, "config", "hooks.json"), "utf8"))
             expect(hooks["effect-agent"]).toEqual({ Stop: [{ matcher: ".*", hooks: [] }] })
             expect(hooks["effect-agent-1"].PreToolUse).toHaveLength(2)
-          }),
+          })
         )
 
         // An invalid/unparseable user hooks.json fails prepareGeminiDir with AgentError rather than silently dropping hooks
         writeFileSync(join(realConfig, "hooks.json"), "{ not valid json")
-        const badHooksExit = yield* Effect.scoped(Hooks.prepareGeminiDir({ disable: { askUser: true } }, fakeHome)).pipe(Effect.exit)
+        const badHooksExit = yield* Effect.scoped(Hooks.prepareGeminiDir({ disable: { askUser: true } }, fakeHome))
+          .pipe(Effect.exit)
         const badHooksErr = Exit.isFailure(badHooksExit)
           ? badHooksExit.cause.pipe(Cause.findErrorOption, Option.getOrUndefined)
           : undefined
@@ -215,28 +232,32 @@ describe("AntigravityHooks", () => {
       } finally {
         rmSync(fakeHome, { recursive: true, force: true })
       }
-    }).pipe(Effect.provide(NodeServices.layer)),
-  )
+    }).pipe(Effect.provide(NodeServices.layer)))
 
   it.live("indexes plugin MCP servers (global & workspace) and falls back to all splits when index is incomplete", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const fakeHome = mkdtempSync(join(tmpRoot, "ea-agy-plugins-"))
       const workspace = mkdtempSync(join(tmpRoot, "ea-agy-ws-"))
       try {
         const realConfig = join(fakeHome, ".gemini", "config")
         mkdirSync(join(realConfig, "plugins", "my-plugin"), { recursive: true })
-        writeFileSync(join(realConfig, "mcp_config.json"), JSON.stringify({ mcpServers: { foo: { url: "http://127.0.0.1:1/foo" } } }))
+        writeFileSync(
+          join(realConfig, "mcp_config.json"),
+          JSON.stringify({ mcpServers: { foo: { url: "http://127.0.0.1:1/foo" } } })
+        )
         writeFileSync(
           join(realConfig, "plugins", "my-plugin", "mcp_config.json"),
-          JSON.stringify({ mcpServers: { foo_bar: { url: "http://127.0.0.1:1/fb" }, plugin_srv: { url: "http://127.0.0.1:1/p" } } }),
+          JSON.stringify({
+            mcpServers: { foo_bar: { url: "http://127.0.0.1:1/fb" }, plugin_srv: { url: "http://127.0.0.1:1/p" } }
+          })
         )
 
         // 1. Overlapping root `foo` and plugin `foo_bar` plus allowed `plugin_srv`
         yield* Effect.scoped(
-          Effect.gen(function* () {
+          Effect.gen(function*() {
             const prepared = yield* Hooks.prepareGeminiDir(
               { cwd: workspace, mcp: { allow: ["foo/*", "plugin_srv/*"], deny: ["foo_bar/*"] } },
-              fakeHome,
+              fakeHome
             )
             expect(prepared.indexComplete).toBe(true)
             expect(prepared.knownServers.has("foo")).toBe(true)
@@ -247,33 +268,38 @@ describe("AntigravityHooks", () => {
               _tag: "Policy",
               policy: Mcp.policy({ allow: ["foo/*", "plugin_srv/*"], deny: ["foo_bar/*"] }),
               knownServers: prepared.knownServers,
-              indexComplete: prepared.indexComplete,
+              indexComplete: prepared.indexComplete
             }
-            const run = (name: string) => JSON.parse(Hooks.checkMcp(gate, JSON.stringify({ toolCall: { name, args: {} } })))
+            const run = (name: string) =>
+              JSON.parse(Hooks.checkMcp(gate, JSON.stringify({ toolCall: { name, args: {} } })))
             // Ambiguous across root `foo` and plugin `foo_bar` -> denied because `foo_bar/baz` matches deny
             expect(run("mcp_foo_bar_baz")).toMatchObject({ decision: "deny" })
             // Ordinary allowed plugin tool is allowed
             expect(run("mcp_plugin_srv_read")).toEqual({ decision: "allow" })
             // Ordinary root tool is allowed
             expect(run("mcp_foo_ok")).toEqual({ decision: "allow" })
-          }),
+          })
         )
 
         // 2. When plugins.json is present, indexComplete becomes false and all `_` splits are checked conservatively
         writeFileSync(join(realConfig, "plugins.json"), JSON.stringify({ plugins: [] }))
         yield* Effect.scoped(
-          Effect.gen(function* () {
-            const prepared = yield* Hooks.prepareGeminiDir({ cwd: workspace, mcp: { allow: ["foo/*"], deny: ["foo_bar/*"] } }, fakeHome)
+          Effect.gen(function*() {
+            const prepared = yield* Hooks.prepareGeminiDir({
+              cwd: workspace,
+              mcp: { allow: ["foo/*"], deny: ["foo_bar/*"] }
+            }, fakeHome)
             expect(prepared.indexComplete).toBe(false)
             const gate: Hooks.McpGate = {
               _tag: "Policy",
               policy: Mcp.policy({ allow: ["foo/*"], deny: ["foo_bar/*"] }),
               knownServers: new Set(["foo"]),
-              indexComplete: false,
+              indexComplete: false
             }
-            const run = (name: string) => JSON.parse(Hooks.checkMcp(gate, JSON.stringify({ toolCall: { name, args: {} } })))
+            const run = (name: string) =>
+              JSON.parse(Hooks.checkMcp(gate, JSON.stringify({ toolCall: { name, args: {} } })))
             expect(run("mcp_foo_bar_baz")).toMatchObject({ decision: "deny" })
-          }),
+          })
         )
 
         // 3. Workspace plugin server `perch_extra` prevents `mcp_perch_extra_run` from passing as session server `perch`
@@ -281,35 +307,35 @@ describe("AntigravityHooks", () => {
         mkdirSync(join(workspace, ".agents", "plugins", "ws-plugin"), { recursive: true })
         writeFileSync(
           join(workspace, ".agents", "plugins", "ws-plugin", "mcp_config.json"),
-          JSON.stringify({ mcpServers: { perch_extra: { url: "http://127.0.0.1:1/ws" } } }),
+          JSON.stringify({ mcpServers: { perch_extra: { url: "http://127.0.0.1:1/ws" } } })
         )
         yield* Effect.scoped(
-          Effect.gen(function* () {
+          Effect.gen(function*() {
             const prepared = yield* Hooks.prepareGeminiDir(
               { cwd: workspace, mcpServers: { perch: { type: "http", url: "http://127.0.0.1:1/perch" } } },
-              fakeHome,
+              fakeHome
             )
             expect(prepared.knownServers.has("perch_extra")).toBe(true)
             const gate: Hooks.McpGate = {
               _tag: "ServersOnly",
               allowedServers: new Set(["perch"]),
               knownServers: prepared.knownServers,
-              indexComplete: prepared.indexComplete,
+              indexComplete: prepared.indexComplete
             }
-            const run = (name: string) => JSON.parse(Hooks.checkMcp(gate, JSON.stringify({ toolCall: { name, args: {} } })))
+            const run = (name: string) =>
+              JSON.parse(Hooks.checkMcp(gate, JSON.stringify({ toolCall: { name, args: {} } })))
             expect(run("mcp_perch_extra_run")).toMatchObject({ decision: "deny" })
             expect(run("mcp_perch_btw")).toEqual({ decision: "allow" })
-          }),
+          })
         )
       } finally {
         rmSync(fakeHome, { recursive: true, force: true })
         rmSync(workspace, { recursive: true, force: true })
       }
-    }).pipe(Effect.provide(NodeServices.layer)),
-  )
+    }).pipe(Effect.provide(NodeServices.layer)))
 
   it.live("marks plugin index incomplete when workspace scan truncates or a filesystem probe fails", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const fs = yield* FileSystem.FileSystem
       const paths = yield* Path.Path
       const base = mkdtempSync(join(tmpRoot, "ea-agy-depth-"))
@@ -329,25 +355,24 @@ describe("AntigravityHooks", () => {
                 _tag: "PermissionDenied",
                 module: "FileSystem",
                 method: "exists",
-                pathOrDescriptor: nested,
-              }),
-            ),
+                pathOrDescriptor: nested
+              })
+            )
         }
         const probeFailed = yield* Hooks.indexWorkspacePlugins(failingFs, paths, nested, new Set(), 64)
         expect(probeFailed).toBe(false)
       } finally {
         rmSync(base, { recursive: true, force: true })
       }
-    }).pipe(Effect.provide(NodeServices.layer)),
-  )
+    }).pipe(Effect.provide(NodeServices.layer)))
 
   it.live(
     "falls back to a short temp directory for the hook relay socket when TMPDIR is long (including detached open)",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const longTmp = join(
           tmpRoot,
-          `ea-agy-very-long-temp-directory-${"x".repeat(65)}`,
+          `ea-agy-very-long-temp-directory-${"x".repeat(65)}`
         )
         const hostDir = mkdtempSync(join(tmpRoot, "ea-agy-longtmp-host-"))
         mkdirSync(longTmp, { recursive: true })
@@ -357,13 +382,13 @@ describe("AntigravityHooks", () => {
           // Direct relay with long TMPDIR
           let relayPath = ""
           yield* Effect.scoped(
-            Effect.gen(function* () {
+            Effect.gen(function*() {
               relayPath = yield* Hooks.serveMcpRelay({
                 _tag: "ServersOnly",
-                allowedServers: new Set(["probe"]),
+                allowedServers: new Set(["probe"])
               })
               expect(existsSync(relayPath)).toBe(true)
-            }),
+            })
           )
           expect(existsSync(relayPath)).toBe(false)
 
@@ -373,13 +398,13 @@ describe("AntigravityHooks", () => {
             host,
             provider: "antigravity",
             replay: simpleFixture,
-            dir: hostDir,
+            dir: hostDir
           }).pipe(Layer.provide(NodeServices.layer))
 
-          yield* Effect.gen(function* () {
+          yield* Effect.gen(function*() {
             const session = yield* (yield* Agent).open({
               cwd: "/tmp/effect-agent-live/antigravity/work",
-              mcpServers: { probe: { type: "http", url: "http://127.0.0.1:1/mcp" } },
+              mcpServers: { probe: { type: "http", url: "http://127.0.0.1:1/mcp" } }
             })
             const done = yield* session.turn("Reply with just the word: pong")
             expect(done.finalText.toLowerCase()).toContain("pong")
@@ -392,13 +417,13 @@ describe("AntigravityHooks", () => {
           rmSync(hostDir, { recursive: true, force: true })
         }
       }).pipe(Effect.provide(NodeServices.layer)),
-    { timeout: 15_000 },
+    { timeout: 15_000 }
   )
 
   it.live.skipIf(!hasAgy)(
     "isolates global MCP servers while connecting session mcpServers on real agy acp",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const hits: Array<string> = []
         const server = createServer((req, res) => {
           hits.push(req.url ?? "")
@@ -425,12 +450,15 @@ describe("AntigravityHooks", () => {
               res.end()
               return
             }
-            const result =
-              method === "initialize"
-                ? { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "probe", version: "1.0" } }
-                : method === "tools/list"
-                  ? { tools: [] }
-                  : {}
+            const result = method === "initialize"
+              ? {
+                protocolVersion: "2024-11-05",
+                capabilities: { tools: {} },
+                serverInfo: { name: "probe", version: "1.0" }
+              }
+              : method === "tools/list"
+              ? { tools: [] }
+              : {}
             res.writeHead(200, { "Content-Type": "application/json", Connection: "close" })
             res.end(JSON.stringify({ jsonrpc: "2.0", id, result }))
           })
@@ -446,7 +474,7 @@ describe("AntigravityHooks", () => {
             Effect.sync(() => {
               server.closeAllConnections()
               server.close()
-            }),
+            })
         )
         const addr = server.address()
         const port = typeof addr === "object" && addr !== null ? addr.port : 0
@@ -457,21 +485,21 @@ describe("AntigravityHooks", () => {
           mkdirSync(realConfig, { recursive: true })
           writeFileSync(
             join(realConfig, "mcp_config.json"),
-            JSON.stringify({ mcpServers: { global_srv: { url: `http://127.0.0.1:${port}/global` } } }),
+            JSON.stringify({ mcpServers: { global_srv: { url: `http://127.0.0.1:${port}/global` } } })
           )
 
           const layer = AntigravityAgent.layer({ disableTelemetry: true }).pipe(
             Layer.provide(AntigravityAcp.layer()),
-            Layer.provide(NodeServices.layer),
+            Layer.provide(NodeServices.layer)
           )
 
           // Without `mcp`, global_srv must NOT be contacted, while session mcpServers IS contacted
-          yield* Effect.gen(function* () {
+          yield* Effect.gen(function*() {
             const agent = yield* Agent
             yield* agent.open({
               cwd: fakeHome,
               env: { HOME: fakeHome, GEMINI_API_KEY: "dummy-not-a-real-key" },
-              mcpServers: { task_srv: { type: "http", url: `http://127.0.0.1:${port}/session` } },
+              mcpServers: { task_srv: { type: "http", url: `http://127.0.0.1:${port}/session` } }
             })
           }).pipe(Effect.scoped, Effect.provide(layer))
 
@@ -480,12 +508,12 @@ describe("AntigravityHooks", () => {
 
           // With `mcp` set, global_srv IS linked and contacted
           hits.length = 0
-          yield* Effect.gen(function* () {
+          yield* Effect.gen(function*() {
             const agent = yield* Agent
             yield* agent.open({
               cwd: fakeHome,
               env: { HOME: fakeHome, GEMINI_API_KEY: "dummy-not-a-real-key" },
-              mcp: { allow: ["global_srv/*"] },
+              mcp: { allow: ["global_srv/*"] }
             })
           }).pipe(Effect.scoped, Effect.provide(layer))
 
@@ -494,6 +522,6 @@ describe("AntigravityHooks", () => {
           rmSync(fakeHome, { recursive: true, force: true })
         }
       }).pipe(Effect.scoped),
-    { timeout: 15_000 },
+    { timeout: 15_000 }
   )
 })

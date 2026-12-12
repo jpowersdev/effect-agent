@@ -59,25 +59,25 @@ Closing the scope ends the session and stops the agent process and everything it
 
 Each provider is two layers: a transport (`ClaudeSdk`, `CodexAppServer`, `AntigravityAcp`) and an `Agent` built on it.
 
-| | Claude | Codex | Antigravity |
-|---|---|---|---|
-| Transport | `@anthropic-ai/claude-agent-sdk` with its bundled Claude Code | `codex app-server` JSON-RPC, one process per session (via `ChildProcessSpawner`) | `agy acp` JSON-RPC 2.0 (ACP v1), one process per session (via `ChildProcessSpawner`) |
-| Steer into the running turn | ✅ lands at the next tool boundary | ✅ `turn/steer` | ✅ concurrent `session/prompt` |
-| Resume, history | ✅ | ✅ | ✅ `session/resume`, `session/load` |
-| Fork (`resume` with `fork: true`) | ✅ the SDK's `forkSession`, under an id this library picks | ✅ `thread/fork` | ✅ `session/fork` (where the installed `agy` supports it) |
-| Structured output (`outputSchema`) | ✅ the SDK's `outputFormat`, fixed when the session starts | ✅ `outputSchema` on every `turn/start`; the schema must be OpenAI's strict form | ❌ not exposed over `agy acp` (`open` fails if passed) |
-| Streaming (`stream`: `TextDelta`, `ThinkingDelta`) | ✅ the SDK's partial messages | ✅ `item/agentMessage/delta` and the reasoning deltas | ✅ `agent_message_chunk` and `agent_thought_chunk` |
-| Cost | ✅ reported | 🟡 estimated: tokens × `CodexAgent.CodexPricing` (this release's prices unless you provide others) | 🟡 reported if ACP sends USD `cost`, else estimated: tokens × `AntigravityAgent.AntigravityPricing` |
-| Spend cap | ✅ native (`maxBudgetUsd`) | 🟡 estimated, enforced by interrupting | 🟡 estimated (or reported), enforced via `session/cancel` |
-| Usage-limit reset times | ✅ | ✅ | ✅ parsed from quota errors and `agy usage --json` |
-| Hooks | ✅ also detached (see Reattach) | ✅ also detached, through Codex's command hooks (see below) | ❌ `RunOptions.hooks` unsupported (`PreToolUse` has no context injection and `PostToolUse` has no tool output) |
-| `disable.askUser` | ✅ | ✅ refused when called, on models that have an asynchronous ask tool (the model may still see it) | ✅ refused via `PreToolUse` hook (`ask_question`) |
-| `disable.subagents` | ✅ | ✅ refused when called (the model may still see the tools) | ✅ refused via `PreToolUse` hook (`invoke_subagent`, `swarm`, etc.) |
-| `disable.tools` | ✅ any tool | ✅ any tool: removed where Codex has a switch, otherwise refused when called | ✅ any tool: refused via `PreToolUse` hook |
-| `mcp` (the machine's MCP servers, by allow/deny globs) | ✅ servers and claude.ai connectors | ✅ servers in Codex's config, checked by a hook (see below) | ✅ servers in `~/.gemini/config/mcp_config.json`, isolated by `--gemini-dir` and checked fail-closed by `PreToolUse` hook |
-| `mcpServers` (a session's own MCP servers) | ✅ HTTP and stdio | ✅ HTTP and stdio, as thread config; names keep to `[A-Za-z0-9_]` | ✅ HTTP and stdio via ACP `session/new`; names keep to `[A-Za-z0-9_-]` |
-| Permissions | `ClaudeAgentOptions.permissionMode`: `bypassPermissions` (default), `dontAsk` with `allowedTools`, or `settings` (the settings files' `defaultMode` decides, as for `claude -p`) | `CodexAgentOptions.sandbox`: none by default, or `{ mode: "workspace-write" \| "read-only", mcpServerTools: "approve" }`; approvals always `never` (see `CodexSandbox`) | `AntigravityAgentOptions.permissionMode`: `bypassPermissions` (default, `--dangerously-skip-permissions`) or `dontAsk` (declines prompts); optional `sandbox: true` (`--sandbox`) and `mode` |
-| Account `status` | ✅ via the SDK's experimental usage API | ✅ | ✅ auth check via `agy acp`, plus quota windows from `agy usage --json` (CLI v1.5.22+) |
+|                                                        | Claude                                                                                                                                                                           | Codex                                                                                                                                                                   | Antigravity                                                                                                                                                                                  |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Transport                                              | `@anthropic-ai/claude-agent-sdk` with its bundled Claude Code                                                                                                                    | `codex app-server` JSON-RPC, one process per session (via `ChildProcessSpawner`)                                                                                        | `agy acp` JSON-RPC 2.0 (ACP v1), one process per session (via `ChildProcessSpawner`)                                                                                                         |
+| Steer into the running turn                            | ✅ lands at the next tool boundary                                                                                                                                               | ✅ `turn/steer`                                                                                                                                                         | ✅ concurrent `session/prompt`                                                                                                                                                               |
+| Resume, history                                        | ✅                                                                                                                                                                               | ✅                                                                                                                                                                      | ✅ `session/resume`, `session/load`                                                                                                                                                          |
+| Fork (`resume` with `fork: true`)                      | ✅ the SDK's `forkSession`, under an id this library picks                                                                                                                       | ✅ `thread/fork`                                                                                                                                                        | ✅ `session/fork` (where the installed `agy` supports it)                                                                                                                                    |
+| Structured output (`outputSchema`)                     | ✅ the SDK's `outputFormat`, fixed when the session starts                                                                                                                       | ✅ `outputSchema` on every `turn/start`; the schema must be OpenAI's strict form                                                                                        | ❌ not exposed over `agy acp` (`open` fails if passed)                                                                                                                                       |
+| Streaming (`stream`: `TextDelta`, `ThinkingDelta`)     | ✅ the SDK's partial messages                                                                                                                                                    | ✅ `item/agentMessage/delta` and the reasoning deltas                                                                                                                   | ✅ `agent_message_chunk` and `agent_thought_chunk`                                                                                                                                           |
+| Cost                                                   | ✅ reported                                                                                                                                                                      | 🟡 estimated: tokens × `CodexAgent.CodexPricing` (this release's prices unless you provide others)                                                                      | 🟡 reported if ACP sends USD `cost`, else estimated: tokens × `AntigravityAgent.AntigravityPricing`                                                                                          |
+| Spend cap                                              | ✅ native (`maxBudgetUsd`)                                                                                                                                                       | 🟡 estimated, enforced by interrupting                                                                                                                                  | 🟡 estimated (or reported), enforced via `session/cancel`                                                                                                                                    |
+| Usage-limit reset times                                | ✅                                                                                                                                                                               | ✅                                                                                                                                                                      | ✅ parsed from quota errors and `agy usage --json`                                                                                                                                           |
+| Hooks                                                  | ✅ also detached (see Reattach)                                                                                                                                                  | ✅ also detached, through Codex's command hooks (see below)                                                                                                             | ❌ `RunOptions.hooks` unsupported (`PreToolUse` has no context injection and `PostToolUse` has no tool output)                                                                               |
+| `disable.askUser`                                      | ✅                                                                                                                                                                               | ✅ refused when called, on models that have an asynchronous ask tool (the model may still see it)                                                                       | ✅ refused via `PreToolUse` hook (`ask_question`)                                                                                                                                            |
+| `disable.subagents`                                    | ✅                                                                                                                                                                               | ✅ refused when called (the model may still see the tools)                                                                                                              | ✅ refused via `PreToolUse` hook (`invoke_subagent`, `swarm`, etc.)                                                                                                                          |
+| `disable.tools`                                        | ✅ any tool                                                                                                                                                                      | ✅ any tool: removed where Codex has a switch, otherwise refused when called                                                                                            | ✅ any tool: refused via `PreToolUse` hook                                                                                                                                                   |
+| `mcp` (the machine's MCP servers, by allow/deny globs) | ✅ servers and claude.ai connectors                                                                                                                                              | ✅ servers in Codex's config, checked by a hook (see below)                                                                                                             | ✅ servers in `~/.gemini/config/mcp_config.json`, isolated by `--gemini-dir` and checked fail-closed by `PreToolUse` hook                                                                    |
+| `mcpServers` (a session's own MCP servers)             | ✅ HTTP and stdio                                                                                                                                                                | ✅ HTTP and stdio, as thread config; names keep to `[A-Za-z0-9_]`                                                                                                       | ✅ HTTP and stdio via ACP `session/new`; names keep to `[A-Za-z0-9_-]`                                                                                                                       |
+| Permissions                                            | `ClaudeAgentOptions.permissionMode`: `bypassPermissions` (default), `dontAsk` with `allowedTools`, or `settings` (the settings files' `defaultMode` decides, as for `claude -p`) | `CodexAgentOptions.sandbox`: none by default, or `{ mode: "workspace-write" \| "read-only", mcpServerTools: "approve" }`; approvals always `never` (see `CodexSandbox`) | `AntigravityAgentOptions.permissionMode`: `bypassPermissions` (default, `--dangerously-skip-permissions`) or `dontAsk` (declines prompts); optional `sandbox: true` (`--sandbox`) and `mode` |
+| Account `status`                                       | ✅ via the SDK's experimental usage API                                                                                                                                          | ✅                                                                                                                                                                      | ✅ auth check via `agy acp`, plus quota windows from `agy usage --json` (CLI v1.5.22+)                                                                                                       |
 
 ✅ supported · 🟡 partly or estimated · ❌ not supported. `agent.capabilities` reports the same at runtime, plus the tool's version.
 
@@ -126,7 +126,12 @@ The library imports no platform package; `effect` is a peer dependency. Where Ef
 agent.open({
   cwd,
   mcp: {
-    allow: ["claude_ai_Slack/slack_{read,search}_*", "claude_ai_Gmail/{search_threads,get_thread,get_message}", "claude_ai_Granola/{get,search,list}_*", "claude_ai_Notion/notion-{search,fetch}"],
+    allow: [
+      "claude_ai_Slack/slack_{read,search}_*",
+      "claude_ai_Gmail/{search_threads,get_thread,get_message}",
+      "claude_ai_Granola/{get,search,list}_*",
+      "claude_ai_Notion/notion-{search,fetch}"
+    ],
     deny: ["*/*{send,reply,delete,trash}*"]
   }
 })
@@ -191,6 +196,7 @@ Provide a `Launcher` to wrap every agent process: it gets the command and return
 ### Recipe: a systemd scope per session
 
 On Linux with a systemd user manager, [`examples/SystemdLauncher.ts`](examples/SystemdLauncher.ts) runs each agent process in its own transient scope (`systemd-run --user --scope`). Copy it into your app. It gives you three things:
+
 - **Everything stops:** stopping the scope at the end of the session kills everything in the cgroup, including commands that cleared their environment.
 - **Limits:** resource limits cover the agent and everything it starts.
 - **An answer to "was that an OOM kill?"** A turn that ends `ProcessKilled` doesn't say why it died.
@@ -270,7 +276,7 @@ Nothing is removed automatically, and nothing is removed without being named.
 
 `DetachedAgent.layer` runs each session in its own host process, so it survives the process that opened it (e.g. a runner restarting to deploy). Another process can reattach by id, catch up on what it missed, and keep controlling it.
 
-The host process runs an entry point in *your* app; the library ships no executable:
+The host process runs an entry point in _your_ app; the library ships no executable:
 
 ```ts
 // host.ts
@@ -322,15 +328,15 @@ When the host exits, the socket and manifest go, but the events file is kept for
 
 ```ts
 // after the runner restarts, even if the session ended meanwhile
-yield* (yield* AgentHosts).events(sessionId, lastPersistedSeq + 1).pipe(Stream.runForEach(persist))
+yield * (yield * AgentHosts).events(sessionId, lastPersistedSeq + 1).pipe(Stream.runForEach(persist))
 ```
 
 **Hooks.** `RunOptions.hooks` work on detached sessions (`capabilities.hooks` says whether the provider has them). The functions stay in your process. Every detached session registers all three hook kinds, whether or not `open` passed any, and the host forwards each call (Schema-encoded input) to an attached client that has that hook, then adds that client's answer. So any client can supply any hook at any time, through `open` or `attach`:
 
 ```ts
-const session = yield* (yield* AgentHosts).open({ cwd, hooks: { beforeTool } }, { hookTimeout: "2 seconds" })
+const session = yield * (yield * AgentHosts).open({ cwd, hooks: { beforeTool } }, { hookTimeout: "2 seconds" })
 // after a restart, answer them again:
-const session = yield* (yield* AgentHosts).attach(sessionId, {
+const session = yield * (yield * AgentHosts).attach(sessionId, {
   hooks: {
     beforeTool
   }

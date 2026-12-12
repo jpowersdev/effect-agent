@@ -20,5 +20,5 @@ export const prices: PriceTable = {
   "gemini-3.6-flash": { input: 0.5, cachedInput: 0.05, output: 3 },
   "gemini-3.6-flash-low": { input: 0.5, cachedInput: 0.05, output: 3 },
   "gemini-3.6-flash-medium": { input: 0.5, cachedInput: 0.05, output: 3 },
-  "gemini-3.6-flash-high": { input: 0.5, cachedInput: 0.05, output: 3 },
+  "gemini-3.6-flash-high": { input: 0.5, cachedInput: 0.05, output: 3 }
 }

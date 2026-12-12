@@ -44,11 +44,29 @@ import type {
   SDKUserMessage,
   SessionMessage,
   SettingSource,
-  SyncHookJSONOutput,
+  SyncHookJSONOutput
 } from "@anthropic-ai/claude-agent-sdk"
-import { Array as Arr, Cause, Clock, Context, DateTime, type Duration, Effect, Fiber, FileSystem, Layer, Option, Path, pipe, Predicate, Record, Stream, String as Str, Tracer } from "effect"
+import {
+  Array as Arr,
+  Cause,
+  Clock,
+  Context,
+  DateTime,
+  type Duration,
+  Effect,
+  Fiber,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  pipe,
+  Predicate,
+  Record,
+  Stream,
+  String as Str,
+  Tracer
+} from "effect"
 import { SecureRandom } from "effect/crypto"
-import { tmpdir } from "../internal/node.ts"
 import {
   type AccountStatus,
   Agent,
@@ -57,11 +75,17 @@ import {
   type Effort,
   type Hooks,
   isToolRefusal,
-  type RunOptions,
+  type RunOptions
 } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import { type AgentSession, SessionId, SessionNotFound } from "../AgentSession.ts"
+import * as Env from "../internal/env.ts"
+import * as Json from "../internal/json.ts"
+import * as Mcp from "../internal/mcp.ts"
+import { tmpdir } from "../internal/node.ts"
+import * as Session from "../internal/session.ts"
+import * as Launcher from "../Launcher.ts"
 import { type Input, MessageId } from "../Message.ts"
 import {
   AgentFailed,
@@ -76,15 +100,10 @@ import {
   TurnId,
   type TurnOutcome,
   type TurnSucceeded,
-  UsageLimited,
+  UsageLimited
 } from "../Turn.ts"
 import type { TokenUsage } from "../Usage.ts"
 import type { LimitWindow, LimitWindowStatus } from "../UsageLimit.ts"
-import * as Env from "../internal/env.ts"
-import * as Mcp from "../internal/mcp.ts"
-import * as Session from "../internal/session.ts"
-import * as Json from "../internal/json.ts"
-import * as Launcher from "../Launcher.ts"
 import * as ClaudeSdk from "./ClaudeSdk.ts"
 
 /**
@@ -141,7 +160,11 @@ export interface ClaudeAgentOptions {
 
 /** An untyped value's fields, to read as unknowns: an object's own, an array's by index, none for anything else. */
 const record = (value: unknown): { readonly [key: string]: unknown } =>
-  Predicate.isObject(value) ? value : Arr.isArray(value) ? Record.fromEntries(Arr.map(value, (item, i) => [String(i), item])) : {}
+  Predicate.isObject(value)
+    ? value
+    : Arr.isArray(value)
+    ? Record.fromEntries(Arr.map(value, (item, i) => [String(i), item]))
+    : {}
 
 // ---------------------------------------------------------------------------
 // RunOptions -> SDK Options
@@ -163,11 +186,11 @@ export const buildEnv = (
   host: Readonly<Record<string, string | undefined>>,
   overrides: Readonly<Record<string, string | undefined>> = {},
   /** False for a session with `RunOptions.mcp`, which may use the claude.ai connectors. */
-  isolateMcp = true,
+  isolateMcp = true
 ): Record<string, string> => ({
   ...Env.resolve(host, overrides),
   // MCP isolation: no claude.ai connectors, whatever the caller passed.
-  ...(isolateMcp && { ENABLE_CLAUDEAI_MCP_SERVERS: "false" }),
+  ...(isolateMcp && { ENABLE_CLAUDEAI_MCP_SERVERS: "false" })
 })
 
 /**
@@ -185,10 +208,10 @@ export const toEffortLevel = (effort: Effort): EffortLevel => (effort === "minim
 export const disallowedTools = (disable: RunOptions["disable"], mcp?: RunOptions["mcp"]): Array<string> => {
   const tools = new Set<string>()
   // MCP resources bypass `mcp.allow`; `mcpHooks` refuses them too, should this list go stale.
-  if (mcp !== undefined) for (const t of mcpResourceTools) tools.add(t)
+  if (mcp !== undefined) { for (const t of mcpResourceTools) tools.add(t) }
   if (disable?.askUser === true) tools.add("AskUserQuestion")
   // `Task` is the legacy name of `Agent`; `Workflow` runs multi-agent scripts.
-  if (disable?.subagents === true) for (const t of ["Agent", "Task", "Workflow"]) tools.add(t)
+  if (disable?.subagents === true) { for (const t of ["Agent", "Task", "Workflow"]) tools.add(t) }
   for (const t of disable?.tools ?? []) tools.add(t)
   return [...tools]
 }
@@ -206,33 +229,41 @@ export const disallowedTools = (disable: RunOptions["disable"], mcp?: RunOptions
 export type RunHook = <A>(effect: Effect.Effect<A>, options: { readonly signal: AbortSignal }) => Promise<A>
 
 /** Run a hook to completion; a failure, defect, throw or abort adds nothing. */
-const runHook = (run: RunHook, hook: () => Effect.Effect<Option.Option<string>>, signal: AbortSignal): Promise<string | undefined> =>
+const runHook = (
+  run: RunHook,
+  hook: () => Effect.Effect<Option.Option<string>>,
+  signal: AbortSignal
+): Promise<string | undefined> =>
   run(
     Effect.suspend(hook).pipe(
       Effect.map((text) => (Option.isSome(text) && text.value !== "" ? text.value : undefined)),
-      Effect.catchCause(() => Effect.undefined),
+      Effect.catchCause(() => Effect.undefined)
     ),
-    { signal },
+    { signal }
   ).catch(() => undefined)
 
 /** `beforeTool` as PreToolUse's answer: a deny for a refusal, else its text as context. Fails open, as `runHook`. */
-const runBeforeTool = (run: RunHook, hook: () => Effect.Effect<BeforeToolResult>, signal: AbortSignal): Promise<SyncHookJSONOutput> =>
+const runBeforeTool = (
+  run: RunHook,
+  hook: () => Effect.Effect<BeforeToolResult>,
+  signal: AbortSignal
+): Promise<SyncHookJSONOutput> =>
   run(
     Effect.suspend(hook).pipe(
       Effect.map((result): SyncHookJSONOutput =>
         isToolRefusal(result)
           ? {
-              hookSpecificOutput: {
-                hookEventName: "PreToolUse",
-                permissionDecision: "deny",
-                permissionDecisionReason: result.reason,
-              },
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "deny",
+              permissionDecisionReason: result.reason
             }
-          : addContext("PreToolUse", Option.isSome(result) && result.value !== "" ? result.value : undefined),
+          }
+          : addContext("PreToolUse", Option.isSome(result) && result.value !== "" ? result.value : undefined)
       ),
-      Effect.catchCause(() => Effect.succeed({})),
+      Effect.catchCause(() => Effect.succeed({}))
     ),
-    { signal },
+    { signal }
   ).catch(() => ({}))
 
 /**
@@ -248,7 +279,7 @@ export const toolResponseText = (response: unknown): string => {
       return pipe(
         [r.stdout, r.stderr],
         Arr.filter((x): x is string => typeof x === "string" && x !== ""),
-        Arr.join("\n"),
+        Arr.join("\n")
       )
     }
     if ("content" in r) return flattenToolContent(r.content)
@@ -261,19 +292,23 @@ type ContextEvent = "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "Stop"
 const addContext = (hookEventName: ContextEvent, text: string | undefined): SyncHookJSONOutput =>
   text === undefined ? {} : ({ hookSpecificOutput: { hookEventName, additionalContext: text } })
 
-const isHookFor = <E extends HookEvent>(input: HookInput, event: E): input is Extract<HookInput, { readonly hook_event_name: E }> =>
-  input.hook_event_name === event
+const isHookFor = <E extends HookEvent>(
+  input: HookInput,
+  event: E
+): input is Extract<HookInput, { readonly hook_event_name: E }> => input.hook_event_name === event
 
 const matcher = <E extends HookEvent>(
   event: E,
-  handle: (input: Extract<HookInput, { readonly hook_event_name: E }>, signal: AbortSignal) => Promise<SyncHookJSONOutput>,
+  handle: (
+    input: Extract<HookInput, { readonly hook_event_name: E }>,
+    signal: AbortSignal
+  ) => Promise<SyncHookJSONOutput>
 ): Array<HookCallbackMatcher> => [
   {
     hooks: [
-      (input, _toolUseId, { signal }) =>
-        isHookFor(input, event) ? handle(input, signal) : Promise.resolve({}),
-    ],
-  },
+      (input, _toolUseId, { signal }) => isHookFor(input, event) ? handle(input, signal) : Promise.resolve({})
+    ]
+  }
 ]
 
 /**
@@ -289,8 +324,14 @@ export const sdkHooks = (hooks: Hooks, run: RunHook = Effect.runPromise): NonNul
   const out: NonNullable<Options["hooks"]> = {}
   const { beforeTool, afterTool, beforeStop } = hooks
   if (beforeTool !== undefined) {
-    out.PreToolUse = matcher("PreToolUse", (input, signal) =>
-      runBeforeTool(run, () => beforeTool({ callId: input.tool_use_id, name: input.tool_name, input: input.tool_input }), signal),
+    out.PreToolUse = matcher(
+      "PreToolUse",
+      (input, signal) =>
+        runBeforeTool(
+          run,
+          () => beforeTool({ callId: input.tool_use_id, name: input.tool_name, input: input.tool_input }),
+          signal
+        )
     )
   }
   if (afterTool !== undefined) {
@@ -303,21 +344,29 @@ export const sdkHooks = (hooks: Hooks, run: RunHook = Effect.runPromise): NonNul
             name: input.tool_name,
             input: input.tool_input,
             output: toolResponseText(input.tool_response),
-            isError: false,
+            isError: false
           }),
-        signal,
-      ).then((text) => addContext("PostToolUse", text)),
-    )
+        signal
+      ).then((text) => addContext("PostToolUse", text)))
     out.PostToolUseFailure = matcher("PostToolUseFailure", (input, signal) =>
       runHook(
         run,
-        () => afterTool({ callId: input.tool_use_id, name: input.tool_name, input: input.tool_input, output: input.error, isError: true }),
-        signal,
-      ).then((text) => addContext("PostToolUseFailure", text)),
-    )
+        () =>
+          afterTool({
+            callId: input.tool_use_id,
+            name: input.tool_name,
+            input: input.tool_input,
+            output: input.error,
+            isError: true
+          }),
+        signal
+      ).then((text) => addContext("PostToolUseFailure", text)))
   }
   if (beforeStop !== undefined) {
-    out.Stop = matcher("Stop", (_input, signal) => runHook(run, beforeStop, signal).then((text) => addContext("Stop", text)))
+    out.Stop = matcher(
+      "Stop",
+      (_input, signal) => runHook(run, beforeStop, signal).then((text) => addContext("Stop", text))
+    )
   }
   return out
 }
@@ -328,7 +377,11 @@ export const sdkHooks = (hooks: Hooks, run: RunHook = Effect.runPromise): NonNul
  *
  * @internal
  */
-export const mcpResourceTools: ReadonlyArray<string> = ["ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool"]
+export const mcpResourceTools: ReadonlyArray<string> = [
+  "ListMcpResourcesTool",
+  "ReadMcpResourceTool",
+  "ReadMcpResourceDirTool"
+]
 
 /**
  * `RunOptions.mcp` as a PreToolUse hook that refuses MCP calls it doesn't
@@ -344,12 +397,18 @@ export const mcpHooks = (mcp: NonNullable<RunOptions["mcp"]>): Array<HookCallbac
     const reason = resources.has(input.tool_name)
       ? `${input.tool_name} reads MCP resources, which mcp.allow can't allow`
       : Mcp.isMcpTool(input.tool_name)
-        ? Mcp.refusal(policy, input.tool_name)
-        : null
+      ? Mcp.refusal(policy, input.tool_name)
+      : null
     return Promise.resolve(
       reason === null
         ? {}
-        : { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: Mcp.refusalMessage(reason) } },
+        : {
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "deny",
+            permissionDecisionReason: Mcp.refusalMessage(reason)
+          }
+        }
     )
   })
 }
@@ -368,7 +427,7 @@ export const buildOptions = (
   config: ClaudeAgentOptions,
   sessionId: SessionId,
   hostEnv: Readonly<Record<string, string | undefined>> = Env.host(),
-  runHookEffect?: RunHook,
+  runHookEffect?: RunHook
 ): Options => {
   const model = run.model ?? config.model
   const disallowed = disallowedTools(run.disable, run.mcp)
@@ -378,29 +437,32 @@ export const buildOptions = (
     env: buildEnv(hostEnv, { ...config.env, ...run.env }, run.mcp === undefined),
     ...(run.mcp !== undefined
       ? { hooks: { ...hooks, PreToolUse: [...mcpHooks(run.mcp), ...(hooks?.PreToolUse ?? [])] } }
-      : hooks !== undefined ? { hooks } : {}),
+      : hooks !== undefined
+      ? { hooks }
+      : {}),
     // A fork is the one resume that takes an id: the copy's.
     ...(run.resume === undefined
       ? { sessionId }
       : run.fork === true
-        ? { resume: run.resume, forkSession: true, sessionId }
-        : { resume: run.resume }),
+      ? { resume: run.resume, forkSession: true, sessionId }
+      : { resume: run.resume }),
     ...(model !== undefined && { model }),
     ...(run.effort !== undefined && { effort: toEffortLevel(run.effort) }),
     systemPrompt: {
       type: "preset",
       preset: "claude_code",
-      ...(run.appendSystemPrompt !== undefined && { append: run.appendSystemPrompt }),
+      ...(run.appendSystemPrompt !== undefined && { append: run.appendSystemPrompt })
     },
     ...(config.permissionMode === "settings"
       ? {}
       : config.permissionMode === "dontAsk"
-        ? { permissionMode: "dontAsk" as const }
-        : { permissionMode: "bypassPermissions" as const, allowDangerouslySkipPermissions: true }),
+      ? { permissionMode: "dontAsk" as const }
+      : { permissionMode: "bypassPermissions" as const, allowDangerouslySkipPermissions: true }),
     ...(config.allowedTools !== undefined && { allowedTools: [...config.allowedTools] }),
     ...(disallowed.length > 0 && { disallowedTools: disallowed }),
     // MCP isolation, unless `mcp` lets the machine's own servers and connectors load (checked by `mcpHooks`).
-    ...(run.mcp === undefined && { strictMcpConfig: true, mcpServers: {}, settings: { disableClaudeAiConnectors: true } }),
+    ...(run.mcp === undefined &&
+      { strictMcpConfig: true, mcpServers: {}, settings: { disableClaudeAiConnectors: true } }),
     // The session's own servers: the only ones without `mcp`, beside the machine's with it.
     ...(run.mcpServers !== undefined && { mcpServers: toSdkServers(run.mcpServers) }),
     ...(config.settingSources !== undefined && { settingSources: [...config.settingSources] }),
@@ -410,8 +472,8 @@ export const buildOptions = (
     ...((run.stream?.text === true || run.stream?.thinking === true) && { includePartialMessages: true }),
     ...(run.outputSchema !== undefined && { outputFormat: { type: "json_schema" as const, schema: run.outputSchema } }),
     ...(config.pathToClaudeCodeExecutable !== undefined && {
-      pathToClaudeCodeExecutable: config.pathToClaudeCodeExecutable,
-    }),
+      pathToClaudeCodeExecutable: config.pathToClaudeCodeExecutable
+    })
   }
 }
 
@@ -424,9 +486,14 @@ const toSdkServers = (servers: NonNullable<RunOptions["mcpServers"]>): Record<st
       name,
       s.type === "http"
         ? { type: "http", url: s.url, ...(s.headers !== undefined && { headers: { ...s.headers } }) }
-        : { type: "stdio", command: s.command, ...(s.args !== undefined && { args: [...s.args] }), ...(s.env !== undefined && { env: { ...s.env } }) },
+        : {
+          type: "stdio",
+          command: s.command,
+          ...(s.args !== undefined && { args: [...s.args] }),
+          ...(s.env !== undefined && { env: { ...s.env } })
+        }
     ]),
-    Record.fromEntries,
+    Record.fromEntries
   )
 
 /**
@@ -437,7 +504,7 @@ const toSdkServers = (servers: NonNullable<RunOptions["mcpServers"]>): Record<st
 export const buildStatusOptions = (
   config: ClaudeAgentOptions,
   cwd: string,
-  hostEnv: Readonly<Record<string, string | undefined>> = Env.host(),
+  hostEnv: Readonly<Record<string, string | undefined>> = Env.host()
 ): Options => ({
   cwd,
   env: buildEnv(hostEnv, config.env),
@@ -447,8 +514,8 @@ export const buildStatusOptions = (
   persistSession: false,
   ...(config.settingSources !== undefined && { settingSources: [...config.settingSources] }),
   ...(config.pathToClaudeCodeExecutable !== undefined && {
-    pathToClaudeCodeExecutable: config.pathToClaudeCodeExecutable,
-  }),
+    pathToClaudeCodeExecutable: config.pathToClaudeCodeExecutable
+  })
 })
 
 /**
@@ -459,7 +526,7 @@ export const buildStatusOptions = (
 export const location = (
   run: RunOptions,
   sessionId: SessionId,
-  config: ClaudeAgentOptions = {},
+  config: ClaudeAgentOptions = {}
 ): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path> => {
   const env = { ...config.env, ...run.env }
   // Without an override, `transcriptPath` reads the variable itself.
@@ -540,7 +607,7 @@ export const flattenToolContent = (content: unknown): string => {
       if (b.type === "text" && typeof b.text === "string") return b.text
       return `[${typeof b.type === "string" ? b.type : "content"}]`
     }),
-    Arr.join("\n"),
+    Arr.join("\n")
   )
 }
 
@@ -556,7 +623,8 @@ const secondsToDateTime = (seconds: unknown): DateTime.Utc | null =>
   typeof seconds === "number" && Number.isFinite(seconds) ? DateTime.makeUnsafe(seconds * 1000) : null
 
 /** A display name's family, e.g. `Fable` → `fable`, `Opus 5` → `opus`. */
-const modelFamily = (displayName: string): string => pipe(displayName, Str.trim, Str.split(/\s+/), Arr.headNonEmpty, Str.toLowerCase)
+const modelFamily = (displayName: string): string =>
+  pipe(displayName, Str.trim, Str.split(/\s+/), Arr.headNonEmpty, Str.toLowerCase)
 
 /**
  * The model a window label caps: `seven_day_opus` → `opus`, `model_scoped:Fable` → `fable`; none for account-wide windows.
@@ -574,7 +642,7 @@ const limitWindow = (label: string, w: { readonly utilization?: unknown; readonl
   label,
   usedPercent: typeof w.utilization === "number" ? Math.round(w.utilization * 10000) / 100 : null,
   resetsAt: secondsToDateTime(w.resetsAt),
-  model: modelOfLabel(label),
+  model: modelOfLabel(label)
 })
 
 /**
@@ -590,7 +658,7 @@ export const limitWindows = (info: SDKRateLimitInfo): Array<LimitWindowStatus> =
     return pipe(
       record(unified),
       Record.toEntries,
-      Arr.flatMap(([label, w]) => (typeof w === "object" && w !== null ? [limitWindow(label, w)] : [])),
+      Arr.flatMap(([label, w]) => (typeof w === "object" && w !== null ? [limitWindow(label, w)] : []))
     )
   }
   return info.rateLimitType !== undefined ? [limitWindow(info.rateLimitType, info)] : []
@@ -617,28 +685,30 @@ export const streamEvents = (
   frame: SDKPartialAssistantMessage,
   streams: Readonly<Record<string, string>>,
   stream: RunOptions["stream"],
-  turnId: TurnId | null,
+  turnId: TurnId | null
 ): { readonly events: Array<AgentEvent>; readonly streams: Readonly<Record<string, string>> } => {
   const { event } = frame
   const parent = frame.parent_tool_use_id ?? ""
   if (event.type === "message_start") {
-    return { events: [], streams: streams[parent] === event.message.id ? streams : { ...streams, [parent]: event.message.id } }
+    return {
+      events: [],
+      streams: streams[parent] === event.message.id ? streams : { ...streams, [parent]: event.message.id }
+    }
   }
   // A block may start with some of its text, before any delta.
-  const piece =
-    event.type === "content_block_delta"
-      ? event.delta.type === "text_delta"
-        ? { tag: "TextDelta" as const, index: event.index, text: event.delta.text }
-        : event.delta.type === "thinking_delta"
-          ? { tag: "ThinkingDelta" as const, index: event.index, text: event.delta.thinking }
-          : null
-      : event.type === "content_block_start"
-        ? event.content_block.type === "text"
-          ? { tag: "TextDelta" as const, index: event.index, text: event.content_block.text }
-          : event.content_block.type === "thinking"
-            ? { tag: "ThinkingDelta" as const, index: event.index, text: event.content_block.thinking }
-            : null
-        : null
+  const piece = event.type === "content_block_delta"
+    ? event.delta.type === "text_delta"
+      ? { tag: "TextDelta" as const, index: event.index, text: event.delta.text }
+      : event.delta.type === "thinking_delta"
+      ? { tag: "ThinkingDelta" as const, index: event.index, text: event.delta.thinking }
+      : null
+    : event.type === "content_block_start"
+    ? event.content_block.type === "text"
+      ? { tag: "TextDelta" as const, index: event.index, text: event.content_block.text }
+      : event.content_block.type === "thinking"
+      ? { tag: "ThinkingDelta" as const, index: event.index, text: event.content_block.thinking }
+      : null
+    : null
   if (piece === null || piece.text === "") return { events: [], streams }
   if (piece.tag === "TextDelta" ? stream?.text !== true : stream?.thinking !== true) return { events: [], streams }
   // A stream joined after its `message_start` (there is none to join, but the frame's own id is as good a name).
@@ -662,7 +732,7 @@ const messageIdOf = (frame: ClaudeSdk.Frame): string | undefined => {
  */
 export const blockBase = (
   blocks: State["blocks"],
-  frame: ClaudeSdk.Frame,
+  frame: ClaudeSdk.Frame
 ): { readonly base: number; readonly blocks: State["blocks"] } => {
   const id = messageIdOf(frame)
   if (frame.type !== "assistant" || id === undefined) return { base: 0, blocks }
@@ -688,7 +758,13 @@ export const frameEvents = (frame: ClaudeSdk.Frame, turnId: TurnId | null, base 
       const id = messageIdOf(frame)
       const events = Arr.flatMap(content, (block, index): Array<AgentEvent> => {
         if (block.type === "text") {
-          return [{ _tag: "Text", turnId, ...(id === undefined ? {} : { key: `${id}:${base + index}` }), text: block.text, raw }]
+          return [{
+            _tag: "Text",
+            turnId,
+            ...(id === undefined ? {} : { key: `${id}:${base + index}` }),
+            text: block.text,
+            raw
+          }]
         }
         if (block.type === "tool_use") {
           return [
@@ -699,8 +775,8 @@ export const frameEvents = (frame: ClaudeSdk.Frame, turnId: TurnId | null, base 
               name: block.name,
               summary: toolSummary(block.name, block.input),
               input: block.input,
-              raw,
-            },
+              raw
+            }
           ]
         }
         return []
@@ -711,19 +787,18 @@ export const frameEvents = (frame: ClaudeSdk.Frame, turnId: TurnId | null, base 
       const content = frame.message?.content
       const events = Arr.isArray(content)
         ? Arr.flatMap(content, (block): Array<AgentEvent> =>
-            block.type === "tool_result"
-              ? [
-                  {
-                    _tag: "ToolResult",
-                    turnId,
-                    callId: block.tool_use_id,
-                    isError: block.is_error === true,
-                    output: flattenToolContent(block.content),
-                    raw,
-                  },
-                ]
-              : [],
-          )
+          block.type === "tool_result"
+            ? [
+              {
+                _tag: "ToolResult",
+                turnId,
+                callId: block.tool_use_id,
+                isError: block.is_error === true,
+                output: flattenToolContent(block.content),
+                raw
+              }
+            ]
+            : [])
         : []
       return events.length > 0 ? events : [{ _tag: "Other", raw }]
     }
@@ -739,8 +814,8 @@ export const frameEvents = (frame: ClaudeSdk.Frame, turnId: TurnId | null, base 
             maxAttempts: frame.max_retries,
             delayMs: frame.retry_delay_ms,
             message: `${frame.error}${frame.error_status !== null ? ` (${frame.error_status})` : ""}`,
-            raw,
-          },
+            raw
+          }
         ]
       }
       if (frame.subtype === "compact_boundary") {
@@ -807,7 +882,7 @@ const stalledError = (stall: Stall, killed: boolean) =>
       killed ? "Claude Code did not stop after an interrupt and was killed" : "the turn was interrupted"
     }`,
     idleMs: stall.idleMs,
-    inTool: stall.inTool,
+    inTool: stall.inTool
   })
 
 /**
@@ -851,21 +926,24 @@ export const classifyOutcome = (input: OutcomeInput): TurnOutcome => {
     if (input.structured !== true) return { _tag: "Succeeded", turnId, finalText }
     return Option.match(Json.asJson(result.structured_output), {
       // `undefined` is no answer; Claude Code retries for one, so this is a turn it didn't hold to the schema.
-      onNone: () => StructuredOutputFailed.make({ message: "the turn succeeded without an answer in the session's outputSchema" }),
-      onSome: (structured): TurnOutcome => ({ _tag: "Succeeded", turnId, finalText, structured }),
+      onNone: () =>
+        StructuredOutputFailed.make({ message: "the turn succeeded without an answer in the session's outputSchema" }),
+      onSome: (structured): TurnOutcome => ({ _tag: "Succeeded", turnId, finalText, structured })
     })
   }
 
   const message = resultMessage(result)
   if (result.subtype === "error_max_structured_output_retries") {
-    return StructuredOutputFailed.make({ message: `no answer fit the session's outputSchema after Claude Code's retries: ${message}` })
+    return StructuredOutputFailed.make({
+      message: `no answer fit the session's outputSchema after Claude Code's retries: ${message}`
+    })
   }
   if (result.subtype === "error_max_budget_usd") {
     return SpendCapReached.make({
       message,
       capUsd: input.capUsd,
       spentUsd: result.total_cost_usd,
-      estimated: false,
+      estimated: false
     })
   }
   const rl = input.rateLimit
@@ -874,7 +952,7 @@ export const classifyOutcome = (input: OutcomeInput): TurnOutcome => {
       message,
       window: normalizeWindow(rl.rateLimitType ?? "other"),
       resetsAt: secondsToDateTime(rl.resetsAt),
-      overageAvailable: overageAvailable(rl),
+      overageAvailable: overageAvailable(rl)
     })
   }
   if (input.assistantError === "authentication_failed") return AuthFailed.make({ message })
@@ -884,7 +962,7 @@ export const classifyOutcome = (input: OutcomeInput): TurnOutcome => {
   }
   return AgentFailed.make({
     message,
-    kind: result.terminal_reason ?? (result.subtype === "success" ? input.assistantError : null) ?? result.subtype,
+    kind: result.terminal_reason ?? (result.subtype === "success" ? input.assistantError : null) ?? result.subtype
   })
 }
 
@@ -902,7 +980,7 @@ export const turnUsage = (result: SDKResultMessage): TokenUsage | null => {
     cachedInputTokens: cacheRead,
     outputTokens: u.output_tokens ?? 0,
     // Claude's output_tokens already include thinking.
-    reasoningTokens: null,
+    reasoningTokens: null
   }
 }
 
@@ -968,7 +1046,7 @@ export const initialState: State = {
   lifecycle: false,
   landed: new Set(),
   streams: {},
-  blocks: {},
+  blocks: {}
 }
 
 const withLanded = (state: State, id: string): State => ({ ...state, landed: new Set(state.landed).add(id) })
@@ -1009,10 +1087,17 @@ const newTurn = (turnId: string): TurnState => ({
   messages: [turnId],
   interruptRequested: false,
   assistantError: null,
-  rateLimit: null,
+  rateLimit: null
 })
 
-const endTurn = (ctx: StepContext, state: State, turn: TurnState, result: SDKResultMessage | null, processError: ProcessFailure | null, raw: unknown): Step => ({
+const endTurn = (
+  ctx: StepContext,
+  state: State,
+  turn: TurnState,
+  result: SDKResultMessage | null,
+  processError: ProcessFailure | null,
+  raw: unknown
+): Step => ({
   state: { ...state, turn: null },
   events: [
     {
@@ -1027,13 +1112,15 @@ const endTurn = (ctx: StepContext, state: State, turn: TurnState, result: SDKRes
         processError,
         capUsd: ctx.capUsd,
         stalled: turn.stalled ?? null,
-        structured: ctx.structured === true,
+        structured: ctx.structured === true
       }),
       usage: result !== null ? turnUsage(result) : null,
-      cost: result !== null && typeof result.total_cost_usd === "number" ? { usd: result.total_cost_usd, source: "reported" } : null,
-      raw,
-    },
-  ],
+      cost: result !== null && typeof result.total_cost_usd === "number"
+        ? { usd: result.total_cost_usd, source: "reported" }
+        : null,
+      raw
+    }
+  ]
 })
 
 /**
@@ -1060,7 +1147,7 @@ export const step = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame): St
 /** A message that starts a turn also lands in it, as with Codex. */
 const startEvents = (messageId: string, turnId: TurnId, raw: unknown): ReadonlyArray<AgentEvent> => [
   { _tag: "TurnStarted", turnId, raw },
-  { _tag: "MessageLanded", messageId: MessageId.make(messageId), turnId, raw },
+  { _tag: "MessageLanded", messageId: MessageId.make(messageId), turnId, raw }
 ]
 
 const stepFrame = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame, base: number): Step => {
@@ -1079,7 +1166,7 @@ const stepFrame = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame, base:
         const turn = { ...state.turn, messages: [...state.turn.messages, id] }
         return {
           state: withLanded({ ...state, turn }, id),
-          events: [{ _tag: "MessageLanded", messageId: MessageId.make(id), turnId: turn.turnId, raw }],
+          events: [{ _tag: "MessageLanded", messageId: MessageId.make(id), turnId: turn.turnId, raw }]
         }
       }
       case "cancelled":
@@ -1088,7 +1175,7 @@ const stepFrame = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame, base:
         if (state.landed.has(id)) return { state, events: [{ _tag: "Other", raw }] }
         return {
           state,
-          events: [{ _tag: "MessageDropped", messageId: MessageId.make(id), reason: lifecycle.state, raw }],
+          events: [{ _tag: "MessageDropped", messageId: MessageId.make(id), reason: lifecycle.state, raw }]
         }
       default:
         return { state, events: [{ _tag: "Other", raw }] }
@@ -1099,8 +1186,7 @@ const stepFrame = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame, base:
   // frames (then bind it to our oldest pending message).
   if ((frame.type === "assistant" && (frame.parent_tool_use_id ?? null) === null) || frame.type === "result") {
     if (state.turn === null) {
-      const id =
-        frame.user_message_uuid ?? (state.lifecycle ? undefined : ctx.nextPending) ?? frame.uuid ?? "unknown"
+      const id = frame.user_message_uuid ?? (state.lifecycle ? undefined : ctx.nextPending) ?? frame.uuid ?? "unknown"
       const turn = newTurn(id)
       const rest = stepFrame(ctx, withLanded({ ...state, turn }, id), frame, base)
       return { ...rest, events: [...startEvents(id, turn.turnId, raw), ...rest.events] }
@@ -1121,9 +1207,9 @@ const stepFrame = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame, base:
               version: frame.claude_code_version ?? null,
               model: frame.model ?? null,
               resumed: ctx.resumed,
-              raw,
-            },
-          ],
+              raw
+            }
+          ]
         }
       }
       break
@@ -1137,14 +1223,17 @@ const stepFrame = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame, base:
         const info = record(record(frame).api_error_params).rate_limit_info as SDKRateLimitInfo | null | undefined
         const next: State = {
           ...state,
-          turn: { ...turn, assistantError: error, rateLimit: info ?? turn.rateLimit },
+          turn: { ...turn, assistantError: error, rateLimit: info ?? turn.rateLimit }
         }
         return { state: next, events: frameEvents(frame, turn.turnId, base) }
       }
       break
     }
     case "rate_limit_event":
-      return { state: { ...state, rateLimit: frame.rate_limit_info }, events: frameEvents(frame, state.turn?.turnId ?? null) }
+      return {
+        state: { ...state, rateLimit: frame.rate_limit_info },
+        events: frameEvents(frame, state.turn?.turnId ?? null)
+      }
     case "result":
       if (state.turn !== null) return endTurn(ctx, state, state.turn, frame, null, raw)
       break
@@ -1173,7 +1262,14 @@ const stepFrame = (ctx: StepContext, state: State, frame: ClaudeSdk.Frame, base:
 export const stepExit = (ctx: StepContext, state: State, error: ProcessFailure | null): Step => {
   const held = { ...state, held: [] }
   if (state.turn === null) return { state: held, events: state.held }
-  const ended = endTurn(ctx, held, state.turn, null, error ?? { message: "Claude Code exited mid-turn", signal: null, exitCode: null }, error)
+  const ended = endTurn(
+    ctx,
+    held,
+    state.turn,
+    null,
+    error ?? { message: "Claude Code exited mid-turn", signal: null, exitCode: null },
+    error
+  )
   return { ...ended, events: [...state.held, ...ended.events] }
 }
 
@@ -1186,9 +1282,10 @@ export const stepExit = (ctx: StepContext, state: State, error: ProcessFailure |
  */
 export const isCleanExitAfterFailedTurn = (
   error: { readonly exitCode: number | null; readonly signal: string | null },
-  context: { readonly endRequested: boolean; readonly turnRunning: boolean; readonly lastTurnFailed: boolean },
+  context: { readonly endRequested: boolean; readonly turnRunning: boolean; readonly lastTurnFailed: boolean }
 ): boolean =>
-  context.endRequested && !context.turnRunning && context.lastTurnFailed && error.exitCode === 1 && error.signal === null
+  context.endRequested && !context.turnRunning && context.lastTurnFailed && error.exitCode === 1 &&
+  error.signal === null
 
 /**
  * Mark the running turn as interrupted by us.
@@ -1228,10 +1325,10 @@ type Ending =
   | { readonly _tag: "Defect"; readonly cause: unknown }
   | { readonly _tag: "Closed" }
 
-const openSession = Effect.fn("ClaudeAgent.open")(function* (
+const openSession = Effect.fn("ClaudeAgent.open")(function*(
   sdk: ClaudeSdk.ClaudeSdk["Service"],
   config: ClaudeAgentOptions,
-  run: RunOptions,
+  run: RunOptions
 ) {
   const forked = run.resume !== undefined && run.fork === true
   // A fork is a new session: the id the CLI is told to give the copy.
@@ -1246,7 +1343,10 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
     const resumedTranscript = forked ? yield* location(run, run.resume, config) : transcript
     const exists = yield* sdk.sessionExists({ sessionId: run.resume, cwd: run.cwd, transcript: resumedTranscript })
     if (!exists) {
-      return yield* SessionNotFound.make({ message: `No Claude Code session ${run.resume} for ${run.cwd}`, sessionId: run.resume })
+      return yield* SessionNotFound.make({
+        message: `No Claude Code session ${run.resume} for ${run.cwd}`,
+        sessionId: run.resume
+      })
     }
   }
 
@@ -1266,7 +1366,7 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
     resumed: run.resume !== undefined,
     capUsd: run.spendCapUsd ?? null,
     structured: run.outputSchema !== undefined,
-    stream: run.stream,
+    stream: run.stream
   }
   let state = initialState
   /** Set as soon as the frame stream ends, so calls made while the last turn resolves already fail. */
@@ -1284,35 +1384,32 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
           if (event._tag === "TurnEnded") lastTurnFailed = event.outcome._tag !== "Succeeded"
           return runtime.emit(event)
         },
-        { concurrency: 1, discard: true },
+        { concurrency: 1, discard: true }
       )
     })
 
   const finish = (reported: Ending) =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       if (closed !== null) return
-      const ending: Ending =
-        reported._tag === "Died" &&
-        isCleanExitAfterFailedTurn(reported.error, { endRequested, turnRunning: state.turn !== null, lastTurnFailed })
-          ? { _tag: "Exited" }
-          : reported
-      const error =
-        ending._tag === "Died"
-          ? fromSdkError(ending.error)
-          : ending._tag === "Defect"
-            ? agentError(`bug while reading Claude Code frames: ${String(ending.cause)}`, ending.cause)
-            : null
+      const ending: Ending = reported._tag === "Died" &&
+          isCleanExitAfterFailedTurn(reported.error, { endRequested, turnRunning: state.turn !== null, lastTurnFailed })
+        ? { _tag: "Exited" }
+        : reported
+      const error = ending._tag === "Died"
+        ? fromSdkError(ending.error)
+        : ending._tag === "Defect"
+        ? agentError(`bug while reading Claude Code frames: ${String(ending.cause)}`, ending.cause)
+        : null
       closed = { error }
       // A bug on our side (the frames are no longer read): stop the CLI rather than leave it
       // running, unread, until the scope closes.
       if (ending._tag === "Defect") yield* query.close
       if (ending._tag !== "Closed") {
-        const failure: ProcessFailure | null =
-          ending._tag === "Died"
-            ? { message: ending.error.message, signal: ending.error.signal, exitCode: ending.error.exitCode }
-            : ending._tag === "Defect"
-              ? { message: error!.message, signal: null, exitCode: null }
-              : null
+        const failure: ProcessFailure | null = ending._tag === "Died"
+          ? { message: ending.error.message, signal: ending.error.signal, exitCode: ending.error.exitCode }
+          : ending._tag === "Defect"
+          ? { message: error!.message, signal: null, exitCode: null }
+          : null
         yield* apply(stepExit({ ...ctx, nowMs: 0 }, state, failure))
       }
       yield* runtime.end(error)
@@ -1321,8 +1418,8 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
   const consumer = yield* query.frames.pipe(
     Stream.runForEach((frame) =>
       Clock.currentTimeMillis.pipe(
-        Effect.flatMap((nowMs) => apply(step({ ...ctx, nowMs, nextPending: turns.oldestUnlanded() }, state, frame))),
-      ),
+        Effect.flatMap((nowMs) => apply(step({ ...ctx, nowMs, nextPending: turns.oldestUnlanded() }, state, frame)))
+      )
     ),
     Effect.matchCauseEffect({
       onSuccess: () => finish({ _tag: "Exited" }),
@@ -1331,10 +1428,10 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
         if (Option.isSome(failed)) return finish({ _tag: "Died", error: failed.value })
         const defect = Arr.findFirst(cause.reasons, Cause.isDieReason)
         return finish(Option.isSome(defect) ? { _tag: "Defect", cause: defect.value.defect } : { _tag: "Closed" })
-      },
+      }
     }),
     Effect.onInterrupt(() => finish({ _tag: "Closed" })),
-    Effect.forkScoped,
+    Effect.forkScoped
   )
 
   // A stalled turn is interrupted; if it hasn't ended after the grace period,
@@ -1347,18 +1444,20 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
         return true
       }),
     interrupt: () => query.interrupt,
-    kill: query.kill,
+    kill: query.kill
   })
 
   const unavailable = () =>
-    closed === null ? null : sessionClosed(closed.error !== null ? `session has ended: ${closed.error.message}` : "session has ended")
+    closed === null
+      ? null
+      : sessionClosed(closed.error !== null ? `session has ended: ${closed.error.message}` : "session has ended")
   const ensureOpen = Effect.suspend(() => {
     const error = unavailable()
     return error === null ? Effect.void : Effect.fail(error)
   })
 
   const submit = (input: Input, priority: "next" | "later") =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       // The SDK types a uuid by its shape; a UUIDv4 has it.
       const uuid = SecureRandom.uuidV4Unsafe()
       if (!isUuid(uuid)) return yield* Effect.die(`not a uuid: ${uuid}`)
@@ -1375,11 +1474,11 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
         message: { role: "user", content: input },
         parent_tool_use_id: null,
         uuid,
-        priority,
+        priority
       }
       yield* query.send(message).pipe(
         Effect.mapError(fromSdkError),
-        Effect.tapError(() => Effect.sync(() => turns.withdraw(id))),
+        Effect.tapError(() => Effect.sync(() => turns.withdraw(id)))
       )
       return id
     })
@@ -1388,14 +1487,14 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
 
   const send = Effect.fn("ClaudeAgent.send")((input: Input) => Effect.suspend(() => submit(input, priority())))
 
-  const turn = Effect.fn("ClaudeAgent.turn")(function* (input: Input) {
+  const turn = Effect.fn("ClaudeAgent.turn")(function*(input: Input) {
     const id = yield* Effect.suspend(() => submit(input, priority()))
     const outcome = yield* turns.landing(id).pipe(Effect.flatMap(turns.outcome))
     if (outcome._tag === "Succeeded") return outcome satisfies TurnSucceeded
     return yield* outcome
   })
 
-  const steer = Effect.fn("ClaudeAgent.steer")(function* (input: Input) {
+  const steer = Effect.fn("ClaudeAgent.steer")(function*(input: Input) {
     const running = state.turn?.turnId ?? null
     const id = yield* submit(input, "next")
     const turnId = yield* turns.landing(id)
@@ -1407,7 +1506,7 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
   const interrupt = ensureOpen.pipe(
     Effect.andThen(Effect.sync(() => (state = markInterrupt(state)))),
     Effect.andThen(query.interrupt.pipe(Effect.mapError(fromSdkError))),
-    Effect.withSpan("ClaudeAgent.interrupt"),
+    Effect.withSpan("ClaudeAgent.interrupt")
   )
 
   // Ending an ended session reports how it ended.
@@ -1416,8 +1515,10 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
   }).pipe(
     Effect.andThen(query.endInput),
     Effect.andThen(Fiber.await(consumer)),
-    Effect.andThen(Effect.suspend(() => (closed !== null && closed.error !== null ? Effect.fail(closed.error) : Effect.void))),
-    Effect.withSpan("ClaudeAgent.end"),
+    Effect.andThen(
+      Effect.suspend(() => (closed !== null && closed.error !== null ? Effect.fail(closed.error) : Effect.void))
+    ),
+    Effect.withSpan("ClaudeAgent.end")
   )
 
   const session: AgentSession = {
@@ -1431,7 +1532,7 @@ const openSession = Effect.fn("ClaudeAgent.open")(function* (
     turn,
     steer,
     interrupt,
-    end,
+    end
   }
   return session
 })
@@ -1461,7 +1562,6 @@ const isoToDateTime = (iso: unknown): DateTime.Utc | null =>
 
 const percent = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null)
 
-
 /**
  * Windows from the usage API's `rate_limits`: every named window
  * (`five_hour`, `seven_day`, `seven_day_opus`, ...; `utilization` is already
@@ -1484,7 +1584,7 @@ export const usageWindows = (rateLimits: unknown): Array<LimitWindowStatus> => {
       label,
       usedPercent: percent(w.utilization),
       resetsAt: isoToDateTime(w.resets_at),
-      model: modelOfLabel(label),
+      model: modelOfLabel(label)
     })
   }
   if (Arr.isArray(r.model_scoped)) {
@@ -1496,7 +1596,7 @@ export const usageWindows = (rateLimits: unknown): Array<LimitWindowStatus> => {
         label: `model_scoped:${value.display_name}`,
         usedPercent: percent(value.utilization),
         resetsAt: isoToDateTime(value.resets_at),
-        model: Option.some(modelFamily(value.display_name)),
+        model: Option.some(modelFamily(value.display_name))
       })
     }
   }
@@ -1505,13 +1605,17 @@ export const usageWindows = (rateLimits: unknown): Array<LimitWindowStatus> => {
       const value = record(limit)
       if (typeof value.kind !== "string") continue
       const model = record(record(value.scope).model).display_name
-      const window: LimitWindow = value.kind === "session" ? "five_hour" : value.kind === "weekly_all" ? "weekly" : "other"
+      const window: LimitWindow = value.kind === "session"
+        ? "five_hour"
+        : value.kind === "weekly_all"
+        ? "weekly"
+        : "other"
       windows.push({
         window,
         label: typeof model === "string" ? `model_scoped:${model}` : value.kind,
         usedPercent: percent(value.percent),
         resetsAt: isoToDateTime(value.resets_at),
-        model: typeof model === "string" ? Option.some(modelFamily(model)) : Option.none(),
+        model: typeof model === "string" ? Option.some(modelFamily(model)) : Option.none()
       })
     }
   }
@@ -1539,10 +1643,10 @@ export const accountStatus = (snapshot: ClaudeSdk.StatusSnapshot, checkedAt: Dat
   const reason: AccountStatus["reason"] = !signedIn(snapshot.account)
     ? "unauthenticated"
     : Arr.some(accountWide, (w) => (w.usedPercent ?? 0) >= 100) && !overage
-      ? "usage_limited"
-      : spendReached && !Arr.some(accountWide, (w) => w.usedPercent !== null)
-        ? "spend_limited"
-        : null
+    ? "usage_limited"
+    : spendReached && !Arr.some(accountWide, (w) => w.usedPercent !== null)
+    ? "spend_limited"
+    : null
   const plan = usage?.subscription_type ?? snapshot.account.subscriptionType ?? null
   return { provider, usable: reason === null, reason, windows, plan, checkedAt }
 }
@@ -1563,7 +1667,7 @@ const promptText = (content: unknown): string | null => {
   return pipe(
     blocks,
     Arr.flatMap((b) => (b.type === "text" && typeof b.text === "string" ? [b.text] : [])),
-    Arr.join("\n"),
+    Arr.join("\n")
   )
 }
 
@@ -1616,7 +1720,14 @@ export const historyEvents = (messages: ReadonlyArray<SessionMessage>): Array<Ag
       if (text !== null) {
         if (interruptMarker.test(Str.trim(text))) {
           if (turnId !== null) {
-            events.push({ _tag: "TurnEnded", turnId, outcome: Interrupted.make({ message: Str.trim(text) }), usage: null, cost: null, raw })
+            events.push({
+              _tag: "TurnEnded",
+              turnId,
+              outcome: Interrupted.make({ message: Str.trim(text) }),
+              usage: null,
+              cost: null,
+              raw
+            })
             turnId = null
           }
           continue
@@ -1664,7 +1775,7 @@ export const capabilities = (version: string | null): Capabilities => ({
   hooks: true,
   refuseTool: true,
   reattach: false,
-  disable: { askUser: true, subagents: true, tools: "any" },
+  disable: { askUser: true, subagents: true, tools: "any" }
 })
 
 /**
@@ -1676,11 +1787,11 @@ export const capabilities = (version: string | null): Capabilities => ({
  * @category layers
  */
 export const layer = (
-  options: ClaudeAgentOptions = {},
+  options: ClaudeAgentOptions = {}
 ): Layer.Layer<Agent, never, ClaudeSdk.ClaudeSdk | FileSystem.FileSystem | Path.Path> =>
   Layer.effect(
     Agent,
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const sdk = yield* ClaudeSdk.ClaudeSdk
       const fs = yield* FileSystem.FileSystem
       const paths = yield* Path.Path
@@ -1690,28 +1801,34 @@ export const layer = (
       return Agent.of({
         provider,
         capabilities: (options.pathToClaudeCodeExecutable !== undefined ? Effect.succeed(null) : sdk.version).pipe(
-          Effect.map(capabilities),
+          Effect.map(capabilities)
         ),
         open: (run) => withFiles(openSession(sdk, options, run)),
         status: Effect.fn("ClaudeAgent.status")(
-          function* (statusOptions = {}) {
+          function*(statusOptions = {}) {
             const cwd = tmpdir()
             const wrap = yield* Launcher.prepare({ provider, cwd })
             const config = { ...options, env: { ...options.env, ...statusOptions.env } }
-            const snapshot = yield* timed("status", sdk.status(buildStatusOptions(config, cwd), { wrap }).pipe(Effect.mapError(fromSdkError)))
+            const snapshot = yield* timed(
+              "status",
+              sdk.status(buildStatusOptions(config, cwd), { wrap }).pipe(Effect.mapError(fromSdkError))
+            )
             const now = yield* DateTime.now
             return accountStatus(snapshot, now)
           },
-          Effect.scoped,
+          Effect.scoped
         ),
-        history: Effect.fn("ClaudeAgent.history")(function* (sessionId, { cwd }) {
+        history: Effect.fn("ClaudeAgent.history")(function*(sessionId, { cwd }) {
           const transcript = yield* withFiles(location({ cwd }, sessionId, options))
-          const history = yield* timed("history", sdk.history({ sessionId, cwd, transcript }).pipe(Effect.mapError(fromSdkError)))
+          const history = yield* timed(
+            "history",
+            sdk.history({ sessionId, cwd, transcript }).pipe(Effect.mapError(fromSdkError))
+          )
           if (history === null) {
             return yield* SessionNotFound.make({ message: `No Claude Code session ${sessionId} for ${cwd}`, sessionId })
           }
           return historyEvents(history.messages)
-        }),
+        })
       })
-    }),
+    })
   )

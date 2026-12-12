@@ -63,16 +63,14 @@ import {
   Schema,
   Scope,
   Stream,
-  String as Str,
+  String as Str
 } from "effect"
 import { SecureRandom } from "effect/crypto"
-import { RpcClient, RpcClientError, RpcSerialization } from "effect/rpc"
 import type { ChildProcessSpawner } from "effect/process"
+import { RpcClient, RpcClientError, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
-import { closeSync, openSync, spawn } from "../internal/node.ts"
 import { Agent, type BeforeToolResult, type Hooks, isToolRefusal, type RunOptions, settingsOf } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
-import { HooksNotRun, isHooksNotRun } from "../internal/session.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import {
   type AgentSession,
@@ -80,21 +78,23 @@ import {
   SessionClosed,
   type SessionError,
   SessionId,
-  SessionNotFound,
+  SessionNotFound
 } from "../AgentSession.ts"
+import { closeSync, openSync, spawn } from "../internal/node.ts"
+import { HooksNotRun, isHooksNotRun } from "../internal/session.ts"
 import type { MessageId } from "../Message.ts"
 import type { TurnFailure, TurnId, TurnSucceeded } from "../Turn.ts"
 import { defaults as hostDefaults, isLive, pruneEvents, readManifest } from "./Host.ts"
 import {
-  HostSpec,
-  type Manifest,
-  type ProviderSpec,
-  ReadyLine,
   defaultDir,
   ensureDir,
   eventsPath,
+  HostSpec,
+  type Manifest,
   manifestPath,
-  socketPath,
+  type ProviderSpec,
+  ReadyLine,
+  socketPath
 } from "./HostSpec.ts"
 import {
   type EventsTrimmed,
@@ -103,7 +103,7 @@ import {
   type HookStreamItem,
   type HostInfo,
   HostRpcs,
-  type SeqEvent,
+  type SeqEvent
 } from "./protocol.ts"
 import { providerLayer } from "./providers.ts"
 
@@ -117,11 +117,11 @@ const isClientError = Schema.is(RpcClientError.RpcClientError)
 const notDropped = <E>(cause: Cause.Cause<E>): Cause.Cause<Exclude<E, RpcClientError.RpcClientError>> =>
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   cause as Cause.Cause<Exclude<E, RpcClientError.RpcClientError>>
+import { AntigravityPricing } from "../antigravity/AntigravityPricingRef.ts"
+import { CodexPricing } from "../codex/CodexPricingRef.ts"
 import * as Launcher from "../Launcher.ts"
 import * as ProcessTree from "../ProcessTree.ts"
 import * as EventFile from "./EventFile.ts"
-import { AntigravityPricing } from "../antigravity/AntigravityPricingRef.ts"
-import { CodexPricing } from "../codex/CodexPricingRef.ts"
 
 /**
  * Options for `layer`.
@@ -196,7 +196,7 @@ export interface DetachedAgentOptions extends ProviderSpec {
  */
 export const defaultReconnect: Schedule.Schedule<Duration.Duration> = Schedule.max([
   Schedule.min([Schedule.exponential("100 millis", 2), Schedule.spaced("2 seconds")]),
-  Schedule.during("30 seconds"),
+  Schedule.during("30 seconds")
 ])
 
 /** Why a call can't reach the host: it's gone (or unreachable), or this handle was detached. */
@@ -263,7 +263,9 @@ export interface AttachOptions {
 }
 
 const hookNames = (hooks: Hooks | undefined): Array<HookName> =>
-  hooks === undefined ? [] : Arr.filter(["beforeTool", "afterTool", "beforeStop"] as const, (k) => hooks[k] !== undefined)
+  hooks === undefined
+    ? []
+    : Arr.filter(["beforeTool", "afterTool", "beforeStop"] as const, (k) => hooks[k] !== undefined)
 
 /**
  * What detached sessions add to `Agent`: `open` typed as `DetachedSession`, `attach` by session id, `list` of live hosts, and `events` for a session's log.
@@ -282,12 +284,12 @@ export class AgentHosts extends Context.Service<
      */
     readonly open: (
       options: RunOptions,
-      session?: { readonly hookTimeout?: Duration.Input },
+      session?: { readonly hookTimeout?: Duration.Input }
     ) => Effect.Effect<DetachedSession, SessionNotFound | AgentError, Scope.Scope>
     /** Connect to a running host. `SessionNotFound` when no live host has that session. */
     readonly attach: (
       sessionId: SessionId,
-      options?: AttachOptions,
+      options?: AttachOptions
     ) => Effect.Effect<DetachedSession, SessionNotFound | AgentError, Scope.Scope>
     /** Live hosts in the directory; manifests of dead ones (and expired events files) are removed. */
     readonly list: Effect.Effect<ReadonlyArray<Manifest>>
@@ -300,13 +302,13 @@ export class AgentHosts extends Context.Service<
      */
     readonly events: (
       sessionId: SessionId,
-      fromSeq?: number,
+      fromSeq?: number
     ) => Stream.Stream<SeqEvent, SessionNotFound | EventsTrimmed | SessionError>
   }
 >()("@jpowersdev/effect-agent/host/DetachedAgent/AgentHosts") {}
 
 const removeHostFiles = (dir: string, sessionId: string): Effect.Effect<void, never, FileSystem.FileSystem> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     yield* Effect.ignore(fs.remove(manifestPath(dir, sessionId), { force: true }))
     yield* Effect.ignore(fs.remove(socketPath(dir, sessionId), { force: true }))
@@ -338,8 +340,8 @@ const answerOf = (result: BeforeToolResult): HookAnswer =>
   isToolRefusal(result)
     ? { result: result.reason, refuse: true }
     : Option.isSome(result) && result.value !== ""
-      ? { result: result.value }
-      : nothing
+    ? { result: result.value }
+    : nothing
 
 /** A hook request run with this client's hooks. */
 const runHook = (hooks: Hooks, request: HookRequest): Effect.Effect<BeforeToolResult> => {
@@ -351,7 +353,13 @@ const runHook = (hooks: Hooks, request: HookRequest): Effect.Effect<BeforeToolRe
         : Effect.succeedNone
     case "afterTool":
       return hooks.afterTool !== undefined && c !== null
-        ? hooks.afterTool({ callId: c.callId, name: c.name, input: c.input, output: c.output ?? "", isError: c.isError ?? false })
+        ? hooks.afterTool({
+          callId: c.callId,
+          name: c.name,
+          input: c.input,
+          output: c.output ?? "",
+          isError: c.isError ?? false
+        })
         : Effect.succeedNone
     case "beforeStop":
       return hooks.beforeStop !== undefined ? hooks.beforeStop() : Effect.succeedNone
@@ -365,7 +373,7 @@ const runHook = (hooks: Hooks, request: HookRequest): Effect.Effect<BeforeToolRe
  * host has the registration.
  */
 const answerHooks = (channel: HookChannel, hooks: Hooks, timeout: Duration.Duration) =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const names = hookNames(hooks)
     if (names.length === 0) return
     const clientId = SecureRandom.uuidV4Unsafe()
@@ -373,7 +381,7 @@ const answerHooks = (channel: HookChannel, hooks: Hooks, timeout: Duration.Durat
     /** Results by hook id: a request delivered again after a reconnect doesn't run twice. */
     const runs = new Map<string, Deferred.Deferred<HookAnswer>>()
     const answer = (request: HookRequest) =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         let result = runs.get(request.hookId)
         if (result === undefined) {
           result = Deferred.makeUnsafe<HookAnswer>()
@@ -388,7 +396,7 @@ const answerHooks = (channel: HookChannel, hooks: Hooks, timeout: Duration.Durat
             Effect.map((ran) => (Option.isSome(ran) ? answerOf(ran.value) : nothing)),
             Effect.catchCause(() => Effect.succeed(nothing)),
             Effect.flatMap((hookAnswer) => Deferred.succeed(result!, hookAnswer)),
-            Effect.forkIn(channel.scope),
+            Effect.forkIn(channel.scope)
           )
         }
         const hookAnswer = yield* Deferred.await(result)
@@ -399,19 +407,22 @@ const answerHooks = (channel: HookChannel, hooks: Hooks, timeout: Duration.Durat
       Stream.runForEach((item) =>
         item._tag === "Registered"
           ? Deferred.succeed(registered, undefined).pipe(Effect.asVoid)
-          : answer(item).pipe(Effect.forkIn(channel.scope), Effect.asVoid),
+          : answer(item).pipe(Effect.forkIn(channel.scope), Effect.asVoid)
       ),
       Effect.onExit((exit) =>
-        Deferred.done(registered, Exit.isSuccess(exit) ? Exit.void : Exit.fail(channel.agentError("could not register to answer hooks"))),
+        Deferred.done(
+          registered,
+          Exit.isSuccess(exit) ? Exit.void : Exit.fail(channel.agentError("could not register to answer hooks"))
+        )
       ),
       Effect.ignore,
-      Effect.forkIn(channel.scope),
+      Effect.forkIn(channel.scope)
     )
     yield* Deferred.await(registered).pipe(
       Effect.timeoutOrElse({
         duration: Duration.seconds(10),
-        orElse: () => Effect.fail(channel.agentError("the host did not take the hook registration")),
-      }),
+        orElse: () => Effect.fail(channel.agentError("the host did not take the hook registration"))
+      })
     )
   })
 
@@ -421,7 +432,7 @@ const answerHooks = (channel: HookChannel, hooks: Hooks, timeout: Duration.Durat
  * @internal
  */
 export const listHosts = (dir: string): Effect.Effect<Array<Manifest>, never, FileSystem.FileSystem | Path.Path> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     const paths = yield* Path.Path
     const names = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed((): Array<string> => []))
@@ -441,7 +452,7 @@ const waitForExit = (pid: number, timeout: Duration.Input): Effect.Effect<boolea
   Effect.sync(() => !isAlive(pid)).pipe(
     Effect.repeat({ schedule: Schedule.spaced("25 millis"), until: (gone) => gone }),
     Effect.timeoutOption(timeout),
-    Effect.map((exited) => exited._tag === "Some" || !isAlive(pid)),
+    Effect.map((exited) => exited._tag === "Some" || !isAlive(pid))
   )
 
 const { isAlive, signal } = ProcessTree
@@ -450,7 +461,8 @@ const notFound = (sessionId: SessionId, why: string) =>
   SessionNotFound.make({ message: `no live host for session ${sessionId}: ${why}`, sessionId })
 
 /** One request id per call, repeated by its retries, so the host acts on it once. */
-const once = <A, E>(make: (requestId: string) => Effect.Effect<A, E>) => Effect.suspend(() => make(SecureRandom.uuidV4Unsafe()))
+const once = <A, E>(make: (requestId: string) => Effect.Effect<A, E>) =>
+  Effect.suspend(() => make(SecureRandom.uuidV4Unsafe()))
 
 /**
  * `Agent` and `AgentHosts`, running each session in its own host process.
@@ -459,10 +471,14 @@ const once = <A, E>(make: (requestId: string) => Effect.Effect<A, E>) => Effect.
  * @category layers
  */
 export const layer = (
-  options: DetachedAgentOptions,
-): Layer.Layer<Agent | AgentHosts, never, ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path> =>
+  options: DetachedAgentOptions
+): Layer.Layer<
+  Agent | AgentHosts,
+  never,
+  ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+> =>
   Layer.effectContext(
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const provider = options.provider
       const fs = yield* FileSystem.FileSystem
       const paths = yield* Path.Path
@@ -489,13 +505,18 @@ export const layer = (
       const fromClient = (e: RpcClientError.RpcClientError) => agentError(`host connection: ${e.message}`, e)
       /** Calls on a session that has ended. */
       const endedError = (end: { readonly error: AgentError | null }) =>
-        SessionClosed.make({ message: end.error !== null ? `session is gone: ${end.error.message}` : "session has ended", provider })
+        SessionClosed.make({
+          message: end.error !== null ? `session is gone: ${end.error.message}` : "session has ended",
+          provider
+        })
       const detachedError = () => SessionClosed.make({ message: "detached from the session", provider })
       const lostError = (message: string) => ConnectionLost.make({ message, provider })
-      const toEvents = (stream: Stream.Stream<SeqEvent, EventsTrimmed | SessionError>): Stream.Stream<AgentEvent, SessionError> =>
+      const toEvents = (
+        stream: Stream.Stream<SeqEvent, EventsTrimmed | SessionError>
+      ): Stream.Stream<AgentEvent, SessionError> =>
         stream.pipe(
           Stream.map((entry) => entry.event),
-          Stream.mapError((e) => (e._tag === "EventsTrimmed" ? agentError(e.message, e) : e)),
+          Stream.mapError((e) => (e._tag === "EventsTrimmed" ? agentError(e.message, e) : e))
         )
 
       const prepareWrap = (cwd: string) => prepareWithLayer({ provider, cwd })
@@ -503,7 +524,10 @@ export const layer = (
       // ---- starting a host ----
 
       const spawnHost = (command: Launcher.Command, spec: string) =>
-        Effect.callback<{ readonly sessionId: SessionId; readonly socket: string; readonly pid: number }, SessionNotFound | AgentError>(
+        Effect.callback<
+          { readonly sessionId: SessionId; readonly socket: string; readonly pid: number },
+          SessionNotFound | AgentError
+        >(
           (resume) => {
             // Output from before the host opens its own log (e.g. a crash at startup).
             let stderr: number
@@ -516,12 +540,14 @@ export const layer = (
               detached: true,
               stdio: ["pipe", "pipe", stderr],
               cwd: dir,
-              env: process.env,
+              env: process.env
             })
             closeSync(stderr)
             let done = false
             let buffer = ""
-            const finish = (exit: Exit.Exit<{ sessionId: SessionId; socket: string; pid: number }, SessionNotFound | AgentError>) => {
+            const finish = (
+              exit: Exit.Exit<{ sessionId: SessionId; socket: string; pid: number }, SessionNotFound | AgentError>
+            ) => {
               if (done) return
               done = true
               child.removeAllListeners("exit")
@@ -535,27 +561,36 @@ export const layer = (
             const kill = () => {
               if (child.pid !== undefined) signal(-child.pid, "SIGTERM")
             }
-            child.on("error", (e) => agentError(`cannot start host ${command.command}: ${e.message}`, e).pipe(Exit.fail, finish))
+            child.on(
+              "error",
+              (e) => agentError(`cannot start host ${command.command}: ${e.message}`, e).pipe(Exit.fail, finish)
+            )
             child.on("exit", (code, sig) =>
               agentError(`host exited (${sig ?? `code ${code}`}) before it was ready; see ${stderrLog}`).pipe(
                 Exit.fail,
-                finish,
-              ),
-            )
+                finish
+              ))
             child.stdin?.on("error", () => {})
             child.stdout?.on("error", () => {})
             child.stdout?.on("data", (chunk: Buffer) => {
               buffer += chunk.toString("utf8")
               const newline = Str.indexOf("\n")(buffer)
-              if (Option.isNone(newline)) return
+              if (Option.isNone(newline)) {
+                return
+              }
               const decoded = Schema.decodeExit(Schema.fromJsonString(ReadyLine))(Str.slice(0, newline.value)(buffer))
               if (Exit.isFailure(decoded)) {
                 kill()
-                return agentError(`host sent a bad readiness line: ${Str.slice(0, newline.value)(buffer)}`).pipe(Exit.fail, finish)
+                return agentError(`host sent a bad readiness line: ${Str.slice(0, newline.value)(buffer)}`).pipe(
+                  Exit.fail,
+                  finish
+                )
               }
               const line = decoded.value
               if (line._tag === "Failed") {
-                const error = line.error._tag === "AgentError" && line.error.provider === "host" ? agentError(line.error.message) : line.error
+                const error = line.error._tag === "AgentError" && line.error.provider === "host"
+                  ? agentError(line.error.message)
+                  : line.error
                 return error.pipe(Exit.fail, finish)
               }
               finish(Exit.succeed({ sessionId: line.sessionId, socket: line.socket, pid: line.pid }))
@@ -563,11 +598,13 @@ export const layer = (
             child.stdin?.end(spec)
             // Interrupted, or out of time (below): stop the host and let go of it.
             return Effect.sync(() => {
-              if (done) return
+              if (done) {
+                return
+              }
               kill()
               agentError("interrupted while starting the host").pipe(Exit.fail, finish)
             })
-          },
+          }
         )
 
       const startHost = (command: Launcher.Command, spec: string) =>
@@ -577,30 +614,37 @@ export const layer = (
           Effect.timeoutOrElse({
             duration: readyTimeout,
             orElse: () =>
-              Effect.fail(agentError(`host did not become ready within ${Duration.format(Duration.fromInputUnsafe(readyTimeout))}`)),
-          }),
+              Effect.fail(
+                agentError(
+                  `host did not become ready within ${Duration.format(Duration.fromInputUnsafe(readyTimeout))}`
+                )
+              )
+          })
         )
 
       // ---- connecting ----
 
       /** One socket connection and its RPC client, checked with an `Info` round trip. */
       const dial = (socket: string, onDisconnect: Effect.Effect<void>) =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const scope = yield* Scope.make()
           const protocol = RpcClient.layerProtocolSocket({ retryPolicy: Schedule.recurs(0) }).pipe(
             Layer.provide(Layer.effect(Socket.Socket, NodeSocket.makeNet({ path: socket }))),
             Layer.provide(RpcSerialization.layerNdjson),
-            Layer.provide(Layer.succeed(RpcClient.ConnectionHooks, { onConnect: Effect.void, onDisconnect })),
+            Layer.provide(Layer.succeed(RpcClient.ConnectionHooks, { onConnect: Effect.void, onDisconnect }))
           )
-          return yield* Effect.gen(function* () {
+          return yield* Effect.gen(function*() {
             const context = yield* Layer.buildWithScope(protocol, scope)
             const client = yield* RpcClient.make(HostRpcs, { disableTracing: true }).pipe(
               Effect.provideContext(context),
-              Scope.provide(scope),
+              Scope.provide(scope)
             )
             const info = yield* client.Info().pipe(
               Effect.mapError((e) => (isClientError(e) ? fromClient(e) : e)),
-              Effect.timeoutOrElse({ duration: Duration.seconds(10), orElse: () => Effect.fail(agentError("host did not answer")) }),
+              Effect.timeoutOrElse({
+                duration: Duration.seconds(10),
+                orElse: () => Effect.fail(agentError("host did not answer"))
+              })
             )
             return { client, scope, info }
           }).pipe(Effect.onError(() => Scope.close(scope, Exit.void)))
@@ -610,9 +654,9 @@ export const layer = (
         target: { readonly sessionId: SessionId; readonly socket: string; readonly pid: number },
         onClose: "stop" | "detach",
         /** Answer the session's hook calls with these. */
-        answering?: { readonly hooks: Hooks; readonly timeout: Duration.Input },
+        answering?: { readonly hooks: Hooks; readonly timeout: Duration.Input }
       ) =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const sessionScope = yield* Effect.scope
           type Conn = Effect.Success<ReturnType<typeof dial>>
           type Client = Conn["client"]
@@ -649,13 +693,15 @@ export const layer = (
           /** Dial the host; when this connection drops later, `lost` hears of it at once. */
           const dialTracked = Effect.suspend(() => {
             const holder: { conn?: Conn } = {}
-            const onDisconnect = Effect.suspend(() => (holder.conn !== undefined ? lost(holder.conn, "disconnected") : Effect.void))
+            const onDisconnect = Effect.suspend(
+              () => (holder.conn !== undefined ? lost(holder.conn, "disconnected") : Effect.void)
+            )
             return dial(target.socket, onDisconnect).pipe(
               Effect.tap((conn) =>
                 Effect.sync(() => {
                   holder.conn = conn
-                }),
-              ),
+                })
+              )
             )
           })
 
@@ -670,12 +716,21 @@ export const layer = (
           })
 
           /** Re-dial on the schedule; fail at once if the host is clearly gone. */
-          const reconnect = (next: Deferred.Deferred<Conn, Unreachable>, schedule: Schedule.Schedule<unknown, AgentError>) =>
-            Effect.gen(function* () {
-              const attempt = Effect.flatMap(hostGone, (gone) => (gone !== null ? Effect.fail(agentError(gone)) : dialTracked))
+          const reconnect = (
+            next: Deferred.Deferred<Conn, Unreachable>,
+            schedule: Schedule.Schedule<unknown, AgentError>
+          ) =>
+            Effect.gen(function*() {
+              const attempt = Effect.flatMap(
+                hostGone,
+                (gone) => (gone !== null ? Effect.fail(agentError(gone)) : dialTracked)
+              )
               const exit = yield* attempt.pipe(
-                Effect.retry({ schedule, while: () => (detached ? Effect.succeed(false) : Effect.map(hostGone, (gone) => gone === null)) }),
-                Effect.exit,
+                Effect.retry({
+                  schedule,
+                  while: () => (detached ? Effect.succeed(false) : Effect.map(hostGone, (gone) => gone === null))
+                }),
+                Effect.exit
               )
               if (Exit.isSuccess(exit)) {
                 const conn = exit.value
@@ -693,12 +748,12 @@ export const layer = (
               const error = detached
                 ? detachedError()
                 : gone !== null
-                  ? lostError(`lost the connection to the host: ${gone}`)
-                  : lostError(
-                      `lost the connection to host ${target.pid} and could not reconnect${
-                        Option.isSome(last) ? `: ${last.value.message}` : ""
-                      }`,
-                    )
+                ? lostError(`lost the connection to the host: ${gone}`)
+                : lostError(
+                  `lost the connection to host ${target.pid} and could not reconnect${
+                    Option.isSome(last) ? `: ${last.value.message}` : ""
+                  }`
+                )
               state = { _tag: "Failed", error }
               yield* Deferred.fail(next, error)
               return undefined
@@ -719,7 +774,10 @@ export const layer = (
               }
               const next = Deferred.makeUnsafe<Conn, Unreachable>()
               state = { _tag: "Reconnecting", next }
-              return reconnect(next, options.reconnect ?? defaultReconnect).pipe(Effect.forkIn(sessionScope), Effect.asVoid)
+              return reconnect(next, options.reconnect ?? defaultReconnect).pipe(
+                Effect.forkIn(sessionScope),
+                Effect.asVoid
+              )
             })
 
           const current: Effect.Effect<Conn, Unreachable> = Effect.suspend(() => {
@@ -745,7 +803,9 @@ export const layer = (
             if (Option.isSome(error) && isClientError(error.value)) return error.value.message
             const defect = Cause.findDefect(cause)
             if (Result.isSuccess(defect) && Socket.isSocketError(defect.success)) return defect.success.message
-            if (Cause.hasInterruptsOnly(cause) && (retired.has(conn) || state._tag !== "Connected" || state.conn !== conn)) {
+            if (
+              Cause.hasInterruptsOnly(cause) && (retired.has(conn) || state._tag !== "Connected" || state.conn !== conn)
+            ) {
               return "connection closed"
             }
             return null
@@ -753,9 +813,9 @@ export const layer = (
 
           /** Run a call on the current connection; after a drop, again on the next one. */
           const call = <A, E>(
-            make: (client: Client) => Effect.Effect<A, E>,
+            make: (client: Client) => Effect.Effect<A, E>
           ): Effect.Effect<A, Exclude<E, RpcClientError.RpcClientError> | Unreachable> =>
-            Effect.gen(function* () {
+            Effect.gen(function*() {
               while (true) {
                 const conn = yield* current
                 const exit = yield* Effect.exit(make(conn.client))
@@ -776,15 +836,17 @@ export const layer = (
             return Deferred.succeed(detachedSignal, undefined).pipe(
               // Let racing calls and streams settle before their connection goes.
               Effect.andThen(Effect.yieldNow),
-              Effect.andThen(Effect.forEach(conns, (c) => Scope.close(c.scope, Exit.void), { concurrency: 1, discard: true })),
+              Effect.andThen(
+                Effect.forEach(conns, (c) => Scope.close(c.scope, Exit.void), { concurrency: 1, discard: true })
+              )
             )
           })
 
-          const stop = Effect.gen(function* () {
+          const stop = Effect.gen(function*() {
             const stopped = yield* call((c) => c.Stop()).pipe(
               Effect.tap(markEnded()),
               Effect.timeoutOption(Duration.seconds(30)),
-              Effect.exit,
+              Effect.exit
             )
             yield* detach
             if (yield* waitForExit(target.pid, Duration.seconds(10))) return undefined
@@ -798,7 +860,7 @@ export const layer = (
 
           /** A streaming call that survives drops: after one, `make` runs again on the next connection. */
           const follow = <A, E>(
-            make: (client: Client) => Stream.Stream<A, E>,
+            make: (client: Client) => Stream.Stream<A, E>
           ): Stream.Stream<A, Exclude<E, RpcClientError.RpcClientError> | Unreachable> =>
             Stream.suspend(() => {
               if (detached) return Stream.fail(detachedError())
@@ -810,16 +872,19 @@ export const layer = (
                         const why = droppedUnder(conn, cause)
                         if (why === null) return cause.pipe(notDropped, Stream.failCause)
                         return lost(conn, why).pipe(Effect.as(Stream.suspend(attempt)), Stream.unwrap)
-                      }),
-                    ),
+                      })
+                    )
                   ),
-                  Stream.unwrap,
+                  Stream.unwrap
                 )
               return attempt()
             }).pipe(Stream.interruptWhen(whenDetached))
 
           /** `Subscribe`, resumed after a drop from the seq after the last one delivered. */
-          const subscribeFrom = (fromSeq: number, live = false): Stream.Stream<SeqEvent, EventsTrimmed | SessionError> =>
+          const subscribeFrom = (
+            fromSeq: number,
+            live = false
+          ): Stream.Stream<SeqEvent, EventsTrimmed | SessionError> =>
             Stream.suspend(() => {
               let next = Math.max(0, Math.floor(fromSeq))
               let delivered = false
@@ -829,16 +894,16 @@ export const layer = (
                     Effect.sync(() => {
                       delivered = true
                       if (entry.seq >= next) next = entry.seq + 1
-                    }),
+                    })
                   ),
                   // The host ends the stream when the session ends (not when a consumer stops early).
-                  Stream.concat(markEnded().pipe(Effect.as(Stream.empty), Stream.unwrap)),
-                ),
+                  Stream.concat(markEnded().pipe(Effect.as(Stream.empty), Stream.unwrap))
+                )
               ).pipe(
                 // The session's own ending error.
                 Stream.tapError((e) =>
-                  e._tag === "AgentError" ? markEnded(e) : e._tag === "SessionClosed" ? markEnded() : Effect.void,
-                ),
+                  e._tag === "AgentError" ? markEnded(e) : e._tag === "SessionClosed" ? markEnded() : Effect.void
+                )
               )
             })
 
@@ -847,8 +912,8 @@ export const layer = (
             Effect.match({
               onFailure: (e) => Stream.fail(e),
               // Like a local session: subscribing after the end gets only the ending.
-              onSuccess: (i) => toEvents(subscribeFrom(i.lastSeq + 1, !i.ended)),
-            }),
+              onSuccess: (i) => toEvents(subscribeFrom(i.lastSeq + 1, !i.ended))
+            })
           )
 
           const session: DetachedSession = {
@@ -871,9 +936,9 @@ export const layer = (
                   ? Effect.fail(ended.error)
                   : Effect.void
                 : call((c) => c.End()).pipe(
-                    Effect.tap(markEnded()),
-                    Effect.tapError((e) => (e._tag === "AgentError" ? markEnded(e) : Effect.void)),
-                  ),
+                  Effect.tap(markEnded()),
+                  Effect.tapError((e) => (e._tag === "AgentError" ? markEnded(e) : Effect.void))
+                )
             ),
             subscribeFrom: (fromSeq) => subscribeFrom(fromSeq),
             lastSeq: Effect.map(info, (i) => i.lastSeq),
@@ -881,7 +946,7 @@ export const layer = (
             awaitTurn: (turnId) => call((c) => c.AwaitTurn({ turnId })),
             awaitMessage: (messageId) => call((c) => c.AwaitMessage({ messageId })),
             detach,
-            stop,
+            stop
           }
 
           yield* Effect.addFinalizer(() => (onClose === "stop" && !detached ? Effect.ignore(stop) : detach))
@@ -891,10 +956,10 @@ export const layer = (
                 requests: (registration) => follow((client) => client.HookRequests(registration)),
                 respond: (hookId, answer) => call((c) => c.HookResponse({ hookId, ...answer })).pipe(Effect.ignore),
                 scope: sessionScope,
-                agentError,
+                agentError
               },
               answering.hooks,
-              Duration.fromInputUnsafe(answering.timeout),
+              Duration.fromInputUnsafe(answering.timeout)
             )
           }
           return session
@@ -905,10 +970,12 @@ export const layer = (
       const hookTimeout = options.hookTimeout ?? Duration.seconds(5)
       /** Hooks are only forwarded where the provider runs them (`capabilities.hooks`). */
       const refuseHooks = (hooks: Hooks | undefined) =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const names = hookNames(hooks)
           if (names.length === 0 || (yield* local.capabilities).hooks) return undefined
-          return yield* agentError(`${provider} does not support RunOptions.hooks (${Arr.join(names, ", ")}): capabilities.hooks is false`)
+          return yield* agentError(
+            `${provider} does not support RunOptions.hooks (${Arr.join(names, ", ")}): capabilities.hooks is false`
+          )
         })
 
       /** A session opened without hooks never calls them, so answering them would silently do nothing. */
@@ -919,21 +986,23 @@ export const layer = (
             if (hooks) return Effect.void
             const reason = "this session runs no hooks: a policy stopped them when it opened (see the host's log)"
             return Effect.fail(agentError(reason, HooksNotRun.make({ message: reason })))
-          }),
+          })
         )
 
       const open = (
         run: RunOptions,
-        session: { readonly hookTimeout?: Duration.Input } = {},
+        session: { readonly hookTimeout?: Duration.Input } = {}
       ): Effect.Effect<DetachedSession, SessionNotFound | AgentError, Scope.Scope> =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           yield* Effect.annotateCurrentSpan({ provider, resume: run.resume !== undefined })
           yield* refuseHooks(run.hooks)
           // A fork leaves the session it copies alone, so that one may be running.
           if (run.resume !== undefined && run.fork !== true) {
             const existing = yield* manifestOf(run.resume)
             if (existing !== undefined && isLive(existing)) {
-              return yield* agentError(`session ${run.resume} is already running in host ${existing.pid}; attach to it instead`)
+              return yield* agentError(
+                `session ${run.resume} is already running in host ${existing.pid}; attach to it instead`
+              )
             }
           }
           const spec: HostSpec = {
@@ -951,15 +1020,17 @@ export const layer = (
             ...(provider === "antigravity" && { antigravityPricing: yield* AntigravityPricing }),
             dir,
             ...(options.maxEvents !== undefined && { maxEvents: options.maxEvents }),
-            ...(options.orphanTimeout !== undefined && { orphanTimeout: Duration.toMillis(Duration.fromInputUnsafe(options.orphanTimeout)) }),
-            ...(options.linger !== undefined && { linger: Duration.toMillis(Duration.fromInputUnsafe(options.linger)) }),
+            ...(options.orphanTimeout !== undefined &&
+              { orphanTimeout: Duration.toMillis(Duration.fromInputUnsafe(options.orphanTimeout)) }),
+            ...(options.linger !== undefined &&
+              { linger: Duration.toMillis(Duration.fromInputUnsafe(options.linger)) }),
             ...(options.persistEvents !== undefined && { persistEvents: options.persistEvents }),
             retainEvents: Duration.toMillis(retainEvents),
             ...(options.testDropBeforeReply !== undefined && { testDropBeforeReply: [...options.testDropBeforeReply] }),
-            ...(options.testInvokeHook === true && { testInvokeHook: true }),
+            ...(options.testInvokeHook === true && { testInvokeHook: true })
           }
           const encoded = yield* Schema.encodeEffect(Schema.fromJsonString(HostSpec))(spec).pipe(
-            Effect.mapError((e) => agentError(`invalid options: ${e.message}`, e)),
+            Effect.mapError((e) => agentError(`invalid options: ${e.message}`, e))
           )
           const wrap = yield* prepareWrap(run.cwd)
           const ready = yield* startHost(wrap(hostCommand), encoded)
@@ -967,25 +1038,31 @@ export const layer = (
           // It has run no turn, so the session is as it was: stop it before one does.
           if (run.fork === true && ready.sessionId === run.resume) {
             signal(ready.pid, "SIGTERM")
-            return yield* agentError(`fork: the session host resumed ${run.resume} instead of forking it; it is from a release before 0.10.0`)
+            return yield* agentError(
+              `fork: the session host resumed ${run.resume} instead of forking it; it is from a release before 0.10.0`
+            )
           }
-          const answering = run.hooks !== undefined ? { hooks: run.hooks, timeout: session.hookTimeout ?? hookTimeout } : undefined
+          const answering = run.hooks !== undefined
+            ? { hooks: run.hooks, timeout: session.hookTimeout ?? hookTimeout }
+            : undefined
           const opened = yield* connect(ready, onScopeClose, answering).pipe(
-            Effect.tapError(() => Effect.sync(() => signal(ready.pid, "SIGTERM"))),
+            Effect.tapError(() => Effect.sync(() => signal(ready.pid, "SIGTERM")))
           )
           if (run.outputSchema === undefined) return opened
           // A host from a release before 0.10.0 drops `outputSchema`, and its turns would succeed without `structured`.
           const info = yield* opened.info.pipe(Effect.mapError((e) => (isAgentError(e) ? e : agentError(e.message, e))))
           if (info.capabilities.structuredOutput === true) return opened
           signal(ready.pid, "SIGTERM")
-          return yield* agentError("outputSchema: the session host does not take one; it is from a release before 0.10.0")
+          return yield* agentError(
+            "outputSchema: the session host does not take one; it is from a release before 0.10.0"
+          )
         }).pipe(Effect.withSpan("DetachedAgent.open"))
 
       const attach = (
         sessionId: SessionId,
-        attachOptions: AttachOptions = {},
+        attachOptions: AttachOptions = {}
       ): Effect.Effect<DetachedSession, SessionNotFound | AgentError, Scope.Scope> =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           yield* Effect.annotateCurrentSpan({ provider, sessionId })
           yield* refuseHooks(attachOptions.hooks)
           yield* prune
@@ -995,62 +1072,71 @@ export const layer = (
             yield* removeFiles(sessionId)
             return yield* notFound(sessionId, `host ${manifest.pid} is gone`)
           }
-          const answering =
-            attachOptions.hooks !== undefined
-              ? { hooks: attachOptions.hooks, timeout: attachOptions.hookTimeout ?? hookTimeout }
-              : undefined
-          return yield* Effect.when(refuseIfNoHooks(manifest.socket), Effect.sync(() => hookNames(attachOptions.hooks).length > 0)).pipe(
+          const answering = attachOptions.hooks !== undefined
+            ? { hooks: attachOptions.hooks, timeout: attachOptions.hookTimeout ?? hookTimeout }
+            : undefined
+          return yield* Effect.when(
+            refuseIfNoHooks(manifest.socket),
+            Effect.sync(() => hookNames(attachOptions.hooks).length > 0)
+          ).pipe(
             Effect.andThen(connect(manifest, onScopeClose, answering)),
             Effect.catch((e): Effect.Effect<never, SessionNotFound | AgentError> => {
               if (isHooksNotRun(e.cause)) return Effect.fail(e)
               const missing = Effect.fail(notFound(sessionId, e.message))
               return isAlive(manifest.pid) ? missing : Effect.andThen(removeFiles(sessionId), missing)
-            }),
+            })
           )
         }).pipe(Effect.withSpan("DetachedAgent.attach"))
 
       const fromFile = (sessionId: SessionId, fromSeq: number): Stream.Stream<SeqEvent, AgentError> =>
         EventFile.read(eventsPath(dir, sessionId), fromSeq).pipe(
           // The session's own ending error as it was; a bad file as an AgentError.
-          Stream.mapError((e) => (isAgentError(e) ? e : agentError(e.message, e))),
+          Stream.mapError((e) => (isAgentError(e) ? e : agentError(e.message, e)))
         )
 
-      const events = (sessionId: SessionId, fromSeq = 0): Stream.Stream<SeqEvent, SessionNotFound | EventsTrimmed | SessionError> =>
+      const events = (
+        sessionId: SessionId,
+        fromSeq = 0
+      ): Stream.Stream<SeqEvent, SessionNotFound | EventsTrimmed | SessionError> =>
         Stream.unwrap(
-          Effect.gen(function* (): Effect.fn.Return<Stream.Stream<SeqEvent, SessionNotFound | EventsTrimmed | SessionError>> {
-          yield* prune
-          const file = eventsPath(dir, sessionId)
-          const manifest = yield* manifestOf(sessionId)
-          if (manifest === undefined || !isLive(manifest)) {
-            if (manifest !== undefined) yield* removeFiles(sessionId)
-            const there = yield* exists(file)
-            if (!there) return Stream.fail(notFound(sessionId, "no host and no events file"))
-            return fromFile(sessionId, fromSeq)
-          }
-          // Follow the live host; if it goes away mid-stream, finish from its file.
-          let next = Math.max(0, Math.floor(fromSeq))
-          const followed = Stream.unwrap(
-            connect(manifest, "detach").pipe(
-              Effect.map((session) => session.subscribeFrom(next)),
-              Effect.catchTag("AgentError", (e) => Effect.fail(ConnectionLost.make({ message: e.message, provider }))),
-            ),
-          ).pipe(
-            Stream.tap((entry) =>
-              Effect.sync(() => {
-                if (entry.seq >= next) next = entry.seq + 1
-              }),
-            ),
-            Stream.catchTag("ConnectionLost", (lost) =>
-              exists(file).pipe(
-                Effect.map((there): Stream.Stream<SeqEvent, AgentError | ConnectionLost> =>
-                  there ? fromFile(sessionId, next) : Stream.fail(lost),
+          Effect.gen(
+            function*(): Effect.fn.Return<Stream.Stream<SeqEvent, SessionNotFound | EventsTrimmed | SessionError>> {
+              yield* prune
+              const file = eventsPath(dir, sessionId)
+              const manifest = yield* manifestOf(sessionId)
+              if (manifest === undefined || !isLive(manifest)) {
+                if (manifest !== undefined) yield* removeFiles(sessionId)
+                const there = yield* exists(file)
+                if (!there) return Stream.fail(notFound(sessionId, "no host and no events file"))
+                return fromFile(sessionId, fromSeq)
+              }
+              // Follow the live host; if it goes away mid-stream, finish from its file.
+              let next = Math.max(0, Math.floor(fromSeq))
+              const followed = Stream.unwrap(
+                connect(manifest, "detach").pipe(
+                  Effect.map((session) => session.subscribeFrom(next)),
+                  Effect.catchTag(
+                    "AgentError",
+                    (e) => Effect.fail(ConnectionLost.make({ message: e.message, provider }))
+                  )
+                )
+              ).pipe(
+                Stream.tap((entry) =>
+                  Effect.sync(() => {
+                    if (entry.seq >= next) next = entry.seq + 1
+                  })
                 ),
-                Stream.unwrap,
-              ),
-            ),
+                Stream.catchTag("ConnectionLost", (lost) =>
+                  exists(file).pipe(
+                    Effect.map((there): Stream.Stream<SeqEvent, AgentError | ConnectionLost> =>
+                      there ? fromFile(sessionId, next) : Stream.fail(lost)
+                    ),
+                    Stream.unwrap
+                  ))
+              )
+              return followed
+            }
           )
-          return followed
-          }),
         )
 
       const agent = Agent.of({
@@ -1059,12 +1145,12 @@ export const layer = (
         capabilities: local.capabilities.pipe(Effect.map((c) => ({ ...c, reattach: true }))),
         open: (run) => open(run),
         status: local.status,
-        history: local.history,
+        history: local.history
       })
       const list = withFiles(listHosts(dir)).pipe(Effect.tap(prune))
       const hosts = AgentHosts.of({ open, attach, list, events })
       return Context.make(Agent, agent).pipe(Context.add(AgentHosts, hosts))
-    }),
+    })
   )
 
 /**

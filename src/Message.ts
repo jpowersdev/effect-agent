@@ -39,7 +39,7 @@ export const SteerOutcome = Schema.Union([
   /** Landed in the turn that was running when `steer` was called. */
   Schema.TaggedStruct("Landed", { messageId: MessageId, turnId: TurnId }),
   /** That turn ended first, so the message started a new one. */
-  Schema.TaggedStruct("StartedNewTurn", { messageId: MessageId, turnId: TurnId }),
+  Schema.TaggedStruct("StartedNewTurn", { messageId: MessageId, turnId: TurnId })
 ])
 
 /**

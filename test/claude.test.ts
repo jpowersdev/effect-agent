@@ -1,7 +1,13 @@
-import type { HookCallback, HookInput, SDKRateLimitInfo, SDKResultMessage, SessionMessage } from "@anthropic-ai/claude-agent-sdk"
+import type {
+  HookCallback,
+  HookInput,
+  SDKRateLimitInfo,
+  SDKResultMessage,
+  SessionMessage
+} from "@anthropic-ai/claude-agent-sdk"
+import { NodeServices } from "@effect/platform-node"
 import { describe, expect, it } from "@effect/vitest"
 import { DateTime, Effect, Option, Schema } from "effect"
-import { NodeServices } from "@effect/platform-node"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { ClaudeAgent, ClaudeReplay, ClaudeSdk } from "../src/claude/index.ts"
@@ -29,7 +35,7 @@ const result = (fields: Record<string, unknown> = {}): SDKResultMessage =>
     usage: { input_tokens: 3, cache_creation_input_tokens: 10, cache_read_input_tokens: 100, output_tokens: 7 },
     uuid: "r1",
     session_id: sessionId,
-    ...fields,
+    ...fields
   })
 
 const outcomeInput = (fields: Partial<ClaudeAgent.OutcomeInput> = {}): ClaudeAgent.OutcomeInput => ({
@@ -40,7 +46,7 @@ const outcomeInput = (fields: Partial<ClaudeAgent.OutcomeInput> = {}): ClaudeAge
   interruptRequested: false,
   processError: null,
   capUsd: null,
-  ...fields,
+  ...fields
 })
 
 describe("ClaudeAgent.buildEnv", () => {
@@ -57,13 +63,25 @@ describe("ClaudeAgent.buildEnv", () => {
     CODEX_THREAD_ID: "parent-thread",
     CODEX_SESSION_ID: "parent-session",
     CLAUDE_CODE_OAUTH_TOKEN: "keep-me",
-    ENABLE_CLAUDEAI_MCP_SERVERS: "true",
+    ENABLE_CLAUDEAI_MCP_SERVERS: "true"
   }
 
   it("removes nesting markers but keeps real configuration", () => {
     const env = ClaudeAgent.buildEnv(host)
     // A parent Codex session's markers too.
-    for (const k of ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_PID", "AI_AGENT", "CODEX_THREAD_ID", "CODEX_SESSION_ID"]) {
+    for (
+      const k of [
+        "CLAUDECODE",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_MESSAGING_SOCKET",
+        "CLAUDE_CODE_MESSAGING_TOKEN",
+        "CLAUDE_PID",
+        "AI_AGENT",
+        "CODEX_THREAD_ID",
+        "CODEX_SESSION_ID"
+      ]
+    ) {
       expect(env).not.toHaveProperty(k)
     }
     expect(env).toMatchObject({ PATH: "/bin", HOME: "/home/u", CLAUDE_CODE_OAUTH_TOKEN: "keep-me" })
@@ -87,11 +105,11 @@ describe("ClaudeAgent.buildOptions", () => {
         appendSystemPrompt: "Be brief.",
         disable: { askUser: true, subagents: true, tools: ["WebSearch"] },
         spendCapUsd: 0.5,
-        env: { FOO: "1" },
+        env: { FOO: "1" }
       },
       {},
       sessionId,
-      { PATH: "/bin", CLAUDECODE: "1" },
+      { PATH: "/bin", CLAUDECODE: "1" }
     )
     expect(options).toMatchObject({
       cwd: "/tmp/x",
@@ -105,7 +123,7 @@ describe("ClaudeAgent.buildOptions", () => {
       mcpServers: {},
       settings: { disableClaudeAiConnectors: true },
       maxBudgetUsd: 0.5,
-      env: { PATH: "/bin", FOO: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
+      env: { PATH: "/bin", FOO: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false" }
     })
     expect(options.disallowedTools).toEqual(["AskUserQuestion", "Agent", "Task", "Workflow", "WebSearch"])
     expect(options).not.toHaveProperty("resume")
@@ -119,9 +137,14 @@ describe("ClaudeAgent.buildOptions", () => {
       { cwd: "/tmp/x", resume: sessionId },
       { settingSources: [], pathToClaudeCodeExecutable: "/opt/claude", model: "m" },
       SessionId.make("other"),
-      {},
+      {}
     )
-    expect(options).toMatchObject({ resume: sessionId, settingSources: [], pathToClaudeCodeExecutable: "/opt/claude", model: "m" })
+    expect(options).toMatchObject({
+      resume: sessionId,
+      settingSources: [],
+      pathToClaudeCodeExecutable: "/opt/claude",
+      model: "m"
+    })
     expect(options).not.toHaveProperty("sessionId")
     expect(options).not.toHaveProperty("disallowedTools")
     expect(options.systemPrompt).toEqual({ type: "preset", preset: "claude_code" })
@@ -132,40 +155,72 @@ describe("ClaudeAgent.buildOptions", () => {
     const options = ClaudeAgent.buildOptions({ cwd: "/tmp/x", resume: sessionId, fork: true }, {}, fork, {})
     expect(options).toMatchObject({ resume: sessionId, forkSession: true, sessionId: fork })
     // `fork: false` is a plain resume, and without `resume` there is nothing to fork.
-    expect(ClaudeAgent.buildOptions({ cwd: "/tmp/x", resume: sessionId, fork: false }, {}, fork, {})).not.toHaveProperty("forkSession")
+    expect(ClaudeAgent.buildOptions({ cwd: "/tmp/x", resume: sessionId, fork: false }, {}, fork, {})).not
+      .toHaveProperty("forkSession")
     expect(ClaudeAgent.buildOptions({ cwd: "/tmp/x", fork: true }, {}, fork, {})).not.toHaveProperty("forkSession")
   })
 
   it("outputSchema is the session's outputFormat", () => {
-    const outputSchema = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false }
-    expect(ClaudeAgent.buildOptions({ cwd: "/x", outputSchema }, {}, sessionId, {}).outputFormat).toEqual({ type: "json_schema", schema: outputSchema })
+    const outputSchema = {
+      type: "object",
+      properties: { ok: { type: "boolean" } },
+      required: ["ok"],
+      additionalProperties: false
+    }
+    expect(ClaudeAgent.buildOptions({ cwd: "/x", outputSchema }, {}, sessionId, {}).outputFormat).toEqual({
+      type: "json_schema",
+      schema: outputSchema
+    })
     expect(ClaudeAgent.buildOptions({ cwd: "/x" }, {}, sessionId, {})).not.toHaveProperty("outputFormat")
   })
 
   it("asks for partial messages only when the session streams", () => {
-    expect(ClaudeAgent.buildOptions({ cwd: "/x", stream: { text: true } }, {}, sessionId, {})).toMatchObject({ includePartialMessages: true })
-    expect(ClaudeAgent.buildOptions({ cwd: "/x", stream: { thinking: true } }, {}, sessionId, {})).toMatchObject({ includePartialMessages: true })
-    expect(ClaudeAgent.buildOptions({ cwd: "/x", stream: { text: false } }, {}, sessionId, {})).not.toHaveProperty("includePartialMessages")
-    expect(ClaudeAgent.buildOptions({ cwd: "/x", stream: {} }, {}, sessionId, {})).not.toHaveProperty("includePartialMessages")
+    expect(ClaudeAgent.buildOptions({ cwd: "/x", stream: { text: true } }, {}, sessionId, {})).toMatchObject({
+      includePartialMessages: true
+    })
+    expect(ClaudeAgent.buildOptions({ cwd: "/x", stream: { thinking: true } }, {}, sessionId, {})).toMatchObject({
+      includePartialMessages: true
+    })
+    expect(ClaudeAgent.buildOptions({ cwd: "/x", stream: { text: false } }, {}, sessionId, {})).not.toHaveProperty(
+      "includePartialMessages"
+    )
+    expect(ClaudeAgent.buildOptions({ cwd: "/x", stream: {} }, {}, sessionId, {})).not.toHaveProperty(
+      "includePartialMessages"
+    )
     expect(ClaudeAgent.buildOptions({ cwd: "/x" }, {}, sessionId, {})).not.toHaveProperty("includePartialMessages")
   })
 
   it("dontAsk replaces bypassed permissions, with the layer's allowedTools", () => {
-    const options = ClaudeAgent.buildOptions({ cwd: "/x" }, { permissionMode: "dontAsk", allowedTools: ["Read", "Bash(git log:*)"] }, sessionId, {})
+    const options = ClaudeAgent.buildOptions(
+      { cwd: "/x" },
+      { permissionMode: "dontAsk", allowedTools: ["Read", "Bash(git log:*)"] },
+      sessionId,
+      {}
+    )
     expect(options).toMatchObject({ permissionMode: "dontAsk", allowedTools: ["Read", "Bash(git log:*)"] })
     expect(options).not.toHaveProperty("allowDangerouslySkipPermissions")
   })
 
   it("settings passes no permission mode, so the settings files decide", () => {
-    const options = ClaudeAgent.buildOptions({ cwd: "/x" }, { permissionMode: "settings", allowedTools: ["Read"] }, sessionId, {})
+    const options = ClaudeAgent.buildOptions(
+      { cwd: "/x" },
+      { permissionMode: "settings", allowedTools: ["Read"] },
+      sessionId,
+      {}
+    )
     expect(options).not.toHaveProperty("permissionMode")
     expect(options).not.toHaveProperty("allowDangerouslySkipPermissions")
     expect(options.allowedTools).toEqual(["Read"])
   })
 
   it("passes mcpServers as the SDK's, isolated without mcp and beside the machine's with it", () => {
-    const mcpServers = { task: { type: "http" as const, url: "http://127.0.0.1:1/mcp", headers: { Authorization: "Bearer t" } } }
-    expect(ClaudeAgent.buildOptions({ cwd: "/x", mcpServers }, {}, sessionId, {})).toMatchObject({ strictMcpConfig: true, mcpServers })
+    const mcpServers = {
+      task: { type: "http" as const, url: "http://127.0.0.1:1/mcp", headers: { Authorization: "Bearer t" } }
+    }
+    expect(ClaudeAgent.buildOptions({ cwd: "/x", mcpServers }, {}, sessionId, {})).toMatchObject({
+      strictMcpConfig: true,
+      mcpServers
+    })
     const withMcp = ClaudeAgent.buildOptions({ cwd: "/x", mcpServers, mcp: { allow: [] } }, {}, sessionId, {})
     expect(withMcp.mcpServers).toEqual(mcpServers)
     expect(withMcp).not.toHaveProperty("strictMcpConfig")
@@ -188,15 +243,17 @@ describe("transcript location", () => {
   })
 
   it.effect("joins config dir, project dir and session id", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const transcriptPath = yield* ClaudeSdk.transcriptPath("/nonexistent/a.b", "s1", "/cfg")
       expect(transcriptPath).toBe("/cfg/projects/-nonexistent-a-b/s1.jsonl")
-      const location = yield* ClaudeAgent.location({ cwd: "/nonexistent/p", env: { CLAUDE_CONFIG_DIR: "/c2" } }, sessionId)
-      expect(location).toBe(
-        `/c2/projects/-nonexistent-p/${sessionId}.jsonl`,
+      const location = yield* ClaudeAgent.location(
+        { cwd: "/nonexistent/p", env: { CLAUDE_CONFIG_DIR: "/c2" } },
+        sessionId
       )
-    }).pipe(Effect.provide(NodeServices.layer)),
-  )
+      expect(location).toBe(
+        `/c2/projects/-nonexistent-p/${sessionId}.jsonl`
+      )
+    }).pipe(Effect.provide(NodeServices.layer)))
 })
 
 describe("frame mapping", () => {
@@ -212,8 +269,10 @@ describe("frame mapping", () => {
 
   it("flattens tool_result content", () => {
     expect(ClaudeAgent.flattenToolContent("plain")).toBe("plain")
-    expect(ClaudeAgent.flattenToolContent([{ type: "text", text: "a" }, { type: "image" }, { type: "text", text: "b" }])).toBe(
-      "a\n[image]\nb",
+    expect(
+      ClaudeAgent.flattenToolContent([{ type: "text", text: "a" }, { type: "image" }, { type: "text", text: "b" }])
+    ).toBe(
+      "a\n[image]\nb"
     )
   })
 
@@ -224,28 +283,40 @@ describe("frame mapping", () => {
         content: [
           { type: "thinking", thinking: "…" },
           { type: "text", text: "hi" },
-          { type: "tool_use", id: "c1", name: "Bash", input: { command: "echo 1" } },
-        ],
+          { type: "tool_use", id: "c1", name: "Bash", input: { command: "echo 1" } }
+        ]
       },
-      parent_tool_use_id: null,
+      parent_tool_use_id: null
     })
     expect(ClaudeAgent.frameEvents(assistant, turnId).map((e) => e._tag)).toEqual(["Text", "ToolCall"])
     const user = frameOf({
       type: "user",
       message: { role: "user", content: [{ type: "tool_result", tool_use_id: "c1", content: "1\n", is_error: false }] },
-      parent_tool_use_id: null,
+      parent_tool_use_id: null
     })
     expect(ClaudeAgent.frameEvents(user, turnId)).toMatchObject([
-      { _tag: "ToolResult", callId: "c1", isError: false, output: "1\n", turnId },
+      { _tag: "ToolResult", callId: "c1", isError: false, output: "1\n", turnId }
     ])
   })
 
   it("maps api_retry, compact_boundary and unknown frames", () => {
-    const retry = { type: "system", subtype: "api_retry", attempt: 2, max_retries: 10, retry_delay_ms: 500, error_status: 529, error: "overloaded" }
+    const retry = {
+      type: "system",
+      subtype: "api_retry",
+      attempt: 2,
+      max_retries: 10,
+      retry_delay_ms: 500,
+      error_status: 529,
+      error: "overloaded"
+    }
     expect(ClaudeAgent.frameEvents(frameOf(retry), turnId)).toMatchObject([
-      { _tag: "Retrying", attempt: 2, maxAttempts: 10, delayMs: 500, message: "overloaded (529)" },
+      { _tag: "Retrying", attempt: 2, maxAttempts: 10, delayMs: 500, message: "overloaded (529)" }
     ])
-    const compact = { type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "auto", pre_tokens: 1 } }
+    const compact = {
+      type: "system",
+      subtype: "compact_boundary",
+      compact_metadata: { trigger: "auto", pre_tokens: 1 }
+    }
     expect(ClaudeAgent.frameEvents(frameOf(compact), turnId)).toMatchObject([{ _tag: "Compacted", trigger: "auto" }])
     expect(ClaudeAgent.frameEvents(frameOf({ type: "mystery" }), null)).toMatchObject([{ _tag: "Other" }])
   })
@@ -258,18 +329,18 @@ describe("frame mapping", () => {
       unifiedWindows: {
         five_hour: { utilization: 0.33, resetsAt: 1793319600, status: "allowed" },
         seven_day: { utilization: 0.19, resetsAt: 1793844000, status: "allowed" },
-        seven_day_opus: { utilization: 0.5 },
-      },
+        seven_day_opus: { utilization: 0.5 }
+      }
     })
     const windows = ClaudeAgent.limitWindows(info)
     expect(windows.map((w) => [w.window, w.label, w.usedPercent])).toEqual([
       ["five_hour", "five_hour", 33],
       ["weekly", "seven_day", 19],
-      ["other", "seven_day_opus", 50],
+      ["other", "seven_day_opus", 50]
     ])
     expect(DateTime.toEpochMillis(windows[0].resetsAt!)).toBe(1793319600_000)
     expect(ClaudeAgent.limitWindows({ status: "allowed", rateLimitType: "seven_day", resetsAt: 10 })).toMatchObject([
-      { window: "weekly", label: "seven_day", usedPercent: null },
+      { window: "weekly", label: "seven_day", usedPercent: null }
     ])
   })
 
@@ -290,8 +361,13 @@ describe("ClaudeAgent.classifyOutcome", () => {
     const o = ClaudeAgent.classifyOutcome(
       outcomeInput({
         capUsd: 0.0001,
-        result: result({ subtype: "error_max_budget_usd", errors: ["Reached maximum budget ($0.0001)"], total_cost_usd: 0.00012, terminal_reason: "budget_exhausted" }),
-      }),
+        result: result({
+          subtype: "error_max_budget_usd",
+          errors: ["Reached maximum budget ($0.0001)"],
+          total_cost_usd: 0.00012,
+          terminal_reason: "budget_exhausted"
+        })
+      })
     )
     expect(o).toMatchObject({ _tag: "SpendCapReached", capUsd: 0.0001, spentUsd: 0.00012, estimated: false })
   })
@@ -301,8 +377,14 @@ describe("ClaudeAgent.classifyOutcome", () => {
       outcomeInput({
         result: result({ is_error: true, result: "You've hit your session limit" }),
         assistantError: "rate_limit",
-        rateLimit: { status: "rejected", resetsAt: 1792993200, rateLimitType: "five_hour", overageStatus: "rejected", overageDisabledReason: "out_of_credits" },
-      }),
+        rateLimit: {
+          status: "rejected",
+          resetsAt: 1792993200,
+          rateLimitType: "five_hour",
+          overageStatus: "rejected",
+          overageDisabledReason: "out_of_credits"
+        }
+      })
     )
     expect(o._tag).toBe("UsageLimited")
     if (o._tag !== "UsageLimited") return
@@ -316,50 +398,88 @@ describe("ClaudeAgent.classifyOutcome", () => {
     const o = ClaudeAgent.classifyOutcome(
       outcomeInput({
         result: result({ is_error: true }),
-        rateLimit: { status: "rejected", rateLimitType: "seven_day" },
-      }),
+        rateLimit: { status: "rejected", rateLimitType: "seven_day" }
+      })
     )
     expect(o).toMatchObject({ _tag: "UsageLimited", window: "weekly", resetsAt: null, overageAvailable: null })
   })
 
   it("auth, context, throttling and other failures", () => {
     const failed = result({ subtype: "error_during_execution", is_error: true, errors: ["boom"] })
-    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: result({ is_error: true }), assistantError: "authentication_failed" }))._tag).toBe("AuthFailed")
-    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: result({ ...failed, terminal_reason: "prompt_too_long" }) }))._tag).toBe("ContextExhausted")
-    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: result({ is_error: true }), assistantError: "overloaded" }))).toMatchObject({ _tag: "Throttled", retriesLeft: 0 })
-    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: result({ is_error: true }), assistantError: "rate_limit" }))._tag).toBe("Throttled")
-    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: result({ ...failed, terminal_reason: "max_turns" }) }))).toMatchObject({ _tag: "AgentFailed", kind: "max_turns", message: "boom" })
-    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: failed }))).toMatchObject({ _tag: "AgentFailed", kind: "error_during_execution" })
+    expect(
+      ClaudeAgent.classifyOutcome(
+        outcomeInput({ result: result({ is_error: true }), assistantError: "authentication_failed" })
+      )._tag
+    ).toBe("AuthFailed")
+    expect(
+      ClaudeAgent.classifyOutcome(outcomeInput({ result: result({ ...failed, terminal_reason: "prompt_too_long" }) }))
+        ._tag
+    ).toBe("ContextExhausted")
+    expect(
+      ClaudeAgent.classifyOutcome(outcomeInput({ result: result({ is_error: true }), assistantError: "overloaded" }))
+    ).toMatchObject({ _tag: "Throttled", retriesLeft: 0 })
+    expect(
+      ClaudeAgent.classifyOutcome(outcomeInput({ result: result({ is_error: true }), assistantError: "rate_limit" }))
+        ._tag
+    ).toBe("Throttled")
+    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: result({ ...failed, terminal_reason: "max_turns" }) })))
+      .toMatchObject({ _tag: "AgentFailed", kind: "max_turns", message: "boom" })
+    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: failed }))).toMatchObject({
+      _tag: "AgentFailed",
+      kind: "error_during_execution"
+    })
   })
 
   it("a session with outputSchema: the result's structured_output, or StructuredOutputFailed", () => {
-    const answered = result({ result: '{"ok":true}', structured_output: { ok: true } })
+    const answered = result({ result: "{\"ok\":true}", structured_output: { ok: true } })
     expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: answered, structured: true }))).toEqual({
       _tag: "Succeeded",
       turnId,
-      finalText: '{"ok":true}',
-      structured: { ok: true },
+      finalText: "{\"ok\":true}",
+      structured: { ok: true }
     })
     // Any JSON value is an answer, null too.
-    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: result({ structured_output: null }), structured: true }))).toMatchObject({ _tag: "Succeeded", structured: null })
+    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: result({ structured_output: null }), structured: true })))
+      .toMatchObject({ _tag: "Succeeded", structured: null })
     // The model said something else and Claude Code let the turn end.
     expect(ClaudeAgent.classifyOutcome(outcomeInput({ structured: true }))._tag).toBe("StructuredOutputFailed")
     // Claude Code gave up asking.
-    const gaveUp = result({ subtype: "error_max_structured_output_retries", is_error: true, errors: ["no valid output"], terminal_reason: "structured_output_retry_exhausted" })
+    const gaveUp = result({
+      subtype: "error_max_structured_output_retries",
+      is_error: true,
+      errors: ["no valid output"],
+      terminal_reason: "structured_output_retry_exhausted"
+    })
     expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: gaveUp, structured: true }))).toMatchObject({
       _tag: "StructuredOutputFailed",
-      message: expect.stringContaining("no valid output"),
+      message: expect.stringContaining("no valid output")
     })
     // Still the turn's own story when it was interrupted or ran out of budget.
-    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: gaveUp, structured: true, interruptRequested: true }))._tag).toBe("Interrupted")
+    expect(
+      ClaudeAgent.classifyOutcome(outcomeInput({ result: gaveUp, structured: true, interruptRequested: true }))._tag
+    ).toBe("Interrupted")
     // A session without one never reports structured, whatever the result carries.
-    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: answered }))).toEqual({ _tag: "Succeeded", turnId, finalText: '{"ok":true}' })
+    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: answered }))).toEqual({
+      _tag: "Succeeded",
+      turnId,
+      finalText: "{\"ok\":true}"
+    })
   })
 
   it("interrupt is classified by our request, not the error text", () => {
-    const aborted = result({ subtype: "error_during_execution", is_error: true, terminal_reason: "aborted_streaming", errors: ["[ede_diagnostic] …"] })
-    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: aborted, interruptRequested: true }))._tag).toBe("Interrupted")
-    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: aborted }))).toMatchObject({ _tag: "AgentFailed", kind: "aborted_streaming" })
+    const aborted = result({
+      subtype: "error_during_execution",
+      is_error: true,
+      terminal_reason: "aborted_streaming",
+      errors: ["[ede_diagnostic] …"]
+    })
+    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: aborted, interruptRequested: true }))._tag).toBe(
+      "Interrupted"
+    )
+    expect(ClaudeAgent.classifyOutcome(outcomeInput({ result: aborted }))).toMatchObject({
+      _tag: "AgentFailed",
+      kind: "aborted_streaming"
+    })
     // Interrupt arrived after the turn finished: still a success.
     expect(ClaudeAgent.classifyOutcome(outcomeInput({ interruptRequested: true }))._tag).toBe("Succeeded")
   })
@@ -367,17 +487,31 @@ describe("ClaudeAgent.classifyOutcome", () => {
   it("process death", () => {
     expect(
       ClaudeAgent.classifyOutcome(
-        outcomeInput({ result: null, processError: { message: "Claude Code process terminated by signal SIGKILL", signal: "SIGKILL", exitCode: null } }),
-      ),
+        outcomeInput({
+          result: null,
+          processError: {
+            message: "Claude Code process terminated by signal SIGKILL",
+            signal: "SIGKILL",
+            exitCode: null
+          }
+        })
+      )
     ).toMatchObject({ _tag: "ProcessKilled", signal: "SIGKILL", exitCode: null })
   })
 
   it("per-turn usage includes cache tokens in input", () => {
-    expect(ClaudeAgent.turnUsage(result())).toEqual({ inputTokens: 113, cachedInputTokens: 100, outputTokens: 7, reasoningTokens: null })
+    expect(ClaudeAgent.turnUsage(result())).toEqual({
+      inputTokens: 113,
+      cachedInputTokens: 100,
+      outputTokens: 7,
+      reasoningTokens: null
+    })
   })
 
   it("recognizes the CLI's missing-session text", () => {
-    expect(ClaudeAgent.sessionNotFound(`No conversation found with session ID: ${sessionId}`, sessionId)?._tag).toBe("SessionNotFound")
+    expect(ClaudeAgent.sessionNotFound(`No conversation found with session ID: ${sessionId}`, sessionId)?._tag).toBe(
+      "SessionNotFound"
+    )
     expect(ClaudeAgent.sessionNotFound("something else", sessionId)).toBeUndefined()
   })
 })
@@ -387,7 +521,9 @@ const tagsOf = (events: ReadonlyArray<AgentEvent>) => events.filter((e) => e._ta
 
 /** The deltas among `events`: tag, key, text and turn. */
 const deltas = (events: ReadonlyArray<AgentEvent>) =>
-  events.flatMap((e) => (e._tag === "TextDelta" || e._tag === "ThinkingDelta" ? [[e._tag, e.key, e.text, e.turnId]] : []))
+  events.flatMap((
+    e
+  ) => (e._tag === "TextDelta" || e._tag === "ThinkingDelta" ? [[e._tag, e.key, e.text, e.turnId]] : []))
 
 // The CLI sends a message one block to a frame, and each frame's content starts at 0.
 const whole = (id: string, block: unknown, parent: string | null = null) =>
@@ -397,7 +533,13 @@ const texts = (events: ReadonlyArray<AgentEvent>) => events.flatMap((e) => (e._t
 
 describe("ClaudeAgent.step", () => {
   const ctx = (nowMs = 0): ClaudeAgent.StepContext => ({ sessionId, resumed: false, capUsd: null, nowMs })
-  const init = frameOf({ type: "system", subtype: "init", claude_code_version: "2.1.312", model: "m", session_id: sessionId })
+  const init = frameOf({
+    type: "system",
+    subtype: "init",
+    claude_code_version: "2.1.312",
+    model: "m",
+    session_id: sessionId
+  })
   const run = (frames: ReadonlyArray<ClaudeSdk.Frame>, nowMs: (i: number) => number = () => 0) => {
     let state = ClaudeAgent.initialState
     const events: Array<AgentEvent> = []
@@ -420,16 +562,27 @@ describe("ClaudeAgent.step", () => {
       result({ user_message_uuids: ["u1", "u2"] }),
       lifecycle("u1", "completed"),
       lifecycle("u3", "started"),
-      init,
+      init
     ])
-    expect(tagsOf(events)).toEqual(["SessionStarted", "TurnStarted", "MessageLanded", "MessageLanded", "TurnEnded", "TurnStarted", "MessageLanded"])
-    expect(events.filter((e) => e._tag === "TurnStarted").map((e) => e._tag === "TurnStarted" && e.turnId)).toEqual(["u1", "u3"])
+    expect(tagsOf(events)).toEqual([
+      "SessionStarted",
+      "TurnStarted",
+      "MessageLanded",
+      "MessageLanded",
+      "TurnEnded",
+      "TurnStarted",
+      "MessageLanded"
+    ])
+    expect(events.filter((e) => e._tag === "TurnStarted").map((e) => e._tag === "TurnStarted" && e.turnId)).toEqual([
+      "u1",
+      "u3"
+    ])
     expect(events.find((e) => e._tag === "MessageLanded" && e.messageId === "u2")).toMatchObject({ turnId: "u1" })
     expect(events.find((e) => e._tag === "TurnEnded")).toMatchObject({
       turnId: "u1",
       outcome: { _tag: "Succeeded" },
       cost: { usd: 0.01, source: "reported" },
-      usage: { inputTokens: 113 },
+      usage: { inputTokens: 113 }
     })
     expect(state.turn?.turnId).toBe("u3")
   })
@@ -440,7 +593,10 @@ describe("ClaudeAgent.step", () => {
   })
 
   it("reports dropped messages", () => {
-    expect(run([init, lifecycle("u1", "cancelled"), lifecycle("u2", "refused")]).dropped).toEqual(["u1:cancelled", "u2:refused"])
+    expect(run([init, lifecycle("u1", "cancelled"), lifecycle("u2", "refused")]).dropped).toEqual([
+      "u1:cancelled",
+      "u2:refused"
+    ])
   })
 
   it("doesn't report an interrupted turn's own message as dropped", () => {
@@ -450,18 +606,26 @@ describe("ClaudeAgent.step", () => {
       lifecycle("u1", "started"),
       result({ subtype: "error_during_execution", terminal_reason: "aborted_tools", user_message_uuids: ["u1"] }),
       lifecycle("u1", "cancelled"),
-      lifecycle("u2", "cancelled"),
+      lifecycle("u2", "cancelled")
     ])
     expect(dropped).toEqual(["u2:cancelled"])
     expect(events.filter((e) => e._tag === "MessageDropped")).toMatchObject([{ messageId: "u2", reason: "cancelled" }])
   })
 
-  const partial = (event: unknown, parent: string | null = null) => frameOf({ type: "stream_event", event, parent_tool_use_id: parent, uuid: "u-stream" })
-  const start = (id: string, parent: string | null = null) => partial({ type: "message_start", message: { id } }, parent)
-  const delta = (index: number, d: unknown, parent: string | null = null) => partial({ type: "content_block_delta", index, delta: d }, parent)
-  const text = (index: number, t: string, parent: string | null = null) => delta(index, { type: "text_delta", text: t }, parent)
+  const partial = (event: unknown, parent: string | null = null) =>
+    frameOf({ type: "stream_event", event, parent_tool_use_id: parent, uuid: "u-stream" })
+  const start = (id: string, parent: string | null = null) =>
+    partial({ type: "message_start", message: { id } }, parent)
+  const delta = (index: number, d: unknown, parent: string | null = null) =>
+    partial({ type: "content_block_delta", index, delta: d }, parent)
+  const text = (index: number, t: string, parent: string | null = null) =>
+    delta(index, { type: "text_delta", text: t }, parent)
   const thinking = (index: number, t: string) => delta(index, { type: "thinking_delta", thinking: t })
-  const streaming = (stream: ClaudeAgent.StepContext["stream"], frames: ReadonlyArray<ClaudeSdk.Frame>, nowMs: (i: number) => number = (i) => i * 5000) => {
+  const streaming = (
+    stream: ClaudeAgent.StepContext["stream"],
+    frames: ReadonlyArray<ClaudeSdk.Frame>,
+    nowMs: (i: number) => number = (i) => i * 5000
+  ) => {
     let state = ClaudeAgent.initialState
     const events: Array<AgentEvent> = []
     frames.forEach((frame, i) => {
@@ -472,10 +636,21 @@ describe("ClaudeAgent.step", () => {
     return events
   }
 
-  const startBlock = (index: number, content_block: unknown) => partial({ type: "content_block_start", index, content_block })
+  const startBlock = (index: number, content_block: unknown) =>
+    partial({ type: "content_block_start", index, content_block })
 
   describe("stream_event frames", () => {
-    const frames = [init, lifecycle("u1", "started"), start("msg_1"), thinking(0, "Hm. "), thinking(0, "Yes."), text(1, "Hel"), text(1, "lo"), start("msg_2"), text(0, "!")]
+    const frames = [
+      init,
+      lifecycle("u1", "started"),
+      start("msg_1"),
+      thinking(0, "Hm. "),
+      thinking(0, "Yes."),
+      text(1, "Hel"),
+      text(1, "lo"),
+      start("msg_2"),
+      text(0, "!")
+    ]
 
     it("a Text has the key of the deltas that wrote it, with or without streaming", () => {
       const told = [
@@ -491,19 +666,19 @@ describe("ClaudeAgent.step", () => {
         whole("msg_1", { type: "text", text: "Hello" }),
         start("msg_2"),
         text(0, "!"),
-        whole("msg_2", { type: "text", text: "!" }),
+        whole("msg_2", { type: "text", text: "!" })
       ]
       const keys = [
         ["msg_s:0", "sub"],
         ["msg_1:1", "Hello"],
-        ["msg_2:0", "!"],
+        ["msg_2:0", "!"]
       ]
       const streamed = streaming({ text: true }, told)
       expect(texts(streamed)).toEqual(keys)
       expect(deltas(streamed).map(([, key, piece]) => [key, piece])).toEqual([
         ["msg_1:1", "Hello"],
         ["msg_s:0", "sub"],
-        ["msg_2:0", "!"],
+        ["msg_2:0", "!"]
       ])
       expect(texts(streaming(undefined, told))).toEqual(keys)
     })
@@ -514,13 +689,20 @@ describe("ClaudeAgent.step", () => {
         ["ThinkingDelta", "msg_1:0", "Yes.", "u1"],
         ["TextDelta", "msg_1:1", "Hel", "u1"],
         ["TextDelta", "msg_1:1", "lo", "u1"],
-        ["TextDelta", "msg_2:0", "!", "u1"],
+        ["TextDelta", "msg_2:0", "!", "u1"]
       ])
     })
 
     it("each kind is its own switch, and what isn't asked for is a heartbeat", () => {
-      expect(deltas(streaming({ text: true }, frames)).map(([tag]) => tag)).toEqual(["TextDelta", "TextDelta", "TextDelta"])
-      expect(deltas(streaming({ thinking: true }, frames)).map(([tag]) => tag)).toEqual(["ThinkingDelta", "ThinkingDelta"])
+      expect(deltas(streaming({ text: true }, frames)).map(([tag]) => tag)).toEqual([
+        "TextDelta",
+        "TextDelta",
+        "TextDelta"
+      ])
+      expect(deltas(streaming({ thinking: true }, frames)).map(([tag]) => tag)).toEqual([
+        "ThinkingDelta",
+        "ThinkingDelta"
+      ])
       const none = streaming(undefined, frames)
       expect(deltas(none)).toEqual([])
       // Five seconds apart, so none is throttled away: a model that streams is not idle.
@@ -529,15 +711,38 @@ describe("ClaudeAgent.step", () => {
     })
 
     it("deltas are never throttled, and the frames between them are heartbeats at most once a second", () => {
-      const events = streaming({ text: true }, [init, lifecycle("u1", "started"), start("msg_1"), text(0, "a"), text(0, "b"), partial({ type: "content_block_stop", index: 0 }), partial({ type: "message_stop" })], () => 0)
-      expect(tagsOf(events)).toEqual(["SessionStarted", "TurnStarted", "MessageLanded", "Heartbeat", "TextDelta", "TextDelta"])
+      const events = streaming({ text: true }, [
+        init,
+        lifecycle("u1", "started"),
+        start("msg_1"),
+        text(0, "a"),
+        text(0, "b"),
+        partial({ type: "content_block_stop", index: 0 }),
+        partial({ type: "message_stop" })
+      ], () => 0)
+      expect(tagsOf(events)).toEqual([
+        "SessionStarted",
+        "TurnStarted",
+        "MessageLanded",
+        "Heartbeat",
+        "TextDelta",
+        "TextDelta"
+      ])
     })
 
     it("a subagent's stream has its own message, and other deltas (a tool's input) are not text", () => {
-      const events = streaming({ text: true }, [init, lifecycle("u1", "started"), start("msg_1"), start("msg_sub", "toolu_1"), text(0, "main"), text(0, "sub", "toolu_1"), delta(1, { type: "input_json_delta", partial_json: "{" })])
+      const events = streaming({ text: true }, [
+        init,
+        lifecycle("u1", "started"),
+        start("msg_1"),
+        start("msg_sub", "toolu_1"),
+        text(0, "main"),
+        text(0, "sub", "toolu_1"),
+        delta(1, { type: "input_json_delta", partial_json: "{" })
+      ])
       expect(deltas(events).map(([, key, t]) => [key, t])).toEqual([
         ["msg_1:0", "main"],
-        ["msg_sub:0", "sub"],
+        ["msg_sub:0", "sub"]
       ])
     })
 
@@ -551,18 +756,23 @@ describe("ClaudeAgent.step", () => {
         startBlock(1, { type: "text", text: "" }),
         text(1, "Hi"),
         startBlock(2, { type: "text", text: "A" }),
-        startBlock(3, { type: "tool_use", id: "toolu_1", name: "Bash", input: {} }),
+        startBlock(3, { type: "tool_use", id: "toolu_1", name: "Bash", input: {} })
       ])
       expect(deltas(events).map(([tag, key, t]) => [tag, key, t])).toEqual([
         ["ThinkingDelta", "msg_1:0", "So"],
         ["ThinkingDelta", "msg_1:0", "..."],
         ["TextDelta", "msg_1:1", "Hi"],
-        ["TextDelta", "msg_1:2", "A"],
+        ["TextDelta", "msg_1:2", "A"]
       ])
     })
 
     it("a delta with no message_start before it is keyed by its own frame", () => {
-      expect(deltas(streaming({ text: true }, [init, lifecycle("u1", "started"), text(0, "x")]))).toEqual([["TextDelta", "u-stream:0", "x", "u1"]])
+      expect(deltas(streaming({ text: true }, [init, lifecycle("u1", "started"), text(0, "x")]))).toEqual([[
+        "TextDelta",
+        "u-stream:0",
+        "x",
+        "u1"
+      ]])
     })
   })
 
@@ -576,38 +786,62 @@ describe("ClaudeAgent.step", () => {
   it("marks interrupts on the running turn", () => {
     const { state } = run([init, lifecycle("u1", "started")])
     const marked = ClaudeAgent.markInterrupt(state)
-    const ended = ClaudeAgent.step(ctx(), marked, result({ subtype: "error_during_execution", is_error: true, terminal_reason: "aborted_streaming" }))
+    const ended = ClaudeAgent.step(
+      ctx(),
+      marked,
+      result({ subtype: "error_during_execution", is_error: true, terminal_reason: "aborted_streaming" })
+    )
     expect(ended.events).toMatchObject([{ _tag: "TurnEnded", outcome: { _tag: "Interrupted" } }])
   })
 
   it("ends a running turn ProcessKilled when the process exits", () => {
     const { state } = run([init, lifecycle("u1", "started")])
     const exit = ClaudeAgent.stepExit(ctx(), state, { message: "killed", signal: "SIGKILL", exitCode: null })
-    expect(exit.events).toMatchObject([{ _tag: "TurnEnded", turnId: "u1", outcome: { _tag: "ProcessKilled", signal: "SIGKILL" }, usage: null, cost: null }])
+    expect(exit.events).toMatchObject([{
+      _tag: "TurnEnded",
+      turnId: "u1",
+      outcome: { _tag: "ProcessKilled", signal: "SIGKILL" },
+      usage: null,
+      cost: null
+    }])
     expect(exit.state.turn).toBeNull()
   })
 
   it("without lifecycle frames (older CLIs), binds turn content to the oldest pending message", () => {
-    const assistant = frameOf({ type: "assistant", message: { content: [{ type: "text", text: "hi" }] }, parent_tool_use_id: null })
+    const assistant = frameOf({
+      type: "assistant",
+      message: { content: [{ type: "text", text: "hi" }] },
+      parent_tool_use_id: null
+    })
     let s = ClaudeAgent.step(ctx(), ClaudeAgent.initialState, init)
     s = ClaudeAgent.step({ ...ctx(), nextPending: "u9" }, s.state, assistant)
-    expect(s.events).toMatchObject([{ _tag: "TurnStarted", turnId: "u9" }, { _tag: "MessageLanded", messageId: "u9", turnId: "u9" }, { _tag: "Text", turnId: "u9" }])
+    expect(s.events).toMatchObject([{ _tag: "TurnStarted", turnId: "u9" }, {
+      _tag: "MessageLanded",
+      messageId: "u9",
+      turnId: "u9"
+    }, { _tag: "Text", turnId: "u9" }])
   })
 
   it("SessionStarted only once, with resumed from context", () => {
     const s1 = ClaudeAgent.step({ ...ctx(), resumed: true }, ClaudeAgent.initialState, init)
-    expect(s1.events).toMatchObject([{ _tag: "SessionStarted", sessionId, version: "2.1.312", model: "m", resumed: true, provider: "claude" }])
+    expect(s1.events).toMatchObject([{
+      _tag: "SessionStarted",
+      sessionId,
+      version: "2.1.312",
+      model: "m",
+      resumed: true,
+      provider: "claude"
+    }])
     expect(ClaudeAgent.step(ctx(), s1.state, init).events).toMatchObject([{ _tag: "Other" }])
   })
 })
 
 describe("capabilities", () => {
   it.effect("reads the bundled CLI version from the SDK manifest", () =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const bundledVersion = yield* ClaudeSdk.bundledVersion
       expect(bundledVersion).toMatch(/^\d+\.\d+\.\d+/)
-    }).pipe(Effect.provide(NodeServices.layer)),
-  )
+    }).pipe(Effect.provide(NodeServices.layer)))
 
   it("reports Claude's features", () => {
     expect(ClaudeAgent.capabilities("2.1.312")).toEqual({
@@ -625,7 +859,7 @@ describe("capabilities", () => {
       hooks: true,
       refuseTool: true,
       reattach: false,
-      disable: { askUser: true, subagents: true, tools: "any" },
+      disable: { askUser: true, subagents: true, tools: "any" }
     })
   })
 })
@@ -634,52 +868,67 @@ describe("capabilities", () => {
 // Phase 2: hooks, stalls, status, history
 // ---------------------------------------------------------------------------
 
-const fixture = (name: string) => ClaudeReplay.parse(readFileSync(join(import.meta.dirname, "fixtures", "claude", `${name}.jsonl`), "utf8"))
+const fixture = (name: string) =>
+  ClaudeReplay.parse(readFileSync(join(import.meta.dirname, "fixtures", "claude", `${name}.jsonl`), "utf8"))
 
 const call = (hook: HookCallback | undefined, input: Record<string, unknown>, signal = new AbortController().signal) =>
   hook!(hookInput(input), typeof input.tool_use_id === "string" ? input.tool_use_id : undefined, { signal })
 
 describe("ClaudeAgent.sdkHooks", () => {
   const base = { session_id: sessionId, transcript_path: "/t.jsonl", cwd: "/tmp/x" }
-  const pre = { ...base, hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "toolu_1" }
+  const pre = {
+    ...base,
+    hook_event_name: "PreToolUse",
+    tool_name: "Bash",
+    tool_input: { command: "ls" },
+    tool_use_id: "toolu_1"
+  }
 
   it("maps beforeTool, afterTool and beforeStop to PreToolUse, PostToolUse(+Failure) and Stop", async () => {
     const seen: Array<unknown> = []
     const hooks = ClaudeAgent.sdkHooks({
       beforeTool: (c) => Effect.sync(() => (seen.push(c), Option.some("before"))),
       afterTool: (c) => Effect.sync(() => (seen.push(c), Option.some(`after:${c.output}`))),
-      beforeStop: () => Effect.succeedSome("keep going"),
+      beforeStop: () => Effect.succeedSome("keep going")
     })
     expect(Object.keys(hooks).toSorted()).toEqual(["PostToolUse", "PostToolUseFailure", "PreToolUse", "Stop"])
     expect(await call(hooks.PreToolUse![0].hooks[0], pre)).toEqual({
-      hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: "before" },
+      hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: "before" }
     })
-    const post = { ...pre, hook_event_name: "PostToolUse", tool_response: { stdout: "a.txt", stderr: "", interrupted: false } }
+    const post = {
+      ...pre,
+      hook_event_name: "PostToolUse",
+      tool_response: { stdout: "a.txt", stderr: "", interrupted: false }
+    }
     expect(await call(hooks.PostToolUse![0].hooks[0], post)).toEqual({
-      hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "after:a.txt" },
+      hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "after:a.txt" }
     })
     const failure = { ...pre, hook_event_name: "PostToolUseFailure", error: "exit 1" }
     expect(await call(hooks.PostToolUseFailure![0].hooks[0], failure)).toEqual({
-      hookSpecificOutput: { hookEventName: "PostToolUseFailure", additionalContext: "after:exit 1" },
+      hookSpecificOutput: { hookEventName: "PostToolUseFailure", additionalContext: "after:exit 1" }
     })
     expect(await call(hooks.Stop![0].hooks[0], { ...base, hook_event_name: "Stop", stop_hook_active: false })).toEqual({
-      hookSpecificOutput: { hookEventName: "Stop", additionalContext: "keep going" },
+      hookSpecificOutput: { hookEventName: "Stop", additionalContext: "keep going" }
     })
     expect(seen).toEqual([
       { callId: "toolu_1", name: "Bash", input: { command: "ls" } },
       { callId: "toolu_1", name: "Bash", input: { command: "ls" }, output: "a.txt", isError: false },
-      { callId: "toolu_1", name: "Bash", input: { command: "ls" }, output: "exit 1", isError: true },
+      { callId: "toolu_1", name: "Bash", input: { command: "ls" }, output: "exit 1", isError: true }
     ])
   })
 
   it("makes beforeTool's refusal a deny, with its reason", async () => {
     const hooks = ClaudeAgent.sdkHooks({ beforeTool: () => Effect.succeed(refuseTool("The board is paused.")) })
     expect(await call(hooks.PreToolUse![0].hooks[0], pre)).toEqual({
-      hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "The board is paused." },
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: "The board is paused."
+      }
     })
     const blank = ClaudeAgent.sdkHooks({ beforeTool: () => Effect.succeed(refuseTool(" ")) })
     expect(await call(blank.PreToolUse![0].hooks[0], pre)).toMatchObject({
-      hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: "This tool call was refused." },
+      hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: "This tool call was refused." }
     })
   })
 
@@ -693,7 +942,7 @@ describe("ClaudeAgent.sdkHooks", () => {
     const throwing = ClaudeAgent.sdkHooks({
       beforeTool: () => {
         throw new Error("sync throw")
-      },
+      }
     })
     expect(await call(throwing.PreToolUse![0].hooks[0], pre)).toEqual({})
     const slow = ClaudeAgent.sdkHooks({ beforeTool: () => Effect.never })
@@ -712,7 +961,7 @@ describe("ClaudeAgent.sdkHooks", () => {
     expect(ClaudeAgent.toolResponseText("plain")).toBe("plain")
     expect(ClaudeAgent.toolResponseText({ stdout: "out", stderr: "err" })).toBe("out\nerr")
     expect(ClaudeAgent.toolResponseText({ content: [{ type: "text", text: "t" }] })).toBe("t")
-    expect(ClaudeAgent.toolResponseText({ filePath: "/a" })).toBe('{"filePath":"/a"}')
+    expect(ClaudeAgent.toolResponseText({ filePath: "/a" })).toBe("{\"filePath\":\"/a\"}")
   })
 
   it("buildOptions passes hooks and layer env", () => {
@@ -720,7 +969,7 @@ describe("ClaudeAgent.sdkHooks", () => {
       { cwd: "/x", hooks: { beforeStop: () => Effect.succeedNone }, env: { B: "run" } },
       { env: { A: "layer", B: "layer", PATH: undefined } },
       sessionId,
-      { PATH: "/bin" },
+      { PATH: "/bin" }
     )
     expect(Object.keys(options.hooks!)).toEqual(["Stop"])
     expect(options.env).toEqual({ A: "layer", B: "run", ENABLE_CLAUDEAI_MCP_SERVERS: "false" })
@@ -733,14 +982,22 @@ describe("stall classification", () => {
   const interrupted = result({ subtype: "error_during_execution", is_error: true, terminal_reason: "aborted_tools" })
 
   it("a stalled turn that ended after the interrupt is Stalled, not Interrupted", () => {
-    const outcome = ClaudeAgent.classifyOutcome(outcomeInput({ result: interrupted, interruptRequested: true, stalled: stall }))
+    const outcome = ClaudeAgent.classifyOutcome(
+      outcomeInput({ result: interrupted, interruptRequested: true, stalled: stall })
+    )
     expect(outcome).toMatchObject({ _tag: "Stalled", idleMs: 3200, inTool: true })
-    expect(outcome._tag === "Stalled" && outcome.message).toMatch(/3\.2s while a tool was running; the turn was interrupted/)
+    expect(outcome._tag === "Stalled" && outcome.message).toMatch(
+      /3\.2s while a tool was running; the turn was interrupted/
+    )
   })
 
   it("a stalled turn whose process we killed is Stalled, not ProcessKilled", () => {
     const outcome = ClaudeAgent.classifyOutcome(
-      outcomeInput({ result: null, processError: { message: "killed", signal: "SIGKILL", exitCode: null }, stalled: { idleMs: 20_000, inTool: false } }),
+      outcomeInput({
+        result: null,
+        processError: { message: "killed", signal: "SIGKILL", exitCode: null },
+        stalled: { idleMs: 20_000, inTool: false }
+      })
     )
     expect(outcome).toMatchObject({ _tag: "Stalled", idleMs: 20_000, inTool: false })
     expect(outcome._tag === "Stalled" && outcome.message).toMatch(/was killed/)
@@ -758,23 +1015,37 @@ describe("stall classification", () => {
     state = ClaudeAgent.step(ctx, state, started).state
     expect(ClaudeAgent.markStalled(state, TurnId.make("other"), stall)).toBe(state)
     const marked = ClaudeAgent.markStalled(state, TurnId.make("u1"), stall)
-    expect(ClaudeAgent.step(ctx, marked, interrupted).events).toMatchObject([{ _tag: "TurnEnded", outcome: { _tag: "Stalled", inTool: true } }])
-    expect(ClaudeAgent.stepExit(ctx, marked, { message: "killed", signal: "SIGKILL", exitCode: null }).events).toMatchObject([
-      { _tag: "TurnEnded", outcome: { _tag: "Stalled" } },
-    ])
+    expect(ClaudeAgent.step(ctx, marked, interrupted).events).toMatchObject([{
+      _tag: "TurnEnded",
+      outcome: { _tag: "Stalled", inTool: true }
+    }])
+    expect(ClaudeAgent.stepExit(ctx, marked, { message: "killed", signal: "SIGKILL", exitCode: null }).events)
+      .toMatchObject([
+        { _tag: "TurnEnded", outcome: { _tag: "Stalled" } }
+      ])
   })
 })
 
-const window = (utilization: number | null, resets_at: string | null = "2026-10-30T00:20:00.508040+00:00") => ({ utilization, resets_at })
+const window = (utilization: number | null, resets_at: string | null = "2026-10-30T00:20:00.508040+00:00") => ({
+  utilization,
+  resets_at
+})
 const decode = (status: AccountStatus) => Schema.encodeUnknownSync(AccountStatus)(status)
 
 describe("ClaudeAgent.accountStatus", () => {
   const checkedAt = DateTime.makeUnsafe(1_800_000_000_000)
   const signedIn = { email: "user@example.com", subscriptionType: "Claude Max", apiProvider: "firstParty" as const }
-  const snapshot = (rateLimits: Record<string, unknown> | null, account: Record<string, unknown> = signedIn): ClaudeSdk.StatusSnapshot => ({
+  const snapshot = (
+    rateLimits: Record<string, unknown> | null,
+    account: Record<string, unknown> = signedIn
+  ): ClaudeSdk.StatusSnapshot => ({
     account,
-    usage: usageResponse({ subscription_type: "max", rate_limits_available: rateLimits !== null, rate_limits: rateLimits }),
-    usageError: null,
+    usage: usageResponse({
+      subscription_type: "max",
+      rate_limits_available: rateLimits !== null,
+      rate_limits: rateLimits
+    }),
+    usageError: null
   })
 
   it("maps a recorded status (signed in, room left, extra usage exhausted but not needed)", () => {
@@ -785,7 +1056,7 @@ describe("ClaudeAgent.accountStatus", () => {
     expect(status.windows.map((w) => [w.label, w.window])).toEqual([
       ["five_hour", "five_hour"],
       ["seven_day", "weekly"],
-      ["model_scoped:Fable", "other"],
+      ["model_scoped:Fable", "other"]
     ])
     expect(status.windows[0].usedPercent).toBeGreaterThanOrEqual(0)
     expect(status.windows[0].resetsAt).not.toBeNull()
@@ -799,22 +1070,29 @@ describe("ClaudeAgent.accountStatus", () => {
 
   it("unauthenticated, from a recorded signed-out CLI", () => {
     const recorded = fixture("status-unauthenticated").flatMap((l) => (l.dir === "status" ? [l.status] : []))[0]
-    expect(ClaudeAgent.accountStatus(recorded, checkedAt)).toMatchObject({ usable: false, reason: "unauthenticated", windows: [], plan: null })
+    expect(ClaudeAgent.accountStatus(recorded, checkedAt)).toMatchObject({
+      usable: false,
+      reason: "unauthenticated",
+      windows: [],
+      plan: null
+    })
   })
 
   it("recognizes API keys, OAuth tokens and third-party providers as signed in", () => {
     expect(ClaudeAgent.signedIn({ tokenSource: "none", apiProvider: "firstParty" })).toBe(false)
     expect(ClaudeAgent.signedIn({})).toBe(false)
-    expect(ClaudeAgent.signedIn({ tokenSource: "none", apiKeySource: "ANTHROPIC_API_KEY", apiProvider: "firstParty" })).toBe(true)
+    expect(ClaudeAgent.signedIn({ tokenSource: "none", apiKeySource: "ANTHROPIC_API_KEY", apiProvider: "firstParty" }))
+      .toBe(true)
     expect(ClaudeAgent.signedIn({ tokenSource: "CLAUDE_CODE_OAUTH_TOKEN" })).toBe(true)
     expect(ClaudeAgent.signedIn({ apiProvider: "bedrock" })).toBe(true)
   })
 
   it("usage_limited when an account-wide window is full and extra usage can't take over", () => {
-    expect(ClaudeAgent.accountStatus(snapshot({ five_hour: window(100), seven_day: window(40) }), checkedAt)).toMatchObject({
-      usable: false,
-      reason: "usage_limited",
-    })
+    expect(ClaudeAgent.accountStatus(snapshot({ five_hour: window(100), seven_day: window(40) }), checkedAt))
+      .toMatchObject({
+        usable: false,
+        reason: "usage_limited"
+      })
     const withOverage = { five_hour: window(100), extra_usage: { is_enabled: true, spend_limit_reached: false } }
     expect(ClaudeAgent.accountStatus(snapshot(withOverage), checkedAt).usable).toBe(true)
     const overageSpent = { five_hour: window(100), extra_usage: { is_enabled: true, spend_limit_reached: true } }
@@ -823,8 +1101,12 @@ describe("ClaudeAgent.accountStatus", () => {
 
   it("a full per-model window is reported but doesn't make the account unusable", () => {
     const status = ClaudeAgent.accountStatus(
-      snapshot({ five_hour: window(10), seven_day_opus: window(100), model_scoped: [{ display_name: "Fable", ...window(100) }] }),
-      checkedAt,
+      snapshot({
+        five_hour: window(10),
+        seven_day_opus: window(100),
+        model_scoped: [{ display_name: "Fable", ...window(100) }]
+      }),
+      checkedAt
     )
     expect(status.usable).toBe(true)
     expect(status.windows.map((w) => w.label)).toEqual(["five_hour", "seven_day_opus", "model_scoped:Fable"])
@@ -833,7 +1115,7 @@ describe("ClaudeAgent.accountStatus", () => {
   it("spend_limited when extra usage is what meters the account and its limit is reached", () => {
     const status = ClaudeAgent.accountStatus(
       snapshot({ five_hour: null, seven_day: null, extra_usage: { is_enabled: true, spend_limit_reached: true } }),
-      checkedAt,
+      checkedAt
     )
     expect(status).toMatchObject({ usable: false, reason: "spend_limited", windows: [] })
   })
@@ -844,13 +1126,13 @@ describe("ClaudeAgent.accountStatus", () => {
         limits: [
           { kind: "session", percent: 5, resets_at: "2026-10-30T00:20:00Z" },
           { kind: "weekly_all", percent: 6, resets_at: null },
-          { kind: "weekly_scoped", percent: 7, resets_at: null, scope: { model: { display_name: "Fable" } } },
-        ],
-      }).map((w) => [w.window, w.label, w.usedPercent]),
+          { kind: "weekly_scoped", percent: 7, resets_at: null, scope: { model: { display_name: "Fable" } } }
+        ]
+      }).map((w) => [w.window, w.label, w.usedPercent])
     ).toEqual([
       ["five_hour", "session", 5],
       ["weekly", "weekly_all", 6],
-      ["other", "model_scoped:Fable", 7],
+      ["other", "model_scoped:Fable", 7]
     ])
   })
 
@@ -860,9 +1142,23 @@ describe("ClaudeAgent.accountStatus", () => {
   })
 })
 
-const historyMessage = (type: SessionMessage["type"], uuid: string, message: unknown, extra: Record<string, unknown> = {}) =>
-  ({ type, uuid, session_id: sessionId, message, parent_tool_use_id: null, parent_agent_id: null, ...extra }) as SessionMessage
-const userMessage = (uuid: string, content: unknown, extra?: Record<string, unknown>) => historyMessage("user", uuid, { role: "user", content }, extra)
+const historyMessage = (
+  type: SessionMessage["type"],
+  uuid: string,
+  message: unknown,
+  extra: Record<string, unknown> = {}
+) =>
+  ({
+    type,
+    uuid,
+    session_id: sessionId,
+    message,
+    parent_tool_use_id: null,
+    parent_agent_id: null,
+    ...extra
+  }) as SessionMessage
+const userMessage = (uuid: string, content: unknown, extra?: Record<string, unknown>) =>
+  historyMessage("user", uuid, { role: "user", content }, extra)
 const assistantMessage = (uuid: string, content: unknown, stop_reason: string | null = null) =>
   historyMessage("assistant", uuid, { role: "assistant", content, stop_reason })
 const shape = (events: ReadonlyArray<AgentEvent>) =>
@@ -896,15 +1192,25 @@ describe("ClaudeAgent.historyEvents", () => {
       userMessage("s1", "also say hi", { isQueuedCommand: true }),
       assistantMessage("a2", [{ type: "text", text: "a.txt, hi" }], "end_turn"),
       userMessage("p2", [{ type: "text", text: "sleep" }]),
-      assistantMessage("a3", [{ type: "tool_use", id: "t2", name: "Bash", input: { command: "sleep 20" } }], "tool_use"),
+      assistantMessage(
+        "a3",
+        [{ type: "tool_use", id: "t2", name: "Bash", input: { command: "sleep 20" } }],
+        "tool_use"
+      ),
       userMessage("r2", [{ type: "tool_result", tool_use_id: "t2", content: "interrupted", is_error: true }]),
       userMessage("i2", [{ type: "text", text: "[Request interrupted by user for tool use]" }]),
-      historyMessage("system", "c1", undefined, { subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 1 } }),
+      historyMessage("system", "c1", undefined, {
+        subtype: "compact_boundary",
+        compact_metadata: { trigger: "manual", pre_tokens: 1 }
+      }),
       userMessage("sum", "This session is being continued...", { isCompactSummary: true }),
       userMessage("meta", "<local-command-caveat>...</local-command-caveat>", { isMeta: true }),
-      userMessage("p3", "<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>"),
+      userMessage(
+        "p3",
+        "<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>"
+      ),
       userMessage("o3", "<local-command-stdout>Compacted </local-command-stdout>"),
-      historyMessage("system", "x1", undefined, { subtype: "informational" }),
+      historyMessage("system", "x1", undefined, { subtype: "informational" })
     ])
     expect(shape(events)).toEqual([
       "TurnStarted:p1",
@@ -920,7 +1226,7 @@ describe("ClaudeAgent.historyEvents", () => {
       "TurnEnded:p2:Interrupted",
       "Compacted:null:manual",
       "TurnStarted:p3",
-      "UserMessage:p3:/compact",
+      "UserMessage:p3:/compact"
     ])
     expect(events.find((e) => e._tag === "UserMessage")).toMatchObject({ messageId: "p1", raw: { uuid: "p1" } })
     for (const event of events) Schema.encodeUnknownSync(AgentEvent)(event)
@@ -930,16 +1236,34 @@ describe("ClaudeAgent.historyEvents", () => {
     const events = ClaudeAgent.historyEvents([
       userMessage("p1", "one"),
       assistantMessage("a1", [{ type: "text", text: "one" }], "end_turn"),
-      userMessage("p2", "two", { isQueuedCommand: true }),
+      userMessage("p2", "two", { isQueuedCommand: true })
     ])
-    expect(shape(events)).toEqual(["TurnStarted:p1", "UserMessage:p1:one", "Text:p1:one", "TurnStarted:p2", "UserMessage:p2:two"])
+    expect(shape(events)).toEqual([
+      "TurnStarted:p1",
+      "UserMessage:p1:one",
+      "Text:p1:one",
+      "TurnStarted:p2",
+      "UserMessage:p2:two"
+    ])
   })
 
   it("maps a recorded transcript with a compaction", () => {
     const line = fixture("history").find((l) => l.dir === "history" && l.history !== null)
     if (line?.dir !== "history" || line.history === null) throw new Error("no history in fixture")
     const tags = ClaudeAgent.historyEvents(line.history.messages).map((e) => e._tag)
-    expect(tags).toEqual(["TurnStarted", "UserMessage", "ToolCall", "ToolResult", "Text", "TurnStarted", "UserMessage", "Text", "Compacted", "TurnStarted", "UserMessage"])
+    expect(tags).toEqual([
+      "TurnStarted",
+      "UserMessage",
+      "ToolCall",
+      "ToolResult",
+      "Text",
+      "TurnStarted",
+      "UserMessage",
+      "Text",
+      "Compacted",
+      "TurnStarted",
+      "UserMessage"
+    ])
   })
 })
 
@@ -947,10 +1271,17 @@ describe("ClaudeSdk transcript helpers", () => {
   const entries = ClaudeSdk.parseTranscript(
     [
       JSON.stringify({ type: "user", uuid: "u1", parentUuid: null }),
-      JSON.stringify({ type: "system", subtype: "compact_boundary", uuid: "b1", parentUuid: null, logicalParentUuid: "u1", compactMetadata: { trigger: "auto", preTokens: 9 } }),
+      JSON.stringify({
+        type: "system",
+        subtype: "compact_boundary",
+        uuid: "b1",
+        parentUuid: null,
+        logicalParentUuid: "u1",
+        compactMetadata: { trigger: "auto", preTokens: 9 }
+      }),
       JSON.stringify({ type: "user", uuid: "u2", parentUuid: "b1" }),
-      '{"type":"assistant","uuid":"cut-off',
-    ].join("\n"),
+      "{\"type\":\"assistant\",\"uuid\":\"cut-off"
+    ].join("\n")
   )
 
   it("parses transcripts, skipping a torn last line", () => {
@@ -958,17 +1289,30 @@ describe("ClaudeSdk transcript helpers", () => {
   })
 
   it("bridges compactions so the SDK reads the whole chain", () => {
-    expect(ClaudeSdk.bridgeCompactions(entries)[1]).toMatchObject({ subtype: "effect_agent_compact_boundary", parentUuid: "u1" })
+    expect(ClaudeSdk.bridgeCompactions(entries)[1]).toMatchObject({
+      subtype: "effect_agent_compact_boundary",
+      parentUuid: "u1"
+    })
     expect(ClaudeSdk.bridgeCompactions(entries)[2]).toBe(entries[2])
   })
 
   it("restores system subtypes and compact metadata by uuid", () => {
     const messages = [
-      { type: "system", uuid: "b1", session_id: "s", message: undefined, parent_tool_use_id: null, parent_agent_id: null },
-      { type: "user", uuid: "u2", session_id: "s", message: {}, parent_tool_use_id: null, parent_agent_id: null },
+      {
+        type: "system",
+        uuid: "b1",
+        session_id: "s",
+        message: undefined,
+        parent_tool_use_id: null,
+        parent_agent_id: null
+      },
+      { type: "user", uuid: "u2", session_id: "s", message: {}, parent_tool_use_id: null, parent_agent_id: null }
     ] as Array<SessionMessage>
     const restored = ClaudeSdk.restoreSystemFields(messages, entries)
-    expect(restored[0]).toMatchObject({ subtype: "compact_boundary", compact_metadata: { trigger: "auto", preTokens: 9 } })
+    expect(restored[0]).toMatchObject({
+      subtype: "compact_boundary",
+      compact_metadata: { trigger: "auto", preTokens: 9 }
+    })
     expect(restored[1]).toBe(messages[1])
     expect(ClaudeAgent.historyEvents(restored)).toMatchObject([{ _tag: "Compacted", trigger: "auto" }])
   })

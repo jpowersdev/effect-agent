@@ -32,7 +32,7 @@ import {
   Schema,
   Scope,
   Stream,
-  String as Str,
+  String as Str
 } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { AgentError } from "../AgentError.ts"
@@ -56,8 +56,8 @@ export class AntigravityRpcError extends Schema.TaggedError<AntigravityRpcError,
     method: Schema.String,
     code: Schema.Finite,
     message: Schema.String,
-    data: Schema.optional(Schema.Unknown),
-  },
+    data: Schema.optional(Schema.Unknown)
+  }
 ) {}
 
 /**
@@ -120,12 +120,12 @@ export interface Connection {
   readonly initialize: P.InitializeResponse
   readonly request: <M extends P.ClientMethod>(
     method: M,
-    params: P.ClientRequests[M]["params"],
+    params: P.ClientRequests[M]["params"]
   ) => Effect.Effect<P.ClientRequests[M]["result"], AntigravityRpcError | AgentError>
   /** Sends a JSON-RPC notification (no response expected), e.g. `session/cancel`. */
   readonly notify: <M extends P.ClientNotificationMethod>(
     method: M,
-    params: P.ClientNotifications[M],
+    params: P.ClientNotifications[M]
   ) => Effect.Effect<void, AgentError>
   /**
    * Notifications and server requests in arrival order. Single consumer:
@@ -201,7 +201,7 @@ export class AntigravityAcp extends Context.Service<
 export const initializeParams = (options: Pick<Options, "clientName" | "clientVersion"> = {}): P.InitializeParams => ({
   protocolVersion: 1,
   clientCapabilities: {},
-  clientInfo: { name: options.clientName ?? "effect_agent", title: null, version: options.clientVersion ?? "0.0.0" },
+  clientInfo: { name: options.clientName ?? "effect_agent", title: null, version: options.clientVersion ?? "0.0.0" }
 })
 
 /**
@@ -211,7 +211,7 @@ export const initializeParams = (options: Pick<Options, "clientName" | "clientVe
  */
 export const pickPermissionOption = (
   options: ReadonlyArray<P.PermissionOption> | undefined,
-  kinds: ReadonlyArray<string>,
+  kinds: ReadonlyArray<string>
 ): P.RequestPermissionResponse => {
   for (const kind of kinds) {
     const match = Arr.findFirst(options ?? [], (o) => o.kind === kind)
@@ -229,14 +229,16 @@ export const pickPermissionOption = (
  */
 export const defaultServerRequestHandler = (request: P.ServerRequest): Effect.Effect<unknown, AntigravityRpcError> => {
   if (P.isRequestPermission(request)) {
-    return Effect.succeed<P.RequestPermissionResponse>(pickPermissionOption(request.params.options, ["reject_once", "reject_always"]))
+    return Effect.succeed<P.RequestPermissionResponse>(
+      pickPermissionOption(request.params.options, ["reject_once", "reject_always"])
+    )
   }
   return Effect.fail(
     AntigravityRpcError.make({
       method: request.method,
       code: P.METHOD_NOT_FOUND,
-      message: `effect-agent does not handle ${request.method}`,
-    }),
+      message: `effect-agent does not handle ${request.method}`
+    })
   )
 }
 
@@ -255,8 +257,7 @@ const isConfigOption = (v: unknown): boolean => {
   return Arr.every(opts, (entry) =>
     isRecord(entry) && "options" in entry
       ? Arr.isArray(entry["options"]) && Arr.every(entry["options"], isConfigChoice)
-      : isConfigChoice(entry),
-  )
+      : isConfigChoice(entry))
 }
 
 const hasValidSessionConfig = (v: Readonly<Record<string, unknown>>): boolean => {
@@ -277,7 +278,7 @@ const hasValidSessionConfig = (v: Readonly<Record<string, unknown>>): boolean =>
 
 const validateRpcResult = (
   method: P.ClientMethod,
-  result: unknown,
+  result: unknown
 ): { readonly _tag: "Ok"; readonly value: unknown } | { readonly _tag: "Invalid"; readonly message: string } => {
   switch (method) {
     case "authenticate":
@@ -292,7 +293,7 @@ const validateRpcResult = (
         if (result["protocolVersion"] !== 1) {
           return {
             _tag: "Invalid",
-            message: `unsupported ACP protocolVersion ${String(result["protocolVersion"])} (expected 1)`,
+            message: `unsupported ACP protocolVersion ${String(result["protocolVersion"])} (expected 1)`
           }
         }
         return { _tag: "Ok", value: result }
@@ -305,14 +306,18 @@ const validateRpcResult = (
     case "session/set_config_option":
       if (
         isRecord(result) &&
-        (result["configOptions"] == null || (Arr.isArray(result["configOptions"]) && Arr.every(result["configOptions"], isConfigOption)))
+        (result["configOptions"] == null ||
+          (Arr.isArray(result["configOptions"]) && Arr.every(result["configOptions"], isConfigOption)))
       ) {
         return { _tag: "Ok", value: result }
       }
       return { _tag: "Invalid", message: `expected valid configOptions object for ${method}` }
     case "session/new":
     case "session/fork":
-      if (isRecord(result) && typeof result["sessionId"] === "string" && result["sessionId"] !== "" && hasValidSessionConfig(result)) {
+      if (
+        isRecord(result) && typeof result["sessionId"] === "string" && result["sessionId"] !== "" &&
+        hasValidSessionConfig(result)
+      ) {
         return { _tag: "Ok", value: result }
       }
       return { _tag: "Invalid", message: `expected valid object result with non-empty sessionId for ${method}` }
@@ -346,12 +351,15 @@ const validateRpcResult = (
  *
  * @internal
  */
-export const makeRpcCore = Effect.fnUntraced(function* (
+export const makeRpcCore = Effect.fnUntraced(function*(
   write: (msg: P.Message) => Effect.Effect<void>,
-  onIncoming?: (msg: Incoming) => Effect.Effect<void>,
+  onIncoming?: (msg: Incoming) => Effect.Effect<void>
 ) {
   let nextId = 1
-  const pending = new Map<P.RequestId, { method: P.ClientMethod; deferred: Deferred.Deferred<unknown, AntigravityRpcError | AgentError> }>()
+  const pending = new Map<
+    P.RequestId,
+    { method: P.ClientMethod; deferred: Deferred.Deferred<unknown, AntigravityRpcError | AgentError> }
+  >()
   const incoming = yield* Queue.unbounded<Incoming, Cause.Done>()
   const exitSignal = yield* Deferred.make<ProcessExit>()
   let closedReason: string | null = null
@@ -363,31 +371,33 @@ export const makeRpcCore = Effect.fnUntraced(function* (
       pending.clear()
       return Effect.forEach(all, (p) => Deferred.fail(p.deferred, agentError(`${reason} (waiting for ${p.method})`)), {
         concurrency: 1,
-        discard: true,
+        discard: true
       })
     })
 
   const request = <M extends P.ClientMethod>(
     method: M,
-    params: P.ClientRequests[M]["params"],
+    params: P.ClientRequests[M]["params"]
   ): Effect.Effect<P.ClientRequests[M]["result"], AntigravityRpcError | AgentError> =>
     Effect.suspend(() => {
       if (closedReason !== null) return Effect.fail(agentError(`${closedReason}; cannot send ${method}`))
       const id = nextId++
       const deferred = Deferred.makeUnsafe<unknown, AntigravityRpcError | AgentError>()
       pending.set(id, { method, deferred })
-      const msg: P.Message = params === undefined ? { jsonrpc: "2.0", id, method } : { jsonrpc: "2.0", id, method, params }
+      const msg: P.Message = params === undefined
+        ? { jsonrpc: "2.0", id, method }
+        : { jsonrpc: "2.0", id, method, params }
       // JSON-RPC responses are correlated by request id and typed by method in ClientRequests.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion
       return write(msg).pipe(
         Effect.andThen(Deferred.await(deferred)),
-        Effect.onInterrupt(() => Effect.sync(() => pending.delete(id))),
+        Effect.onInterrupt(() => Effect.sync(() => pending.delete(id)))
       ) as Effect.Effect<P.ClientRequests[M]["result"], AntigravityRpcError | AgentError>
     })
 
   const notify = <M extends P.ClientNotificationMethod>(
     method: M,
-    params: P.ClientNotifications[M],
+    params: P.ClientNotifications[M]
   ): Effect.Effect<void, AgentError> =>
     Effect.suspend(() => {
       if (closedReason !== null) return Effect.fail(agentError(`${closedReason}; cannot send ${method}`))
@@ -409,23 +419,22 @@ export const makeRpcCore = Effect.fnUntraced(function* (
               method: p.method,
               code: err.code,
               message: err.message,
-              ...(err.data !== undefined ? { data: err.data } : {}),
-            }),
+              ...(err.data !== undefined ? { data: err.data } : {})
+            })
           )
           return Effect.as(done, Option.none())
         }
         const validated = validateRpcResult(p.method, msg.result)
-        const done =
-          validated._tag === "Ok"
-            ? Deferred.succeed(p.deferred, validated.value)
-            : Deferred.fail(
-                p.deferred,
-                AntigravityRpcError.make({
-                  method: p.method,
-                  code: P.INTERNAL_ERROR,
-                  message: `Invalid ${p.method} result: ${validated.message}`,
-                }),
-              )
+        const done = validated._tag === "Ok"
+          ? Deferred.succeed(p.deferred, validated.value)
+          : Deferred.fail(
+            p.deferred,
+            AntigravityRpcError.make({
+              method: p.method,
+              code: P.INTERNAL_ERROR,
+              message: `Invalid ${p.method} result: ${validated.message}`
+            })
+          )
         return Effect.as(done, Option.none())
       }
       if (P.isServerRequest(msg)) {
@@ -449,14 +458,14 @@ export const makeRpcCore = Effect.fnUntraced(function* (
     incoming,
     incomingStream: Stream.fromQueue(incoming),
     endIncoming: Queue.end(incoming),
-    exitSignal,
+    exitSignal
   }
 })
 
 const RpcErrorBody = Schema.Struct({
   code: Schema.Finite,
   message: Schema.String,
-  data: Schema.optionalKey(Schema.Unknown),
+  data: Schema.optionalKey(Schema.Unknown)
 })
 const decodeErrorBody = Schema.decodeUnknownOption(RpcErrorBody)
 
@@ -466,7 +475,7 @@ const normalizeErrorBody = (error: unknown): P.RpcError => {
   return {
     code: P.INTERNAL_ERROR,
     message: `Invalid JSON-RPC error payload: ${Json.stringify(error)}`,
-    data: error,
+    data: error
   }
 }
 
@@ -476,13 +485,13 @@ const WireMessage = Schema.Struct({
   method: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
   params: Schema.optionalKey(Schema.Unknown),
   result: Schema.optionalKey(Schema.Unknown),
-  error: Schema.optionalKey(Schema.Unknown),
+  error: Schema.optionalKey(Schema.Unknown)
 })
 
 const fromWire = ({ error, method, ...rest }: typeof WireMessage.Type): P.Message => ({
   ...rest,
   ...(method !== null && method !== undefined ? { method } : {}),
-  ...(error !== null && error !== undefined ? { error: normalizeErrorBody(error) } : {}),
+  ...(error !== null && error !== undefined ? { error: normalizeErrorBody(error) } : {})
 })
 const decodeWireLine = Schema.decodeUnknownOption(Schema.fromJsonString(WireMessage))
 const decodeWire = Schema.decodeUnknownOption(WireMessage)
@@ -516,7 +525,7 @@ const signalOf = (error: unknown): string | null => {
  * @category constructors
  */
 export const make = (options: Options = {}) =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const fs = yield* FileSystem.FileSystem
     const paths = yield* Path.Path
@@ -532,9 +541,9 @@ export const make = (options: Options = {}) =>
       spawner.string(ChildProcess.make(agyPath, ["--version"], { stderr: "ignore" })).pipe(
         Effect.mapBoth({
           onSuccess: (out) => /(\d+\.\d+\.\d+\S*)/.exec(out)?.[1] ?? null,
-          onFailure: (cause) => agentError(`could not run ${agyPath} --version`, cause),
-        }),
-      ),
+          onFailure: (cause) => agentError(`could not run ${agyPath} --version`, cause)
+        })
+      )
     )
 
     const decodeUsage = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
@@ -544,46 +553,47 @@ export const make = (options: Options = {}) =>
           ChildProcess.make(agyPath, ["usage", "--json"], {
             stderr: "ignore",
             env: childEnv(env),
-            extendEnv: true,
-          }),
+            extendEnv: true
+          })
         )
         .pipe(
           Effect.timeoutOption(Duration.seconds(15)),
           Effect.map((out): P.UsageSnapshot | null => Option.flatMap(out, decodeUsage).pipe(Option.getOrNull)),
-          Effect.orElseSucceed(() => null),
+          Effect.orElseSucceed(() => null)
         )
 
     const connect = (connectOptions: ConnectOptions): Effect.Effect<Connection, AgentError, Scope.Scope> =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const recordPath = options.record
-        const owns =
-          recordPath === undefined
-            ? false
-            : yield* Effect.acquireRelease(
-                Effect.sync(() => {
-                  if (recording) return false
-                  recording = true
-                  return true
-                }),
-                (claimed) =>
-                  Effect.sync(() => {
-                    if (claimed) recording = false
-                  }),
-              )
-        const recorder =
-          owns && recordPath !== undefined
-            ? yield* Recorder.make(recordPath, { truncate: true }).pipe(
-                withFs,
-                Effect.provideService(Path.Path, paths),
-                Effect.mapError((cause) => agentError(`cannot write recording ${recordPath}`, cause)),
-              )
-            : Recorder.none
+        const owns = recordPath === undefined
+          ? false
+          : yield* Effect.acquireRelease(
+            Effect.sync(() => {
+              if (recording) return false
+              recording = true
+              return true
+            }),
+            (claimed) =>
+              Effect.sync(() => {
+                if (claimed) recording = false
+              })
+          )
+        const recorder = owns && recordPath !== undefined
+          ? yield* Recorder.make(recordPath, { truncate: true }).pipe(
+            withFs,
+            Effect.provideService(Path.Path, paths),
+            Effect.mapError((cause) => agentError(`cannot write recording ${recordPath}`, cause))
+          )
+          : Recorder.none
         const record = (dir: "in" | "out", msg: unknown) => recorder.record({ dir, msg })
         const flush = recorder.flush
 
         const wrap = yield* prepareWrap({ provider, cwd: connectOptions.cwd })
         const marker = ProcessTree.newMarker()
-        const command = wrap({ command: agyPath, args: ["acp", ...(options.args ?? []), ...(connectOptions.args ?? [])] })
+        const command = wrap({
+          command: agyPath,
+          args: ["acp", ...(options.args ?? []), ...(connectOptions.args ?? [])]
+        })
         const stdinQueue = yield* Queue.unbounded<string, Cause.Done>()
         const handle = yield* spawner
           .spawn(
@@ -596,8 +606,8 @@ export const make = (options: Options = {}) =>
               stdout: "pipe",
               stderr: "pipe",
               killSignal: "SIGTERM",
-              forceKillAfter,
-            }),
+              forceKillAfter
+            })
           )
           .pipe(Effect.mapError((cause) => agentError(`could not start ${command.command} (agy acp)`, cause)))
         const sweep = withFs(ProcessTree.kill(marker, { pid: handle.pid, grace: forceKillAfter }))
@@ -617,10 +627,10 @@ export const make = (options: Options = {}) =>
             Effect.sync(() => {
               stderrTail.push(line)
               if (stderrTail.length > 20) stderrTail.shift()
-            }),
+            })
           ),
           Effect.ignore,
-          Effect.forkScoped,
+          Effect.forkScoped
         )
 
         let closing = false
@@ -640,11 +650,11 @@ export const make = (options: Options = {}) =>
                     id: req.id,
                     error: Option.isSome(error)
                       ? { code: error.value.code, message: error.value.message }
-                      : { code: P.INTERNAL_ERROR, message: `effect-agent failed to handle ${req.method}` },
+                      : { code: P.INTERNAL_ERROR, message: `effect-agent failed to handle ${req.method}` }
                   })
                 },
-                onSuccess: (result) => write({ jsonrpc: "2.0", id: req.id, result }),
-              }),
+                onSuccess: (result) => write({ jsonrpc: "2.0", id: req.id, result })
+              })
             )
           })
 
@@ -669,15 +679,15 @@ export const make = (options: Options = {}) =>
                     Effect.flatMap(
                       Option.match({
                         onNone: () => Effect.void,
-                        onSome: (req) => (closing || exited ? Effect.void : Effect.forkScoped(answer(req))),
-                      }),
+                        onSome: (req) => (closing || exited ? Effect.void : Effect.forkScoped(answer(req)))
+                      })
                     ),
-                    Effect.asVoid,
+                    Effect.asVoid
                   )
-                }),
-            }),
+                })
+            })
           ),
-          Effect.forkScoped,
+          Effect.forkScoped
         )
 
         yield* Fiber.await(reader).pipe(
@@ -694,7 +704,7 @@ export const make = (options: Options = {}) =>
               Effect.andThen(Deferred.await(core.exitSignal).pipe(Effect.timeoutOption(grace))),
               Effect.flatMap((settledExit) => {
                 if (Option.isSome(settledExit) || closing) return Effect.void
-                return Effect.gen(function* () {
+                return Effect.gen(function*() {
                   yield* core.failPending(reason)
                   yield* Effect.ignore(handle.kill({ killSignal: "SIGTERM", forceKillAfter: Duration.seconds(2) }))
                   yield* withFs(ProcessTree.kill(marker, { pid: handle.pid, grace: Duration.seconds(2) }))
@@ -707,10 +717,10 @@ export const make = (options: Options = {}) =>
                     yield* Deferred.succeed(core.exitSignal, fallback)
                   }
                 })
-              }),
+              })
             )
           }),
-          Effect.forkScoped,
+          Effect.forkScoped
         )
 
         yield* handle.exitCode.pipe(
@@ -719,46 +729,46 @@ export const make = (options: Options = {}) =>
             const info: ProcessExit = Exit.isSuccess(exit)
               ? { exitCode: exit.value, signal: null }
               : { exitCode: null, signal: exit.cause.pipe(Cause.squash, signalOf) }
-            const ended = Effect.gen(function* () {
+            const ended = Effect.gen(function*() {
               exited = true
               yield* recordExit(info)
               yield* core.failPending(
                 `agy acp exited (${info.signal ?? `code ${info.exitCode}`})${
                   stderrTail.length > 0 ? `: ${pipe(stderrTail, Arr.takeRight(3), Arr.join(" | "))}` : ""
-                }`,
+                }`
               )
               yield* core.endIncoming
               yield* Deferred.succeed(core.exitSignal, info)
             })
-            return Effect.gen(function* () {
+            return Effect.gen(function*() {
               yield* ProcessTree.kill(marker, { grace: Duration.seconds(2) }).pipe(withFs, Effect.forkScoped)
               yield* Fiber.await(reader).pipe(Effect.timeoutOption(Duration.seconds(2)))
             }).pipe(Effect.ensuring(ended))
           }),
-          Effect.forkScoped,
+          Effect.forkScoped
         )
 
         // Registered after the scoped fibers so LIFO scope finalization marks `closing`
         // before interrupting `reader`, and unconditionally settles pending requests,
         // `incoming`, and `exit` even if teardown interrupts the exit watcher early.
         yield* Effect.addFinalizer(() =>
-          Effect.gen(function* () {
+          Effect.gen(function*() {
             closing = true
             exited = true
             yield* core.failPending("connection closed")
             yield* core.endIncoming
             yield* Deferred.succeed(core.exitSignal, { exitCode: null, signal: "SIGTERM" })
-          }),
+          })
         )
 
-        const close = Effect.gen(function* () {
+        const close = Effect.gen(function*() {
           closing = true
           yield* core.failPending("connection closed")
           yield* Effect.ignore(handle.kill({ killSignal: "SIGTERM", forceKillAfter }))
           yield* sweep
           yield* flush
         })
-        const kill = Effect.gen(function* () {
+        const kill = Effect.gen(function*() {
           closing = true
           yield* core.failPending("connection killed")
           yield* Effect.ignore(handle.kill({ killSignal: "SIGTERM", forceKillAfter: Duration.seconds(2) }))
@@ -771,14 +781,13 @@ export const make = (options: Options = {}) =>
           Effect.mapError((cause) => {
             const reason = cause.message
             const stderr = stderrTail.length > 0 ? Arr.join(stderrTail, " | ") : ""
-            const suffix =
-              reason !== "" && stderr !== "" && !Str.includes(stderr)(reason)
-                ? `${reason} (${stderr})`
-                : reason !== ""
-                  ? reason
-                  : stderr
+            const suffix = reason !== "" && stderr !== "" && !Str.includes(stderr)(reason)
+              ? `${reason} (${stderr})`
+              : reason !== ""
+              ? reason
+              : stderr
             return agentError(`agy acp initialize failed${suffix !== "" ? `: ${suffix}` : ""}`, cause)
-          }),
+          })
         )
 
         const recordUsage = (snapshot: P.UsageSnapshot | null): Effect.Effect<void> =>
@@ -796,11 +805,11 @@ export const make = (options: Options = {}) =>
           incoming: core.incomingStream,
           exit: Deferred.await(core.exitSignal),
           exited: Deferred.isDone(core.exitSignal).pipe(
-            Effect.flatMap((done) => (done ? core.exitSignal.pipe(Deferred.await, Effect.asSome) : Effect.succeedNone)),
+            Effect.flatMap((done) => (done ? core.exitSignal.pipe(Deferred.await, Effect.asSome) : Effect.succeedNone))
           ),
           close,
           kill,
-          recordUsage,
+          recordUsage
         } satisfies Connection
       })
 
@@ -812,6 +821,6 @@ export const make = (options: Options = {}) =>
  * @category layers
  */
 export const layer = (
-  options: Options = {},
+  options: Options = {}
 ): Layer.Layer<AntigravityAcp, never, ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path> =>
   Layer.effect(AntigravityAcp, make(options))

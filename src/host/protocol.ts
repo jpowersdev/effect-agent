@@ -23,13 +23,15 @@ import { TurnFailure, TurnId, TurnSucceeded } from "../Turn.ts"
  * @since 0.1.0
  * @category errors
  */
-export class EventsTrimmed extends Schema.TaggedError<EventsTrimmed, { readonly brand: unique symbol }>()("EventsTrimmed", {
-  message: Schema.String,
-  /** The `fromSeq` asked for. */
-  requested: Schema.Finite,
-  /** The oldest sequence number still kept. */
-  oldest: Schema.Finite,
-}) {}
+export class EventsTrimmed
+  extends Schema.TaggedError<EventsTrimmed, { readonly brand: unique symbol }>()("EventsTrimmed", {
+    message: Schema.String,
+    /** The `fromSeq` asked for. */
+    requested: Schema.Finite,
+    /** The oldest sequence number still kept. */
+    oldest: Schema.Finite
+  })
+{}
 
 /**
  * An event and its position in the session's log (0, 1, 2, ...).
@@ -64,7 +66,7 @@ export const HostInfo = Schema.Struct({
   /** The oldest sequence number `Subscribe` can still serve (0 while the events file is kept). */
   oldestSeq: Schema.Finite,
   /** The session has ended (the host is about to exit). */
-  ended: Schema.Boolean,
+  ended: Schema.Boolean
 })
 /**
  * @since 0.1.0
@@ -105,7 +107,7 @@ export const HookCall = Schema.Struct({
   name: Schema.String,
   input: Schema.Unknown,
   output: Schema.optionalKey(Schema.String),
-  isError: Schema.optionalKey(Schema.Boolean),
+  isError: Schema.optionalKey(Schema.Boolean)
 })
 /**
  * @since 0.1.0
@@ -119,7 +121,11 @@ export type HookCall = typeof HookCall.Type
  * @since 0.1.0
  * @category models
  */
-export const HookRequest = Schema.TaggedStruct("HookRequest", { hookId: Schema.String, hook: HookName, call: Schema.NullOr(HookCall) })
+export const HookRequest = Schema.TaggedStruct("HookRequest", {
+  hookId: Schema.String,
+  hook: HookName,
+  call: Schema.NullOr(HookCall)
+})
 /**
  * @since 0.1.0
  * @category models
@@ -156,7 +162,7 @@ export class HostRpcs extends RpcGroup.make(
     payload: { fromSeq: Schema.Finite, live: Schema.Boolean },
     success: SeqEvent,
     error: Schema.Union([EventsTrimmed, SessionError]),
-    stream: true,
+    stream: true
   }),
   Rpc.make("Send", { payload: Input, success: MessageId, error: SessionError }),
   Rpc.make("Steer", { payload: Input, success: SteerOutcome, error: SessionError }),
@@ -179,7 +185,7 @@ export class HostRpcs extends RpcGroup.make(
   Rpc.make("HookRequests", {
     payload: { clientId: Schema.String, hooks: Schema.Array(HookName), timeoutMs: Schema.Finite },
     success: HookStreamItem,
-    stream: true,
+    stream: true
   }),
   /**
    * A hook's result: text to add, or null for none; with `refuse`, `result` is
@@ -187,12 +193,15 @@ export class HostRpcs extends RpcGroup.make(
    * `refuse`, and adds the reason as text. Late or repeated answers are ignored.
    */
   Rpc.make("HookResponse", {
-    payload: { hookId: Schema.String, result: Schema.NullOr(Schema.String), refuse: Schema.optionalKey(Schema.Boolean) },
+    payload: { hookId: Schema.String, result: Schema.NullOr(Schema.String), refuse: Schema.optionalKey(Schema.Boolean) }
   }),
   /** Internal, tests only (`HostSpec.testInvokeHook`): run a hook through the bridge as the agent would. */
   Rpc.make("TestInvokeHook", {
     payload: { requestId: Schema.String, hook: HookName, call: Schema.NullOr(HookCall) },
-    success: Schema.Union([Schema.NullOr(Schema.String), Schema.TaggedStruct("ToolRefusal", { reason: Schema.String })]),
-    error: AgentError,
-  }),
+    success: Schema.Union([
+      Schema.NullOr(Schema.String),
+      Schema.TaggedStruct("ToolRefusal", { reason: Schema.String })
+    ]),
+    error: AgentError
+  })
 ) {}

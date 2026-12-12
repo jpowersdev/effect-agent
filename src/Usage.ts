@@ -17,7 +17,7 @@ export const TokenUsage = Schema.Struct({
   inputTokens: Schema.Finite,
   cachedInputTokens: Schema.Finite,
   outputTokens: Schema.Finite,
-  reasoningTokens: Schema.NullOr(Schema.Finite),
+  reasoningTokens: Schema.NullOr(Schema.Finite)
 })
 
 /**
@@ -33,7 +33,7 @@ export type TokenUsage = typeof TokenUsage.Type
 export const Cost = Schema.Struct({
   usd: Schema.Finite,
   /** `reported` by the provider, or `estimated` from tokens and a price table. */
-  source: Schema.Literals(["reported", "estimated"]),
+  source: Schema.Literals(["reported", "estimated"])
 })
 
 /**
