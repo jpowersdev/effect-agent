@@ -6,9 +6,10 @@
  */
 import { NodeServices } from "@effect/platform-node"
 import { afterAll, describe, expect, it } from "@effect/vitest"
-import { Cause, DateTime, Duration, Effect, Exit, Fiber, Layer, Option, Stream } from "effect"
+import { Cause, DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Stream } from "effect"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
-import { join } from "node:path"
+import { join, relative } from "node:path"
+import * as Host from "../src/host/Host.ts"
 import { AgentHosts, DetachedAgent, EventsTrimmed, HostSpec } from "../src/host/index.ts"
 import {
   Agent,
@@ -18,6 +19,7 @@ import {
   SessionClosed,
   SessionId,
   SessionNotFound,
+  TurnId,
   UsageLimited
 } from "../src/index.ts"
 import { host } from "./support/hostCommand.ts"
@@ -418,4 +420,115 @@ describe("host: attach", () => {
         )
       )
     ))
+
+  it.live("makeOnce never evicts an in-flight request id while other requests complete", () =>
+    Effect.gen(function*() {
+      const scope = yield* Effect.scope
+      const once = Host.makeOnce(scope, 1)
+      const gate = Deferred.makeUnsafe<void>()
+      let runs = 0
+      const first = yield* once(
+        "Turn",
+        "req-1",
+        Effect.sync(() => {
+          runs++
+        }).pipe(Effect.andThen(Deferred.await(gate)), Effect.as("first-result"))
+      ).pipe(Effect.forkScoped)
+      yield* Effect.yieldNow
+      const other1 = yield* once("Send", "req-2", Effect.succeed("other"))
+      const other2 = yield* once("Send", "req-3", Effect.succeed("other-2"))
+      expect(other1).toBe("other")
+      expect(other2).toBe("other-2")
+      const retry = yield* once(
+        "Turn",
+        "req-1",
+        Effect.sync(() => {
+          runs++
+          return "duplicate"
+        })
+      ).pipe(Effect.forkScoped)
+      yield* Deferred.succeed(gate, undefined)
+      const [a, b] = yield* Effect.all([Fiber.join(first), Fiber.join(retry)], { concurrency: "unbounded" })
+      expect(a).toBe("first-result")
+      expect(b).toBe("first-result")
+      expect(runs).toBe(1)
+    }).pipe(Effect.scoped))
+
+  it.live("makeLog settles unfinished crashed turns as Interrupted and keeps expect idempotent after MessageLanded", () =>
+    Effect.gen(function*() {
+      const logDir = mkdtempSync(join(tmpRoot, "ea-log-audit-"))
+      try {
+        const eventsFile = join(logDir, "session.events.jsonl")
+        const t1 = TurnId.make("t-crash")
+        const m1 = MessageId.make("m-crash")
+        const first = yield* Host.makeLog(100, "codex", { path: eventsFile, resumed: false })
+        yield* first.append({ _tag: "TurnStarted", turnId: t1, raw: null })
+        yield* first.append({ _tag: "MessageLanded", messageId: m1, turnId: t1, raw: null })
+        first.closeFile()
+
+        const resumed = yield* Host.makeLog(100, "codex", { path: eventsFile, resumed: true })
+        expect(resumed.busy()).toBe(false)
+        const byTurn = yield* resumed.awaitTurn(t1)
+        const byMsg = yield* resumed.awaitMessage(m1)
+        expect(byTurn._tag).toBe("Interrupted")
+        expect(byMsg._tag).toBe("Interrupted")
+
+        // If MessageLanded arrives before log.sent(id), expect must not stick busy() to true.
+        const m2 = MessageId.make("m-early")
+        const t2 = TurnId.make("t-2")
+        yield* resumed.append({ _tag: "TurnStarted", turnId: t2, raw: null })
+        yield* resumed.append({ _tag: "MessageLanded", messageId: m2, turnId: t2, raw: null })
+        resumed.sent(m2)
+        yield* resumed.append({
+          _tag: "TurnEnded",
+          turnId: t2,
+          outcome: { _tag: "Succeeded", turnId: t2, finalText: "ok" },
+          usage: null,
+          cost: null,
+          raw: null
+        })
+        expect(resumed.busy()).toBe(false)
+        resumed.closeFile()
+
+        // Reopening a second time after turn 2 still preserves turn 1's Interrupted outcome.
+        const resumedAgain = yield* Host.makeLog(100, "codex", { path: eventsFile, resumed: true })
+        const againByTurn = yield* resumedAgain.awaitTurn(t1)
+        const againByMsg = yield* resumedAgain.awaitMessage(m1)
+        const againT2 = yield* resumedAgain.awaitTurn(t2)
+        expect(againByTurn._tag).toBe("Interrupted")
+        expect(againByMsg._tag).toBe("Interrupted")
+        expect(againT2._tag).toBe("Succeeded")
+        resumedAgain.closeFile()
+      } finally {
+        rmSync(logDir, { recursive: true, force: true })
+      }
+    }).pipe(Effect.provide(NodeServices.layer)))
+
+  it.live(
+    "resolves a relative host dir once so host and client share the same directory",
+    () =>
+      Effect.gen(function*() {
+        const absDir = mkdtempSync(join(tmpRoot, "ea-rel-"))
+        const relDir = relative(process.cwd(), absDir)
+        try {
+          yield* Effect.gen(function*() {
+            const hosts = yield* AgentHosts
+            const session = yield* hosts.open({ cwd: "/tmp/effect-agent-replay" })
+            started.add(session.hostPid)
+            expect(existsSync(HostSpec.socketPath(absDir, session.sessionId))).toBe(true)
+            yield* session.stop
+          }).pipe(
+            Effect.scoped,
+            Effect.provide(
+              DetachedAgent.layer({ host, provider: "codex", replay: fixture("codex", "simple"), dir: relDir }).pipe(
+                Layer.provideMerge(NodeServices.layer)
+              )
+            )
+          )
+        } finally {
+          rmSync(absDir, { recursive: true, force: true })
+        }
+      }),
+    timeout
+  )
 })

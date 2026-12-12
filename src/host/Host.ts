@@ -50,7 +50,7 @@ import { maxSocketPathBytes, readFileSync, rmSync } from "../internal/node.ts"
 import * as Session from "../internal/session.ts"
 import * as TurnTracker from "../internal/turnTracker.ts"
 import * as ProcessTree from "../ProcessTree.ts"
-import type { TurnFailure, TurnOutcome, TurnSucceeded } from "../Turn.ts"
+import { Interrupted, type TurnFailure, type TurnOutcome, type TurnSucceeded } from "../Turn.ts"
 import * as EventFile from "./EventFile.ts"
 import * as HookBridge from "./HookBridge.ts"
 import {
@@ -111,22 +111,33 @@ const keepHookDelivery = () => false
  * @category constructors
  */
 export const makeOnce = (scope: Scope.Scope, limit: number) => {
-  /** Each call's result, to await. */
-  const results = new Map<string, Effect.Effect<unknown, unknown>>()
+  /** In-flight calls (never evicted until they settle). */
+  const inFlight = new Map<string, Effect.Effect<unknown, unknown>>()
+  /** Settled results, bounded to the last `limit` completed calls. */
+  const completed = new Map<string, Effect.Effect<unknown, unknown>>()
   return <A, E>(rpc: string, requestId: string, effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
     Effect.suspend(() => {
       const key = `${rpc}:${requestId}`
       // Only `rpc` stores results under `key`, and it always stores an `Effect<A, E>`; the map can't say so.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-      const existing = results.get(key) as Effect.Effect<A, E> | undefined
+      const existing = (inFlight.get(key) ?? completed.get(key)) as Effect.Effect<A, E> | undefined
       if (existing !== undefined) return existing
       const result = Deferred.makeUnsafe<A, E>()
-      results.set(key, Deferred.await(result))
-      if (results.size > limit) results.delete(results.keys().next().value!)
+      const awaited = Deferred.await(result)
+      inFlight.set(key, awaited)
       return effect.pipe(
-        Effect.onExit((exit) => Deferred.done(result, exit)),
+        Effect.onExit((exit) =>
+          Effect.sync(() => {
+            inFlight.delete(key)
+            if (limit > 0) {
+              completed.delete(key)
+              completed.set(key, awaited)
+              while (completed.size > limit) completed.delete(completed.keys().next().value!)
+            }
+          }).pipe(Effect.andThen(Deferred.done(result, exit)))
+        ),
         Effect.forkIn(scope),
-        Effect.andThen(Deferred.await(result))
+        Effect.andThen(awaited)
       )
     })
 }
@@ -213,14 +224,30 @@ export const makeLog = (
 
     // A resumed session's earlier hosts may have left events: number on from them.
     let file: EventFile.Writer | null = null
+    let firstOwn = 0
     if (persist !== null) {
       file = EventFile.openWriter(persist.path, persist.resumed ? (entry) => turns.observe(entry.event) : null)
       next = file.next
-      // Those hosts are gone: nothing of theirs is still running.
+      firstOwn = next
+      // If a previous host crashed mid-turn, persist its interruption so this host,
+      // event readers, and any subsequent resumes all see how that turn ended.
+      const unfinished = turns.running()
+      if (unfinished !== null) {
+        const recovered: AgentEvent = {
+          _tag: "TurnEnded",
+          turnId: unfinished,
+          outcome: Interrupted.make({ message: "the previous host ended before this turn finished" }),
+          usage: null,
+          cost: null,
+          raw: null
+        }
+        const entry: SeqEvent = { seq: next++, event: recovered }
+        file.append(entry)
+        buffer[entry.seq % max] = entry
+        turns.observe(recovered)
+      }
       turns.clearRunning()
     }
-    /** The first seq this host logged; the ring never holds anything older. */
-    const firstOwn = next
 
     const cacheOldest = () => Math.max(firstOwn, next - max)
     const oldest = () => (file !== null ? 0 : cacheOldest())

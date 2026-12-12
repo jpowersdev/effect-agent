@@ -485,7 +485,7 @@ export const layer = (
       /** Run with the layer's file services, so sessions and streams need none of their own. */
       const withFiles = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>): Effect.Effect<A, E> =>
         effect.pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.provideService(Path.Path, paths))
-      const dir = options.dir ?? (yield* defaultDir)
+      const dir = paths.resolve(options.dir ?? (yield* defaultDir))
       const onScopeClose = options.onScopeClose ?? "stop"
       const retainEvents = Duration.fromInputUnsafe(options.retainEvents ?? hostDefaults.retainEvents)
       const prune = withFiles(pruneEvents(dir, retainEvents))
