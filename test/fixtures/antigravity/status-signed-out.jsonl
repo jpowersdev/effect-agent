@@ -1,0 +1,4 @@
+{"dir":"out","msg":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"effect_agent","title":null,"version":"0.0.0"}}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true,"audio":false,"embeddedContext":true},"sessionCapabilities":{"resume":{},"fork":{},"close":{},"load":{},"list":{},"additionalDirectories":{}},"auth":{"logout":{}},"_meta":{"antigravity":{"tier":true,"systemPrompt":{"append":true}}}},"agentInfo":{"name":"Antigravity ACP Server","version":"1.5.13"},"authMethods":[{"id":"oauth-personal","name":"Log in with Google"}]}}}
+{"dir":"out","msg":{"jsonrpc":"2.0","id":2,"method":"session/list","params":{}}}
+{"dir":"in","msg":{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Authentication required"}}}

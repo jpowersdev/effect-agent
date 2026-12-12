@@ -35,6 +35,7 @@ const entryPoints: Record<
     path: "@jpowersdev/effect-agent",
     sample: ["Agent", "AgentFailed", "TurnEnded", "SessionId"],
   },
+  antigravity: { dir: "antigravity", path: "@jpowersdev/effect-agent/antigravity" },
   claude: { dir: "claude", path: "@jpowersdev/effect-agent/claude" },
   codex: { dir: "codex", path: "@jpowersdev/effect-agent/codex" },
   host: { dir: "host", path: "@jpowersdev/effect-agent/host" },

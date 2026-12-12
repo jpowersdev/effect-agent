@@ -5,7 +5,7 @@
 <h1 align="center">effect-agent</h1>
 
 <p align="center">
-  Effect-native control of coding-agent CLIs (Claude Code, Codex): live sessions with steering, resumable sessions, one normalized event stream, typed endings, and account status.
+  Effect-native control of coding-agent CLIs (Claude Code, Codex, Antigravity): live sessions with steering, resumable sessions, one normalized event stream, typed endings, and account status.
 </p>
 
 <p align="center">
@@ -57,29 +57,36 @@ Closing the scope ends the session and stops the agent process and everything it
 
 ## Providers
 
-Each provider is two layers: a transport (`ClaudeSdk`, `CodexAppServer`) and an `Agent` built on it.
+Each provider is two layers: a transport (`ClaudeSdk`, `CodexAppServer`, `AntigravityAcp`) and an `Agent` built on it.
 
-| | Claude | Codex |
-|---|---|---|
-| Transport | `@anthropic-ai/claude-agent-sdk` with its bundled Claude Code | `codex app-server` JSON-RPC, one process per session (via `ChildProcessSpawner`) |
-| Steer into the running turn | ✅ lands at the next tool boundary | ✅ `turn/steer` |
-| Resume, history | ✅ | ✅ |
-| Fork (`resume` with `fork: true`) | ✅ the SDK's `forkSession`, under an id this library picks | ✅ `thread/fork` |
-| Structured output (`outputSchema`) | ✅ the SDK's `outputFormat`, fixed when the session starts | ✅ `outputSchema` on every `turn/start`; the schema must be OpenAI's strict form |
-| Streaming (`stream`: `TextDelta`, `ThinkingDelta`) | ✅ the SDK's partial messages | ✅ `item/agentMessage/delta` and the reasoning deltas |
-| Cost | ✅ reported | 🟡 estimated: tokens × `CodexAgent.CodexPricing` (this release's prices unless you provide others) |
-| Spend cap | ✅ native (`maxBudgetUsd`) | 🟡 estimated, enforced by interrupting |
-| Usage-limit reset times | ✅ | ✅ |
-| Hooks | ✅ also detached (see Reattach) | ✅ also detached, through Codex's command hooks (see below) |
-| `disable.askUser` | ✅ | ✅ refused when called, on models that have an asynchronous ask tool (the model may still see it) |
-| `disable.subagents` | ✅ | ✅ refused when called (the model may still see the tools) |
-| `disable.tools` | ✅ any tool | ✅ any tool: removed where Codex has a switch, otherwise refused when called |
-| `mcp` (the machine's MCP servers, by allow/deny globs) | ✅ servers and claude.ai connectors | ✅ servers in Codex's config, checked by a hook (see below) |
-| `mcpServers` (a session's own MCP servers) | ✅ HTTP and stdio | ✅ HTTP and stdio, as thread config; names keep to `[A-Za-z0-9_]` |
-| Permissions | `ClaudeAgentOptions.permissionMode`: `bypassPermissions` (default), `dontAsk` with `allowedTools`, or `settings` (the settings files' `defaultMode` decides, as for `claude -p`) | `CodexAgentOptions.sandbox`: none by default, or `{ mode: "workspace-write" \| "read-only", mcpServerTools: "approve" }`; approvals always `never` (see `CodexSandbox`) |
-| Account `status` | ✅ via the SDK's experimental usage API | ✅ |
+| | Claude | Codex | Antigravity |
+|---|---|---|---|
+| Transport | `@anthropic-ai/claude-agent-sdk` with its bundled Claude Code | `codex app-server` JSON-RPC, one process per session (via `ChildProcessSpawner`) | `agy acp` JSON-RPC 2.0 (ACP v1), one process per session (via `ChildProcessSpawner`) |
+| Steer into the running turn | ✅ lands at the next tool boundary | ✅ `turn/steer` | ✅ concurrent `session/prompt` |
+| Resume, history | ✅ | ✅ | ✅ `session/resume`, `session/load` |
+| Fork (`resume` with `fork: true`) | ✅ the SDK's `forkSession`, under an id this library picks | ✅ `thread/fork` | ✅ `session/fork` (where the installed `agy` supports it) |
+| Structured output (`outputSchema`) | ✅ the SDK's `outputFormat`, fixed when the session starts | ✅ `outputSchema` on every `turn/start`; the schema must be OpenAI's strict form | ❌ not exposed over `agy acp` (`open` fails if passed) |
+| Streaming (`stream`: `TextDelta`, `ThinkingDelta`) | ✅ the SDK's partial messages | ✅ `item/agentMessage/delta` and the reasoning deltas | ✅ `agent_message_chunk` and `agent_thought_chunk` |
+| Cost | ✅ reported | 🟡 estimated: tokens × `CodexAgent.CodexPricing` (this release's prices unless you provide others) | 🟡 reported if ACP sends USD `cost`, else estimated: tokens × `AntigravityAgent.AntigravityPricing` |
+| Spend cap | ✅ native (`maxBudgetUsd`) | 🟡 estimated, enforced by interrupting | 🟡 estimated (or reported), enforced via `session/cancel` |
+| Usage-limit reset times | ✅ | ✅ | ✅ parsed from quota errors and `agy usage --json` |
+| Hooks | ✅ also detached (see Reattach) | ✅ also detached, through Codex's command hooks (see below) | ❌ `RunOptions.hooks` unsupported (`PreToolUse` has no context injection and `PostToolUse` has no tool output) |
+| `disable.askUser` | ✅ | ✅ refused when called, on models that have an asynchronous ask tool (the model may still see it) | ✅ refused via `PreToolUse` hook (`ask_question`) |
+| `disable.subagents` | ✅ | ✅ refused when called (the model may still see the tools) | ✅ refused via `PreToolUse` hook (`invoke_subagent`, `swarm`, etc.) |
+| `disable.tools` | ✅ any tool | ✅ any tool: removed where Codex has a switch, otherwise refused when called | ✅ any tool: refused via `PreToolUse` hook |
+| `mcp` (the machine's MCP servers, by allow/deny globs) | ✅ servers and claude.ai connectors | ✅ servers in Codex's config, checked by a hook (see below) | ✅ servers in `~/.gemini/config/mcp_config.json`, isolated by `--gemini-dir` and checked fail-closed by `PreToolUse` hook |
+| `mcpServers` (a session's own MCP servers) | ✅ HTTP and stdio | ✅ HTTP and stdio, as thread config; names keep to `[A-Za-z0-9_]` | ✅ HTTP and stdio via ACP `session/new`; names keep to `[A-Za-z0-9_-]` |
+| Permissions | `ClaudeAgentOptions.permissionMode`: `bypassPermissions` (default), `dontAsk` with `allowedTools`, or `settings` (the settings files' `defaultMode` decides, as for `claude -p`) | `CodexAgentOptions.sandbox`: none by default, or `{ mode: "workspace-write" \| "read-only", mcpServerTools: "approve" }`; approvals always `never` (see `CodexSandbox`) | `AntigravityAgentOptions.permissionMode`: `bypassPermissions` (default, `--dangerously-skip-permissions`) or `dontAsk` (declines prompts); optional `sandbox: true` (`--sandbox`) and `mode` |
+| Account `status` | ✅ via the SDK's experimental usage API | ✅ | ✅ auth check via `agy acp`, plus quota windows from `agy usage --json` (CLI v1.5.22+) |
 
 ✅ supported · 🟡 partly or estimated · ❌ not supported. `agent.capabilities` reports the same at runtime, plus the tool's version.
+
+Where Antigravity differs:
+
+- **Transport & auth.** Uses `@jpowersdev/effect-agent/antigravity` (`AntigravityAgent` + `AntigravityAcp`), speaking ACP v1 over stdio with `agy acp`. Reuses cached `agy` sign-in credentials automatically, and auto-authenticates via `GEMINI_API_KEY` or `GOOGLE_CLOUD_PROJECT` when present in the environment.
+- **Session isolation & enforcement via `--gemini-dir`.** Each session runs with a scoped temporary `--gemini-dir` whose `antigravity-cli` symlinks to `~/.gemini/antigravity-cli` (so auth and saved conversations stay intact), whose `config/mcp_config.json` is empty unless `mcp` is set, and whose `config/hooks.json` installs `PreToolUse` hooks that hard-refuse `disable.*` tools and fail-closed-check every MCP call (`call_mcp_tool` and eager `mcp_<server>_<tool>`). MCP tool calls emitted as `ToolCall` events are normalized to `mcp__<server>__<tool>` to match Claude and Codex.
+- **Model & effort selection.** Accepts either a base model id (`gemini-4-neon`, set via `session/set_config_option`) or a combined slug (`gemini-4-neon-high`, set via `session/set_model`), and maps `effort` to `thought_level`.
+- **Unsupported controls fail loudly.** Because `agy acp` has no JSON-schema API and Antigravity's `PreToolUse`/`PostToolUse` hooks cannot inject context or read tool outputs, `open` fails with `AgentError` if `outputSchema` or `hooks` are passed.
 
 Where Codex differs:
 
@@ -361,14 +368,19 @@ CodexAgent.layer().pipe(
   Layer.provide(CodexReplay.layer(recordingText)),
   Layer.provide(NodeServices.layer)
 )
+AntigravityAgent.layer().pipe(
+  Layer.provide(AntigravityReplay.layer(recordingText)),
+  Layer.provide(NodeServices.layer)
+)
 ```
 
-Record with the transports' `record` option. A Codex connection truncates the file and records until it closes; one that starts while another is recording (a `status` call during a session, say) isn't recorded. A Codex replay runs no commands, so it never calls your hooks; test those by calling them directly, or with a real `codex`. Claude recordings also capture SDK hook calls (the event, the CLI's input, what the hooks returned, and where in the frame stream they came). `ClaudeReplay` calls the session's own hooks at those points and reports what they answered to `onHook`. `test/conformance.test.ts` runs the same programs against both providers.
+Record with the transports' `record` option. A Codex or Antigravity connection truncates the file and records until it closes; one that starts while another is recording (a `status` call during a session, say) isn't recorded. A Codex or Antigravity replay runs no commands, so it never calls your hooks; test those by calling them directly, or with a real CLI. Claude recordings also capture SDK hook calls (the event, the CLI's input, what the hooks returned, and where in the frame stream they came). `ClaudeReplay` calls the session's own hooks at those points and reports what they answered to `onHook`. `test/conformance.test.ts` runs the same programs against all three providers.
 
 ```sh
 pnpm typecheck && pnpm lint && pnpm test
-node scripts/live-claude.ts   # live, against the real CLIs (small cost)
+node scripts/live-claude.ts       # live, against the real CLIs (small cost)
 node scripts/live-codex.ts
+node scripts/live-antigravity.ts
 ```
 
 To take a new Claude Code or Codex release (protocol check, SDK type diff, fixture refresh), follow [UPGRADING.md](UPGRADING.md).

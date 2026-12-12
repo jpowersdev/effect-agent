@@ -5,6 +5,11 @@
   "runExamples": true,
   "outDir": "site/.docgen",
   "exclude": [
+    "src/antigravity/protocol.ts",
+    "src/antigravity/AntigravityEvents.ts",
+    "src/antigravity/AntigravityHooks.ts",
+    "src/antigravity/AntigravityPrices.ts",
+    "src/antigravity/AntigravityPricingRef.ts",
     "src/codex/protocol.ts",
     "src/codex/CodexPrices.ts",
     "src/codex/CodexPricingRef.ts",
@@ -32,6 +37,9 @@
     "paths": {
       "@jpowersdev/effect-agent": [
         "../../../src/index.ts"
+      ],
+      "@jpowersdev/effect-agent/antigravity": [
+        "../../../src/antigravity/index.ts"
       ],
       "@jpowersdev/effect-agent/claude": [
         "../../../src/claude/index.ts"

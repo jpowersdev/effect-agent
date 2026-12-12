@@ -120,6 +120,7 @@ const notDropped = <E>(cause: Cause.Cause<E>): Cause.Cause<Exclude<E, RpcClientE
 import * as Launcher from "../Launcher.ts"
 import * as ProcessTree from "../ProcessTree.ts"
 import * as EventFile from "./EventFile.ts"
+import { AntigravityPricing } from "../antigravity/AntigravityPricingRef.ts"
 import { CodexPricing } from "../codex/CodexPricingRef.ts"
 
 /**
@@ -940,12 +941,14 @@ export const layer = (
             ...(hookNames(run.hooks).length > 0 && { hooks: true }),
             ...(options.claude !== undefined && { claude: options.claude }),
             ...(options.codex !== undefined && { codex: options.codex }),
+            ...(options.antigravity !== undefined && { antigravity: options.antigravity }),
             ...(options.replay !== undefined && { replay: options.replay }),
             ...(options.replayKnownSessions !== undefined && { replayKnownSessions: options.replayKnownSessions }),
             ...(options.replayHookLog !== undefined && { replayHookLog: options.replayHookLog }),
             run: settingsOf(run),
             // Read here, where the caller can provide it; the host only does the math.
             ...(provider === "codex" && { codexPricing: yield* CodexPricing }),
+            ...(provider === "antigravity" && { antigravityPricing: yield* AntigravityPricing }),
             dir,
             ...(options.maxEvents !== undefined && { maxEvents: options.maxEvents }),
             ...(options.orphanTimeout !== undefined && { orphanTimeout: Duration.toMillis(Duration.fromInputUnsafe(options.orphanTimeout)) }),

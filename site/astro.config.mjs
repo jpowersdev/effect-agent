@@ -31,6 +31,7 @@ export default defineConfig({
           label: "API reference",
           items: [
             { label: "effect-agent", items: [{ autogenerate: { directory: "api/core" } }] },
+            { label: "effect-agent/antigravity", items: [{ autogenerate: { directory: "api/antigravity" } }] },
             { label: "effect-agent/claude", items: [{ autogenerate: { directory: "api/claude" } }] },
             { label: "effect-agent/codex", items: [{ autogenerate: { directory: "api/codex" } }] },
             { label: "effect-agent/host", items: [{ autogenerate: { directory: "api/host" } }] },

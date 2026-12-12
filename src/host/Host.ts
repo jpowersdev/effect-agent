@@ -61,6 +61,7 @@ import * as Session from "../internal/session.ts"
 import * as TurnTracker from "../internal/turnTracker.ts"
 import * as ProcessTree from "../ProcessTree.ts"
 import * as EventFile from "./EventFile.ts"
+import { AntigravityPricing } from "../antigravity/AntigravityPricingRef.ts"
 import { CodexPricing } from "../codex/CodexPricingRef.ts"
 import * as HookBridge from "./HookBridge.ts"
 
@@ -442,9 +443,16 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
 
       const providerContext = yield* Layer.build(providerLayer(spec))
       const built = Context.get(providerContext, Agent)
-      const pricing = spec.codexPricing
+      const codexPricing = spec.codexPricing
+      const antigravityPricing = spec.antigravityPricing
+      const providePricing = <A, E, R>(self: Effect.Effect<A, E, R>) => {
+        const withCodex = codexPricing !== undefined ? Effect.provideService(self, CodexPricing, codexPricing) : self
+        return antigravityPricing !== undefined ? Effect.provideService(withCodex, AntigravityPricing, antigravityPricing) : withCodex
+      }
       const agent: typeof built =
-        pricing === undefined ? built : { ...built, open: (runOptions) => built.open(runOptions).pipe(Effect.provideService(CodexPricing, pricing)) }
+        codexPricing === undefined && antigravityPricing === undefined
+          ? built
+          : { ...built, open: (runOptions) => providePricing(built.open(runOptions)) }
 
       // ---- hooks: forwarded to an attached client ----
       /** Bound once connections are tracked (below). */

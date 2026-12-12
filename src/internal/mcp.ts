@@ -56,12 +56,16 @@ export const policy = (mcp: NonNullable<RunSettings["mcp"]>): Policy => ({
  *
  * @internal
  */
-export const serverNameProblem = (mcpServers: RunSettings["mcpServers"], provider: "claude" | "codex"): string | null => {
+export const serverNameProblem = (
+  mcpServers: RunSettings["mcpServers"],
+  provider: "claude" | "codex" | "antigravity",
+): string | null => {
   // The characters each provider keeps in a server name; any other becomes `_`.
-  const [keeps, kept] = provider === "claude" ? [/^[A-Za-z0-9_-]+$/, "[A-Za-z0-9_-]"] : [/^[A-Za-z0-9_]+$/, "[A-Za-z0-9_]"]
+  const [keeps, kept] = provider === "codex" ? [/^[A-Za-z0-9_]+$/, "[A-Za-z0-9_]"] : [/^[A-Za-z0-9_-]+$/, "[A-Za-z0-9_-]"]
   const name = Arr.findFirst(Record.keys(mcpServers ?? {}), (n) => !keeps.test(n))
   if (Option.isNone(name)) return null
-  return `mcpServers: ${provider === "claude" ? "Claude" : "Codex"} would rename the server ${Json.stringify(name.value)}, so mcp globs couldn't match it; use only ${kept}`
+  const label = provider === "claude" ? "Claude" : provider === "codex" ? "Codex" : "Antigravity"
+  return `mcpServers: ${label} would rename the server ${Json.stringify(name.value)}, so mcp globs couldn't match it; use only ${kept}`
 }
 
 /**
