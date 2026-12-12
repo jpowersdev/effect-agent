@@ -24,8 +24,11 @@ const source = "https://developers.openai.com/api/docs/pricing"
 const target = new URL("../src/codex/CodexPrices.ts", import.meta.url)
 const check = process.argv.includes("--check")
 
-class PageChanged extends Schema.TaggedError<PageChanged, { readonly brand: unique symbol }>()("PageChanged", { message: Schema.String }) {}
-const changed = (message: string) => PageChanged.make({ message: `${message} (${source} changed shape; update scripts/codex-pricing.ts)` })
+class PageChanged extends Schema.TaggedError<PageChanged, { readonly brand: unique symbol }>()("PageChanged", {
+  message: Schema.String
+}) {}
+const changed = (message: string) =>
+  PageChanged.make({ message: `${message} (${source} changed shape; update scripts/codex-pricing.ts)` })
 
 // ---------------------------------------------------------------------------
 // Astro island props
@@ -39,7 +42,7 @@ interface Island {
 }
 
 const unescape = (s: string) =>
-  s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
+  s.replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
 
 /** Astro serializes each value as `[type, value]`: 0 a plain value (objects hold serialized values), 1 an array. */
 const deserialize = (value: unknown): unknown => {
@@ -58,7 +61,7 @@ const deserializeObject = (o: object) => Object.fromEntries(Object.entries(o).ma
 const islands = (html: string): Array<Island> => {
   const panes = [...html.matchAll(/<[a-z]+\b[^>]*data-content-switcher-pane="true"[^>]*>/g)].map((m) => ({
     at: m.index,
-    value: /data-value="([^"]*)"/.exec(m[0])?.[1] ?? null,
+    value: /data-value="([^"]*)"/.exec(m[0])?.[1] ?? null
   }))
   return [...html.matchAll(/<astro-island\b[^>]*>/g)].flatMap((m) => {
     const component = /component-export="([^"]*)"/.exec(m[0])?.[1]
@@ -76,7 +79,10 @@ const islands = (html: string): Array<Island> => {
 /** A price cell: USD per million tokens, or `-` / null where the model has none. */
 const Cell = Schema.Union([Schema.Finite, Schema.Literal("-"), Schema.Null])
 /** A model name: a plain string, or `{ label, deprecated }` for a model the page marks as deprecated (still priced, so kept). */
-const Name = Schema.Union([Schema.String, Schema.Struct({ label: Schema.String, deprecated: Schema.optionalKey(Schema.Boolean) })])
+const Name = Schema.Union([
+  Schema.String,
+  Schema.Struct({ label: Schema.String, deprecated: Schema.optionalKey(Schema.Boolean) })
+])
 const nameOf = (name: typeof Name.Type) => (typeof name === "string" ? name : name.label)
 
 /**
@@ -88,17 +94,19 @@ const TextRow = Schema.Union([Schema.Tuple([Name, Cell, Cell, Cell, Cell]), Sche
 const TextTable = Schema.Struct({
   tier: Schema.String,
   modelGroup: Schema.optionalKey(Schema.String),
-  rows: Schema.Array(TextRow),
+  rows: Schema.Array(TextRow)
 })
 
 const Heading = Schema.Union([
   Schema.String,
-  Schema.Struct({ tooltipHeading: Schema.Struct({ label: Schema.String }) }).pipe(Schema.encodeKeys({ tooltipHeading: "__pricingTooltipHeading" })),
+  Schema.Struct({ tooltipHeading: Schema.Struct({ label: Schema.String }) }).pipe(
+    Schema.encodeKeys({ tooltipHeading: "__pricingTooltipHeading" })
+  )
 ])
 const Row = Schema.Array(Schema.Unknown)
 const GroupedTable = Schema.Struct({
   headings: Schema.Array(Heading),
-  groups: Schema.Array(Schema.Struct({ model: Schema.String, rows: Schema.Array(Row) })),
+  groups: Schema.Array(Schema.Struct({ model: Schema.String, rows: Schema.Array(Row) }))
 })
 
 /** `gpt-5.5 (<272K context length)` is the short-context rate, which is the one kept; any other decoration fails. */
@@ -108,21 +116,29 @@ const modelId = (name: string) => {
   return id
 }
 
-const price = (model: string, cells: { readonly input: unknown; readonly cachedInput: unknown; readonly output: unknown }): ModelPrice => {
+const price = (
+  model: string,
+  cells: { readonly input: unknown; readonly cachedInput: unknown; readonly output: unknown }
+): ModelPrice => {
   const { input, cachedInput, output } = cells
   if (typeof input !== "number" || typeof output !== "number") throw changed(`${model} has no input or output price`)
   return { input, ...(typeof cachedInput === "number" && { cachedInput }), output }
 }
 
 const textPrices = (all: ReadonlyArray<Island>) =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const tables = yield* Effect.forEach(
       all.filter((i) => i.component === "TextTokenPricingTables"),
-      (i) => Schema.decodeUnknownEffect(TextTable)(i.props).pipe(Effect.mapError((e) => changed(`TextTokenPricingTables: ${e.message}`))),
-      { concurrency: 1 },
+      (i) =>
+        Schema.decodeUnknownEffect(TextTable)(i.props).pipe(
+          Effect.mapError((e) => changed(`TextTokenPricingTables: ${e.message}`))
+        ),
+      { concurrency: 1 }
     )
     const standard = tables.filter((t) => t.tier === "standard" && t.modelGroup === undefined)
-    if (standard.length !== 1) return yield* changed(`${standard.length} standard flagship text-token tables, expected 1`)
+    if (standard.length !== 1) {
+      return yield* changed(`${standard.length} standard flagship text-token tables, expected 1`)
+    }
     return standard[0].rows.map((row): readonly [string, ModelPrice] => {
       const id = modelId(nameOf(row[0]))
       const [input, cachedInput, output] = row.length === 5 ? [row[1], row[2], row[4]] : [row[1], row[2], row[3]]
@@ -131,10 +147,12 @@ const textPrices = (all: ReadonlyArray<Island>) =>
   })
 
 const codexPrices = (all: ReadonlyArray<Island>) =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const found: Array<readonly [string, ModelPrice]> = []
     for (const island of all.filter((i) => i.component === "GroupedPricingTable" && i.pane === "standard")) {
-      const table = yield* Schema.decodeUnknownEffect(GroupedTable)(island.props).pipe(Effect.mapError((e) => changed(`GroupedPricingTable: ${e.message}`)))
+      const table = yield* Schema.decodeUnknownEffect(GroupedTable)(island.props).pipe(
+        Effect.mapError((e) => changed(`GroupedPricingTable: ${e.message}`))
+      )
       const group = table.groups.find((g) => g.model === "Codex")
       if (group === undefined) continue
       const labels = table.headings.map((h) => (typeof h === "string" ? h : h.tooltipHeading.label))
@@ -144,7 +162,12 @@ const codexPrices = (all: ReadonlyArray<Island>) =>
         if (at < 1) throw changed(`Codex table has no "${label}" column`)
         return at - 1
       }
-      const [model, input, output, cachedInput] = [column("Model"), column("Input"), column("Output"), column("Cached input")]
+      const [model, input, output, cachedInput] = [
+        column("Model"),
+        column("Input"),
+        column("Output"),
+        column("Cached input")
+      ]
       for (const row of group.rows) {
         const name = Schema.decodeUnknownOption(Name)(row[model])
         if (name._tag === "None") throw changed("Codex row without a model name")
@@ -160,7 +183,8 @@ const codexPrices = (all: ReadonlyArray<Island>) =>
 // The file
 // ---------------------------------------------------------------------------
 
-const render = (asOf: string, prices: PriceTable) => `/**
+const render = (asOf: string, prices: PriceTable) =>
+  `/**
  * Generated by \`node scripts/codex-pricing.ts\` from ${source}: the
  * standard tier, text tokens, short-context rates, USD per million tokens.
  * Don't edit by hand; run the script.
@@ -182,7 +206,10 @@ export const prices: PriceTable = ${JSON.stringify(prices, null, 2).replace(/"([
 const current = (): { readonly asOf: string; readonly prices: string } | null => {
   try {
     const text = readFileSync(target, "utf8")
-    return { asOf: /export const asOf = "([^"]*)"/.exec(text)?.[1] ?? "", prices: text.slice(text.indexOf("export const prices")) }
+    return {
+      asOf: /export const asOf = "([^"]*)"/.exec(text)?.[1] ?? "",
+      prices: text.slice(text.indexOf("export const prices"))
+    }
   } catch {
     return null
   }
@@ -190,7 +217,7 @@ const current = (): { readonly asOf: string; readonly prices: string } | null =>
 
 /** One price per model: a model the page prices twice, differently, fails. */
 const merge = (entries: ReadonlyArray<readonly [string, ModelPrice]>) =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const prices: Record<string, ModelPrice> = {}
     for (const [id, p] of entries) {
       const seen = prices[id]
@@ -202,9 +229,11 @@ const merge = (entries: ReadonlyArray<readonly [string, ModelPrice]>) =>
     return prices
   })
 
-const main = Effect.gen(function* () {
+const main = Effect.gen(function*() {
   const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk)
-  const html = yield* client.get(source, { headers: { "user-agent": "effect-agent/codex-pricing" } }).pipe(Effect.flatMap((r) => r.text))
+  const html = yield* client.get(source, { headers: { "user-agent": "effect-agent/codex-pricing" } }).pipe(
+    Effect.flatMap((r) => r.text)
+  )
   const all = islands(html)
   const prices = yield* merge([...(yield* textPrices(all)), ...(yield* codexPrices(all))])
   const sorted = Object.fromEntries(Object.entries(prices).toSorted(([a], [b]) => a.localeCompare(b)))

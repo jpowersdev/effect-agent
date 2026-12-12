@@ -32,7 +32,7 @@ const outputSchema = {
   type: "object",
   properties: { verdict: { type: "string", enum: ["page", "ignore"] }, confidence: { type: "number" } },
   required: ["verdict", "confidence"],
-  additionalProperties: false,
+  additionalProperties: false
 }
 const answer = { verdict: "page", confidence: 0.75 }
 
@@ -57,7 +57,7 @@ const dirs = () => {
   return { root, cwd, home }
 }
 
-const claude: Effect.Effect<World, never, Scope.Scope> = Effect.gen(function* () {
+const claude: Effect.Effect<World, never, Scope.Scope> = Effect.gen(function*() {
   const mock = yield* MockMessages.make
   const { root, cwd, home } = dirs()
   const env = {
@@ -66,50 +66,56 @@ const claude: Effect.Effect<World, never, Scope.Scope> = Effect.gen(function* ()
     ANTHROPIC_API_KEY: "sk-mock",
     ANTHROPIC_BASE_URL: mock.baseUrl,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    CLAUDE_CODE_OAUTH_TOKEN: undefined,
+    CLAUDE_CODE_OAUTH_TOKEN: undefined
   }
   return {
     run: (options = {}) => ({ cwd, env, model: "claude-haiku-5-5", ...options }),
     layer: ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()), Layer.provide(NodeServices.layer)),
-    detached: DetachedAgent.layer({ host, provider: "claude", dir: join(root, "hosts") }).pipe(Layer.provide(NodeServices.layer)),
+    detached: DetachedAgent.layer({ host, provider: "claude", dir: join(root, "hosts") }).pipe(
+      Layer.provide(NodeServices.layer)
+    ),
     // Claude Code gives the model a tool to answer with.
     answer: (value) => void mock.script.push({ name: "StructuredOutput", input: value }),
-    sentSchema: () => JSON.stringify(mock.requests.at(-1)?.schemas["StructuredOutput"]),
+    sentSchema: () => JSON.stringify(mock.requests.at(-1)?.schemas["StructuredOutput"])
   }
 })
 
-const codex: Effect.Effect<World, never, Scope.Scope> = Effect.gen(function* () {
+const codex: Effect.Effect<World, never, Scope.Scope> = Effect.gen(function*() {
   const mock = yield* MockResponses.make
   const { root, cwd, home } = dirs()
   const env = { HOME: root, CODEX_HOME: home }
   return {
     run: (options = {}) => ({ cwd, env, model: "gpt-5.5", ...options }),
-    layer: CodexAgent.layer().pipe(Layer.provide(CodexAppServer.layer({ args: mock.args })), Layer.provide(NodeServices.layer)),
-    detached: DetachedAgent.layer({ host, provider: "codex", codex: { args: mock.args }, dir: join(root, "hosts") }).pipe(Layer.provide(NodeServices.layer)),
+    layer: CodexAgent.layer().pipe(
+      Layer.provide(CodexAppServer.layer({ args: mock.args })),
+      Layer.provide(NodeServices.layer)
+    ),
+    detached: DetachedAgent.layer({ host, provider: "codex", codex: { args: mock.args }, dir: join(root, "hosts") })
+      .pipe(Layer.provide(NodeServices.layer)),
     // The API holds the model's last message to the schema.
     answer: (value) => void mock.script.push(MockResponses.message(JSON.stringify(value))),
-    sentSchema: () => JSON.stringify(mock.requests.at(-1)?.text),
+    sentSchema: () => JSON.stringify(mock.requests.at(-1)?.text)
   }
 })
 
 const providers = [
   { name: "claude", world: claude, skip: false },
-  { name: "codex", world: codex, skip: !hasCodex },
+  { name: "codex", world: codex, skip: !hasCodex }
 ] as const
 
 describe.each(providers)("$name", (provider) => {
   it.live.skipIf(provider.skip)(
     "every turn of a session with outputSchema succeeds with the answer parsed",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const w = yield* provider.world
-        yield* Effect.gen(function* () {
+        yield* Effect.gen(function*() {
           const session = yield* (yield* Agent).open(w.run({ outputSchema }))
           w.answer(answer)
           const first = yield* session.turn("go")
           expect(first.structured).toEqual(answer)
           // The schema itself was sent, not a description of it.
-          expect(w.sentSchema()).toContain('"enum":["page","ignore"]')
+          expect(w.sentSchema()).toContain("\"enum\":[\"page\",\"ignore\"]")
           // The session's, so the next turn is held to it too.
           w.answer({ verdict: "ignore", confidence: 0 })
           const second = yield* session.turn("again")
@@ -117,15 +123,15 @@ describe.each(providers)("$name", (provider) => {
           yield* session.end
         }).pipe(Effect.provide(w.layer), Effect.scoped)
       }).pipe(Effect.scoped),
-    timeout,
+    timeout
   )
 
   it.live.skipIf(provider.skip)(
     "a turn that ends without an answer in the schema fails StructuredOutputFailed",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const w = yield* provider.world
-        yield* Effect.gen(function* () {
+        yield* Effect.gen(function*() {
           const session = yield* (yield* Agent).open(w.run({ outputSchema }))
           // The stand-in says "done", which is no answer on either provider.
           const error = yield* session.turn("go").pipe(Effect.flip)
@@ -133,36 +139,36 @@ describe.each(providers)("$name", (provider) => {
           yield* session.end
         }).pipe(Effect.provide(w.layer), Effect.scoped)
       }).pipe(Effect.scoped),
-    timeout,
+    timeout
   )
 
   it.live.skipIf(provider.skip)(
     "without outputSchema a turn has no structured",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const w = yield* provider.world
-        yield* Effect.gen(function* () {
+        yield* Effect.gen(function*() {
           const session = yield* (yield* Agent).open(w.run())
           const outcome = yield* session.turn("go")
           expect(outcome).not.toHaveProperty("structured")
           yield* session.end
         }).pipe(Effect.provide(w.layer), Effect.scoped)
       }).pipe(Effect.scoped),
-    timeout,
+    timeout
   )
 
   it.live.skipIf(provider.skip)(
     "a session host takes outputSchema, and the answer crosses to the client",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const w = yield* provider.world
-        yield* Effect.gen(function* () {
+        yield* Effect.gen(function*() {
           const session = yield* (yield* Agent).open(w.run({ outputSchema }))
           w.answer(answer)
           const outcome = yield* session.turn("go")
           expect(outcome.structured).toEqual(answer)
         }).pipe(Effect.provide(w.detached), Effect.scoped)
       }).pipe(Effect.scoped),
-    timeout,
+    timeout
   )
 })

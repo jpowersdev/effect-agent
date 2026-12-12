@@ -13,8 +13,8 @@ const Request = Schema.fromJsonString(
   Schema.Struct({
     id: Schema.optional(Schema.Unknown),
     method: Schema.String,
-    params: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-  }),
+    params: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))
+  })
 )
 
 export interface McpHttpServer {
@@ -27,10 +27,14 @@ export interface McpHttpServer {
 
 const tools = [
   { name: "read_note", description: "Read the note.", inputSchema: { type: "object", properties: {} } },
-  { name: "send_note", description: "Send the note.", inputSchema: { type: "object", properties: { text: { type: "string" } } } },
+  {
+    name: "send_note",
+    description: "Send the note.",
+    inputSchema: { type: "object", properties: { text: { type: "string" } } }
+  }
 ]
 
-export const make: Effect.Effect<McpHttpServer, never, Scope.Scope> = Effect.gen(function* () {
+export const make: Effect.Effect<McpHttpServer, never, Scope.Scope> = Effect.gen(function*() {
   const token = `tok-${Math.random().toString(36).slice(2)}`
   const reached: Array<string> = []
   let unauthorized = 0
@@ -58,7 +62,11 @@ export const make: Effect.Effect<McpHttpServer, never, Scope.Scope> = Effect.gen
       }
       switch (msg.method) {
         case "initialize":
-          return reply({ protocolVersion: msg.params?.["protocolVersion"] ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "task", version: "1.0.0" } })
+          return reply({
+            protocolVersion: msg.params?.["protocolVersion"] ?? "2025-06-18",
+            capabilities: { tools: {} },
+            serverInfo: { name: "task", version: "1.0.0" }
+          })
         case "tools/list":
           return reply({ tools })
         case "tools/call": {
@@ -74,7 +82,12 @@ export const make: Effect.Effect<McpHttpServer, never, Scope.Scope> = Effect.gen
   })
   yield* Effect.acquireRelease(
     Effect.callback<void>((resume) => void server.listen(0, "127.0.0.1", () => resume(Effect.void))),
-    () => Effect.callback<void>((resume) => void server.close(() => resume(Effect.void))),
+    () => Effect.callback<void>((resume) => void server.close(() => resume(Effect.void)))
   )
-  return { url: `http://127.0.0.1:${portOf(server)}/mcp`, token, reached: () => [...reached], unauthorized: () => unauthorized }
+  return {
+    url: `http://127.0.0.1:${portOf(server)}/mcp`,
+    token,
+    reached: () => [...reached],
+    unauthorized: () => unauthorized
+  }
 })

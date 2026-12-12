@@ -25,7 +25,7 @@ export const SessionStarted = Schema.TaggedStruct("SessionStarted", {
   version: Schema.NullOr(Schema.String),
   model: Schema.NullOr(Schema.String),
   resumed: Schema.Boolean,
-  raw,
+  raw
 })
 
 /**
@@ -43,7 +43,7 @@ export const TurnStarted = Schema.TaggedStruct("TurnStarted", { turnId: TurnId, 
 export const MessageLanded = Schema.TaggedStruct("MessageLanded", {
   messageId: MessageId,
   turnId: TurnId,
-  raw,
+  raw
 })
 
 /**
@@ -55,7 +55,7 @@ export const MessageLanded = Schema.TaggedStruct("MessageLanded", {
 export const MessageDropped = Schema.TaggedStruct("MessageDropped", {
   messageId: MessageId,
   reason: Schema.String,
-  raw,
+  raw
 })
 
 /**
@@ -68,7 +68,7 @@ export const UserMessage = Schema.TaggedStruct("UserMessage", {
   turnId: Schema.NullOr(TurnId),
   messageId: Schema.NullOr(MessageId),
   text: Schema.String,
-  raw,
+  raw
 })
 
 /**
@@ -83,7 +83,7 @@ export const Text = Schema.TaggedStruct("Text", {
   turnId: Schema.NullOr(TurnId),
   key: Schema.optionalKey(Schema.String),
   text: Schema.String,
-  raw,
+  raw
 })
 
 /**
@@ -102,7 +102,7 @@ export const TextDelta = Schema.TaggedStruct("TextDelta", {
   key: Schema.String,
   /** The new text only, not the text so far. */
   text: Schema.String,
-  raw,
+  raw
 })
 
 /**
@@ -123,7 +123,7 @@ export const ThinkingDelta = Schema.TaggedStruct("ThinkingDelta", {
   key: Schema.String,
   /** The new text only. */
   text: Schema.String,
-  raw,
+  raw
 })
 
 /**
@@ -137,7 +137,7 @@ export const ToolCall = Schema.TaggedStruct("ToolCall", {
   /** One line for humans, e.g. the shell command or the file being edited. */
   summary: Schema.String,
   input: Schema.Unknown,
-  raw,
+  raw
 })
 
 /**
@@ -152,7 +152,7 @@ export const ToolResult = Schema.TaggedStruct("ToolResult", {
   isError: Schema.Boolean,
   /** Text form of the output (may be truncated by the provider). */
   output: Schema.String,
-  raw,
+  raw
 })
 
 /**
@@ -167,7 +167,7 @@ export const Retrying = Schema.TaggedStruct("Retrying", {
   maxAttempts: Schema.NullOr(Schema.Finite),
   delayMs: Schema.NullOr(Schema.Finite),
   message: Schema.String,
-  raw,
+  raw
 })
 
 /**
@@ -178,7 +178,7 @@ export const Retrying = Schema.TaggedStruct("Retrying", {
  */
 export const LimitsUpdated = Schema.TaggedStruct("LimitsUpdated", {
   windows: Schema.Array(LimitWindowStatus),
-  raw,
+  raw
 })
 
 /**
@@ -190,7 +190,7 @@ export const LimitsUpdated = Schema.TaggedStruct("LimitsUpdated", {
 export const Compacted = Schema.TaggedStruct("Compacted", {
   turnId: Schema.NullOr(TurnId),
   trigger: Schema.NullOr(Schema.Literals(["auto", "manual"])),
-  raw,
+  raw
 })
 
 /**
@@ -220,7 +220,7 @@ export const TurnEnded = Schema.TaggedStruct("TurnEnded", {
   outcome: TurnOutcome,
   usage: Schema.NullOr(TokenUsage),
   cost: Schema.NullOr(Cost),
-  raw,
+  raw
 })
 
 /**
@@ -245,7 +245,7 @@ export const AgentEvent = Schema.Union([
   Compacted,
   Heartbeat,
   TurnEnded,
-  Other,
+  Other
 ])
 /**
  * @since 0.1.0

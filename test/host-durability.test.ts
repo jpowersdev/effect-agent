@@ -19,12 +19,20 @@ import {
   rmSync,
   statSync,
   utimesSync,
-  writeFileSync,
+  writeFileSync
 } from "node:fs"
 import { join } from "node:path"
-import { AgentError, type AgentEvent, ConnectionLost, MessageId, SessionId, SessionNotFound, TurnId } from "../src/index.ts"
-import { AgentHosts, HostSpec, DetachedAgent, type SeqEvent } from "../src/host/index.ts"
 import * as Host from "../src/host/Host.ts"
+import { AgentHosts, DetachedAgent, HostSpec, type SeqEvent } from "../src/host/index.ts"
+import {
+  AgentError,
+  type AgentEvent,
+  ConnectionLost,
+  MessageId,
+  SessionId,
+  SessionNotFound,
+  TurnId
+} from "../src/index.ts"
 import { host } from "./support/hostCommand.ts"
 import { liveHosts, liveNode, tmpRoot } from "./support/node.ts"
 
@@ -52,15 +60,27 @@ afterAll(async () => {
 const fixture = (provider: string, name: string) => join(import.meta.dirname, "fixtures", provider, `${name}.jsonl`)
 
 const providers = [
-  { name: "claude", cwd: "/tmp/effect-agent-replay", simple: "simple-turn", interrupt: "interrupt-then-turn", killed: "process-killed" },
-  { name: "codex", cwd: "/tmp/effect-agent-live/codex/work", simple: "simple", interrupt: "interrupt", killed: "process-killed" },
+  {
+    name: "claude",
+    cwd: "/tmp/effect-agent-replay",
+    simple: "simple-turn",
+    interrupt: "interrupt-then-turn",
+    killed: "process-killed"
+  },
+  {
+    name: "codex",
+    cwd: "/tmp/effect-agent-live/codex/work",
+    simple: "simple",
+    interrupt: "interrupt",
+    killed: "process-killed"
+  }
 ] as const
 
 const failureOf = <A, E>(exit: Exit.Exit<A, E>) =>
   Exit.isFailure(exit) ? exit.cause.pipe(Cause.findErrorOption, Option.getOrUndefined) : undefined
 
 const waitUntil = (cond: () => boolean, what: string, timeout = Duration.seconds(10)) =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const deadline = Date.now() + Duration.toMillis(timeout)
     while (Date.now() < deadline) {
       if (cond()) return undefined
@@ -71,12 +91,12 @@ const waitUntil = (cond: () => boolean, what: string, timeout = Duration.seconds
 
 /** Run a stream in the background, collecting into an array. */
 const collect = <A, E>(stream: Stream.Stream<A, E>) =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const items: Array<A> = []
     const fiber = yield* stream.pipe(
       Stream.runForEach((a) => Effect.sync(() => items.push(a))),
       Effect.exit,
-      Effect.forkScoped,
+      Effect.forkScoped
     )
     return { items, fiber }
   })
@@ -86,7 +106,9 @@ const range = (from: number, to: number) => Array.from({ length: to - from + 1 }
 const tags = (events: ReadonlyArray<AgentEvent>) => events.map((e) => e._tag)
 
 /** A line of the events file: an event with its seq, or the ending. */
-const FileLine = Schema.fromJsonString(Schema.Struct({ seq: Schema.optional(Schema.Finite), ended: Schema.optional(Schema.Unknown) }))
+const FileLine = Schema.fromJsonString(
+  Schema.Struct({ seq: Schema.optional(Schema.Finite), ended: Schema.optional(Schema.Unknown) })
+)
 
 const fileLines = (d: string, sessionId: string) =>
   readFileSync(HostSpec.eventsPath(d, sessionId), "utf8")
@@ -95,7 +117,8 @@ const fileLines = (d: string, sessionId: string) =>
     .map((l) => Schema.decodeSync(FileLine)(l))
 
 /** The events file's seqs, line by line. */
-const fileSeqs = (d: string, sessionId: string) => fileLines(d, sessionId).flatMap((l) => (l.seq !== undefined ? [l.seq] : []))
+const fileSeqs = (d: string, sessionId: string) =>
+  fileLines(d, sessionId).flatMap((l) => (l.seq !== undefined ? [l.seq] : []))
 
 /** The file's ending line (`{ ended }`), if it has one; it must be the last line. */
 const fileEnding = (d: string, sessionId: string) => {
@@ -112,7 +135,8 @@ const hostLog = (d: string, sessionId: string) => {
     return ""
   }
 }
-const drops = (d: string, sessionId: string) => hostLog(d, sessionId).split("\n").filter((l) => l.includes("dropping")).length
+const drops = (d: string, sessionId: string) =>
+  hostLog(d, sessionId).split("\n").filter((l) => l.includes("dropping")).length
 
 /** Plant an events file last written an hour ago. */
 const plantExpired = (d: string, sessionId: string) => {
@@ -132,13 +156,15 @@ const toolCallTurn = (events: ReadonlyArray<AgentEvent>) => {
 
 for (const p of providers) {
   const layer = (name: string, options: Partial<DetachedAgent.DetachedAgentOptions> = {}) =>
-    DetachedAgent.layer({ host, provider: p.name, replay: fixture(p.name, name), dir, ...options }).pipe(Layer.provide(NodeServices.layer))
+    DetachedAgent.layer({ host, provider: p.name, replay: fixture(p.name, name), dir, ...options }).pipe(
+      Layer.provide(NodeServices.layer)
+    )
 
   describe(`host events file: ${p.name}`, () => {
     it.live(
       "a catch-up older than the cache reads the file, then the cache and live events, with no gap or duplicate",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const session = yield* (yield* AgentHosts).open({ cwd: p.cwd })
           started.add(session.hostPid)
           // Subscribed before `send`, so no event after it can be missed.
@@ -175,16 +201,16 @@ for (const p of providers) {
           expect(all.items.some((e) => e.event._tag === "TurnEnded" && e.event.turnId === next.turnId)).toBe(true)
           expect(fileSeqs(dir, session.sessionId)).toEqual(range(0, last))
         }).pipe(Effect.scoped, Effect.provide(layer(p.interrupt, { maxEvents: 2 }))),
-      timeout,
+      timeout
     )
 
     it.live(
       "AgentHosts.events follows a live host, and reads an ended session's log from its file",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const hosts = yield* AgentHosts
           const { sessionId, hostPid, live, followed } = yield* Effect.scoped(
-            Effect.gen(function* () {
+            Effect.gen(function*() {
               const session = yield* hosts.open({ cwd: p.cwd })
               started.add(session.hostPid)
               const following = yield* collect(hosts.events(session.sessionId))
@@ -194,8 +220,13 @@ for (const p of providers) {
               yield* session.end
               const exit = yield* Fiber.join(following.fiber)
               expect(Exit.isSuccess(exit)).toBe(true)
-              return { sessionId: session.sessionId, hostPid: session.hostPid, live: liveEvents, followed: following.items }
-            }),
+              return {
+                sessionId: session.sessionId,
+                hostPid: session.hostPid,
+                live: liveEvents,
+                followed: following.items
+              }
+            })
           )
           // The session logs a little more after `end`; `live` stopped at the turn.
           expect(followed.slice(0, live.length)).toEqual(live)
@@ -222,16 +253,16 @@ for (const p of providers) {
           const attachExit = yield* hosts.attach(sessionId).pipe(Effect.scoped, Effect.exit)
           expect(failureOf(attachExit)).toBeInstanceOf(SessionNotFound)
         }).pipe(Effect.provide(layer(p.simple))),
-      timeout,
+      timeout
     )
 
     it.live(
       "a session that ended with an error: AgentHosts.events on the ended host fails with that error, as the live stream did",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const hosts = yield* AgentHosts
           const { sessionId, hostPid, liveError } = yield* Effect.scoped(
-            Effect.gen(function* () {
+            Effect.gen(function*() {
               const session = yield* hosts.open({ cwd: p.cwd })
               started.add(session.hostPid)
               const live = yield* collect(session.subscribeFrom(0))
@@ -241,24 +272,28 @@ for (const p of providers) {
               const liveResult = yield* Fiber.join(live.fiber)
               const streamError = failureOf(liveResult)
               expect(streamError).toBeInstanceOf(AgentError)
-              if (!(streamError instanceof AgentError)) throw new Error("the live stream didn't fail with an AgentError")
+              if (!(streamError instanceof AgentError)) {
+                throw new Error("the live stream didn't fail with an AgentError")
+              }
               return { sessionId: session.sessionId, hostPid: session.hostPid, liveError: streamError }
-            }),
+            })
           )
           yield* waitUntil(() => !isAlive(hostPid), "the host to exit")
-          expect(fileEnding(dir, sessionId)).toMatchObject({ ended: { _tag: "AgentError", message: liveError.message } })
+          expect(fileEnding(dir, sessionId)).toMatchObject({
+            ended: { _tag: "AgentError", message: liveError.message }
+          })
           const exit = yield* hosts.events(sessionId).pipe(Stream.runCollect, Effect.exit)
           const error = failureOf(exit)
           expect(error).toBeInstanceOf(AgentError)
           expect(error).toMatchObject({ message: liveError.message, provider: liveError.provider })
         }).pipe(Effect.provide(layer(p.killed, { onScopeClose: "detach" }))),
-      timeout,
+      timeout
     )
 
     it.live(
       "a host SIGKILLed mid-session leaves no ending: AgentHosts.events reads the file to its end and completes",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const hosts = yield* AgentHosts
           const session = yield* hosts.open({ cwd: p.cwd })
           started.add(session.hostPid)
@@ -270,18 +305,18 @@ for (const p of providers) {
           const read = yield* hosts.events(session.sessionId).pipe(Stream.runCollect)
           expect(seqs(read)).toEqual(range(0, last))
         }).pipe(Effect.scoped, Effect.provide(layer(p.simple, { onScopeClose: "detach" }))),
-      timeout,
+      timeout
     )
 
     it.live(
       "expired events files are pruned by host startup, list and attach; a live host's file is kept",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const own = join(root, `prune-${p.name}`)
           mkdirSync(own, { mode: 0o700 })
           const options = { dir: own, retainEvents: "300 millis", onScopeClose: "detach" } as const
           const atStartup = plantExpired(own, "startup")
-          const { sessionId, hostPid } = yield* Effect.gen(function* () {
+          const { sessionId, hostPid } = yield* Effect.gen(function*() {
             const session = yield* (yield* AgentHosts).open({ cwd: p.cwd })
             started.add(session.hostPid)
             return { sessionId: session.sessionId, hostPid: session.hostPid }
@@ -290,7 +325,7 @@ for (const p of providers) {
 
           const ownEvents = HostSpec.eventsPath(own, sessionId)
           yield* Effect.sleep(Duration.millis(500))
-          yield* Effect.gen(function* () {
+          yield* Effect.gen(function*() {
             const hosts = yield* AgentHosts
             yield* hosts.list
             expect(existsSync(ownEvents)).toBe(true) // older than retainEvents, but its host is alive
@@ -314,17 +349,17 @@ for (const p of providers) {
             expect(existsSync(byAttach)).toBe(false)
           }).pipe(Effect.scoped, Effect.provide(layer(p.simple, options)))
         }),
-      timeout,
+      timeout
     )
 
     it.live(
       "the events file is mode 0600 and the host dir is made 0700",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const own = join(root, `perm-${p.name}`)
           mkdirSync(own)
           chmodSync(own, 0o755)
-          yield* Effect.gen(function* () {
+          yield* Effect.gen(function*() {
             const session = yield* (yield* AgentHosts).open({ cwd: p.cwd })
             started.add(session.hostPid)
             yield* session.turn("Reply with just the word: pong")
@@ -332,7 +367,7 @@ for (const p of providers) {
             expect(statSync(HostSpec.eventsPath(own, session.sessionId)).mode & 0o777).toBe(0o600)
           }).pipe(Effect.scoped, Effect.provide(layer(p.simple, { dir: own })))
         }),
-      timeout,
+      timeout
     )
   })
 
@@ -340,7 +375,7 @@ for (const p of providers) {
     it.live(
       "a subscription spanning a drop sees every seq exactly once",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const session = yield* (yield* AgentHosts).open({ cwd: p.cwd })
           started.add(session.hostPid)
           const all = yield* collect(session.subscribeFrom(0))
@@ -368,13 +403,13 @@ for (const p of providers) {
           expect(live.items.length).toBeGreaterThan(all.items.length / 2)
           expect(tags(live.items)).toEqual(tags([all.items[0], ...sinceSubscribe].map((e) => e.event)))
         }).pipe(Effect.scoped, Effect.provide(layer(p.interrupt))),
-      timeout,
+      timeout
     )
 
     it.live(
       "a send whose connection drops before its reply lands exactly once",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const session = yield* (yield* AgentHosts).open({ cwd: p.cwd })
           started.add(session.hostPid)
           const all = yield* collect(session.subscribeFrom(0))
@@ -389,13 +424,13 @@ for (const p of providers) {
           expect(landed.map((e) => e.event._tag === "MessageLanded" && e.event.messageId)).toEqual([messageId])
           expect(all.items.filter((e) => e.event._tag === "TurnStarted")).toHaveLength(1)
         }).pipe(Effect.scoped, Effect.provide(layer(p.simple, { testDropBeforeReply: ["Send"] }))),
-      timeout,
+      timeout
     )
 
     it.live(
       "a turnEvents() whose connection drops before its reply returns that turn's result, run once",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const session = yield* (yield* AgentHosts).open({ cwd: p.cwd })
           started.add(session.hostPid)
           const all = yield* collect(session.subscribeFrom(0))
@@ -408,13 +443,13 @@ for (const p of providers) {
           expect(all.items.filter((e) => e.event._tag === "TurnStarted")).toHaveLength(1)
           expect(all.items.filter((e) => e.event._tag === "MessageLanded")).toHaveLength(1)
         }).pipe(Effect.scoped, Effect.provide(layer(p.simple, { testDropBeforeReply: ["Turn"] }))),
-      timeout,
+      timeout
     )
 
     it.live(
       "an interrupt whose connection drops before its reply acts once (the retry doesn't hit the next turn)",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const session = yield* (yield* AgentHosts).open({ cwd: p.cwd })
           started.add(session.hostPid)
           const all = yield* collect(session.subscribeFrom(0))
@@ -430,13 +465,13 @@ for (const p of providers) {
           const outcomes = all.items.flatMap((e) => (e.event._tag === "TurnEnded" ? [e.event.outcome._tag] : []))
           expect(outcomes).toEqual(["Interrupted", "Succeeded"])
         }).pipe(Effect.scoped, Effect.provide(layer(p.interrupt, { testDropBeforeReply: ["Interrupt"] }))),
-      timeout,
+      timeout
     )
 
     it.live(
       "a turnEvents() spanning a drop mid-turn waits on the original turn",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const session = yield* (yield* AgentHosts).open({ cwd: p.cwd })
           started.add(session.hostPid)
           const all = yield* collect(session.subscribeFrom(0))
@@ -455,13 +490,13 @@ for (const p of providers) {
           yield* Fiber.join(all.fiber)
           expect(all.items.filter((e) => e.event._tag === "TurnStarted")).toHaveLength(2)
         }).pipe(Effect.scoped, Effect.provide(layer(p.interrupt))),
-      timeout,
+      timeout
     )
 
     it.live(
       "awaitMessage spanning a drop gets the turn's ending",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const session = yield* (yield* AgentHosts).open({ cwd: p.cwd })
           started.add(session.hostPid)
           const all = yield* collect(session.subscribeFrom(0))
@@ -476,13 +511,13 @@ for (const p of providers) {
           const waitingResult = yield* Fiber.join(waiting)
           expect(failureOf(waitingResult)).toMatchObject({ _tag: "Interrupted" })
         }).pipe(Effect.scoped, Effect.provide(layer(p.interrupt))),
-      timeout,
+      timeout
     )
 
     it.live(
       "with the host killed, calls and subscriptions fail ConnectionLost at once",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const session = yield* (yield* AgentHosts).open({ cwd: p.cwd })
           started.add(session.hostPid)
           const all = yield* collect(session.subscribeFrom(0))
@@ -498,13 +533,13 @@ for (const p of providers) {
           expect(failureOf(allExit)).toBeInstanceOf(ConnectionLost)
           expect(Date.now() - t0).toBeLessThan(2_000) // not the 30 s schedule
         }).pipe(Effect.scoped, Effect.provide(layer(p.simple, { onScopeClose: "detach" }))),
-      timeout,
+      timeout
     )
 
     it.live(
       "when the schedule runs out, calls fail ConnectionLost",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const session = yield* (yield* AgentHosts).open({ cwd: p.cwd })
           started.add(session.hostPid)
           // The host lives on, but can't be reached.
@@ -526,17 +561,17 @@ for (const p of providers) {
           Effect.provide(
             layer(p.simple, {
               onScopeClose: "detach",
-              reconnect: Schedule.max([Schedule.spaced("50 millis"), Schedule.recurs(5)]),
-            }),
-          ),
+              reconnect: Schedule.max([Schedule.spaced("50 millis"), Schedule.recurs(5)])
+            })
+          )
         ),
-      timeout,
+      timeout
     )
 
     it.live(
       "reconnect: false fails on the first drop",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const session = yield* (yield* AgentHosts).open({ cwd: p.cwd })
           started.add(session.hostPid)
           yield* session.turn("Reply with just the word: pong")
@@ -551,7 +586,7 @@ for (const p of providers) {
           process.kill(session.hostPid, "SIGTERM")
           yield* waitUntil(() => !isAlive(session.hostPid), "the host to exit")
         }).pipe(Effect.scoped, Effect.provide(layer(p.simple, { onScopeClose: "detach", reconnect: false }))),
-      timeout,
+      timeout
     )
   })
 }
@@ -564,8 +599,8 @@ const turnEvents = (id: string): ReadonlyArray<AgentEvent> => [
     outcome: { _tag: "Succeeded", turnId: TurnId.make(id), finalText: id },
     usage: null,
     cost: null,
-    raw: null,
-  },
+    raw: null
+  }
 ]
 
 const sessionStarted = (resumed: boolean): AgentEvent => ({
@@ -575,81 +610,102 @@ const sessionStarted = (resumed: boolean): AgentEvent => ({
   version: null,
   model: null,
   resumed,
-  raw: null,
+  raw: null
 })
 
 describe("host events file: resumed sessions", () => {
-  liveNode("AwaitTurn and AwaitMessage answer for turns past the 10 000 kept in memory, from the events file", () =>
-    Effect.gen(function* () {
-      const path = HostSpec.eventsPath(root, "long-session")
-      const log = yield* Host.makeLog(2, "test", { path, resumed: false })
-      yield* log.append(sessionStarted(false))
-      for (let i = 0; i <= 10_000; i++) {
-        log.sent(`m${i}`)
-        yield* log.append({ _tag: "MessageLanded", messageId: MessageId.make(`m${i}`), turnId: TurnId.make(`t${i}`), raw: null })
-        for (const event of turnEvents(`t${i}`)) yield* log.append(event)
-      }
-      const firstTurn = yield* log.awaitTurn("t0")
-      expect(firstTurn).toMatchObject({ _tag: "Succeeded", finalText: "t0" })
-      const firstMessage = yield* log.awaitMessage("m0")
-      expect(firstMessage).toMatchObject({ _tag: "Succeeded", finalText: "t0" })
-      const lastTurn = yield* log.awaitTurn("t10000")
-      expect(lastTurn).toMatchObject({ _tag: "Succeeded", finalText: "t10000" })
-      log.closeFile()
-    }),
+  liveNode(
+    "AwaitTurn and AwaitMessage answer for turns past the 10 000 kept in memory, from the events file",
+    () =>
+      Effect.gen(function*() {
+        const path = HostSpec.eventsPath(root, "long-session")
+        const log = yield* Host.makeLog(2, "test", { path, resumed: false })
+        yield* log.append(sessionStarted(false))
+        for (let i = 0; i <= 10_000; i++) {
+          log.sent(`m${i}`)
+          yield* log.append({
+            _tag: "MessageLanded",
+            messageId: MessageId.make(`m${i}`),
+            turnId: TurnId.make(`t${i}`),
+            raw: null
+          })
+          for (const event of turnEvents(`t${i}`)) yield* log.append(event)
+        }
+        const firstTurn = yield* log.awaitTurn("t0")
+        expect(firstTurn).toMatchObject({ _tag: "Succeeded", finalText: "t0" })
+        const firstMessage = yield* log.awaitMessage("m0")
+        expect(firstMessage).toMatchObject({ _tag: "Succeeded", finalText: "t0" })
+        const lastTurn = yield* log.awaitTurn("t10000")
+        expect(lastTurn).toMatchObject({ _tag: "Succeeded", finalText: "t10000" })
+        log.closeFile()
+      })
   )
 
-  liveNode("without an events file, AwaitTurn on a turn too old to remember fails at once instead of waiting", () =>
-    Effect.gen(function* () {
-      // In memory only, with a ring of 2: the host keeps 10 000 turn endings either way.
-      const log = yield* Host.makeLog(2, "test")
-      yield* log.append(sessionStarted(false))
-      for (let i = 0; i <= 10_000; i++) for (const event of turnEvents(`t${i}`)) yield* log.append(event)
-      // The session is still running, so waiting on t0 would never end.
-      const old = yield* log.awaitTurn("t0").pipe(Effect.flip, Effect.timeoutOption("1 second"))
-      expect(Option.getOrUndefined(old)).toMatchObject({ _tag: "AgentError", message: expect.stringMatching(/settled too long ago/) })
-      const lastTurn = yield* log.awaitTurn("t10000")
-      expect(lastTurn).toMatchObject({ _tag: "Succeeded", finalText: "t10000" })
-    }),
+  liveNode(
+    "without an events file, AwaitTurn on a turn too old to remember fails at once instead of waiting",
+    () =>
+      Effect.gen(function*() {
+        // In memory only, with a ring of 2: the host keeps 10 000 turn endings either way.
+        const log = yield* Host.makeLog(2, "test")
+        yield* log.append(sessionStarted(false))
+        for (let i = 0; i <= 10_000; i++) for (const event of turnEvents(`t${i}`)) yield* log.append(event)
+        // The session is still running, so waiting on t0 would never end.
+        const old = yield* log.awaitTurn("t0").pipe(Effect.flip, Effect.timeoutOption("1 second"))
+        expect(Option.getOrUndefined(old)).toMatchObject({
+          _tag: "AgentError",
+          message: expect.stringMatching(/settled too long ago/)
+        })
+        const lastTurn = yield* log.awaitTurn("t10000")
+        expect(lastTurn).toMatchObject({ _tag: "Succeeded", finalText: "t10000" })
+      })
   )
 
-  liveNode("a resumed session's host numbers on from the file an earlier host left; a new one starts it afresh", () =>
-    Effect.gen(function* () {
-      const path = HostSpec.eventsPath(root, "resumed")
-      const first = yield* Host.makeLog(2, "test", { path, resumed: false })
-      for (const event of [sessionStarted(false), ...turnEvents("t1")]) yield* first.append(event)
-      first.closeFile()
-      // A crash mid-write leaves a torn last line: not part of the log.
-      appendFileSync(path, '{"seq":3,"event":{"_tag":"Tu')
+  liveNode(
+    "a resumed session's host numbers on from the file an earlier host left; a new one starts it afresh",
+    () =>
+      Effect.gen(function*() {
+        const path = HostSpec.eventsPath(root, "resumed")
+        const first = yield* Host.makeLog(2, "test", { path, resumed: false })
+        for (const event of [sessionStarted(false), ...turnEvents("t1")]) yield* first.append(event)
+        first.closeFile()
+        // A crash mid-write leaves a torn last line: not part of the log.
+        appendFileSync(path, "{\"seq\":3,\"event\":{\"_tag\":\"Tu")
 
-      const second = yield* Host.makeLog(2, "test", { path, resumed: true })
-      expect(second.lastSeq()).toBe(2)
-      for (const event of [sessionStarted(true), ...turnEvents("t2")]) yield* second.append(event)
-      yield* second.end(null)
-      const all = yield* second.subscribe(0, false).pipe(Stream.runCollect)
-      expect(seqs(all)).toEqual(range(0, 5))
-      expect(tags(all.map((e) => e.event))).toEqual(["SessionStarted", "TurnStarted", "TurnEnded", "SessionStarted", "TurnStarted", "TurnEnded"])
-      // An earlier host's turn still answers.
-      const outcome = yield* second.awaitTurn("t1")
-      expect(outcome).toMatchObject({ _tag: "Succeeded", finalText: "t1" })
-      second.closeFile()
-      expect(fileSeqs(root, "resumed")).toEqual(range(0, 5))
-      expect(fileEnding(root, "resumed")).toEqual({ ended: null })
+        const second = yield* Host.makeLog(2, "test", { path, resumed: true })
+        expect(second.lastSeq()).toBe(2)
+        for (const event of [sessionStarted(true), ...turnEvents("t2")]) yield* second.append(event)
+        yield* second.end(null)
+        const all = yield* second.subscribe(0, false).pipe(Stream.runCollect)
+        expect(seqs(all)).toEqual(range(0, 5))
+        expect(tags(all.map((e) => e.event))).toEqual([
+          "SessionStarted",
+          "TurnStarted",
+          "TurnEnded",
+          "SessionStarted",
+          "TurnStarted",
+          "TurnEnded"
+        ])
+        // An earlier host's turn still answers.
+        const outcome = yield* second.awaitTurn("t1")
+        expect(outcome).toMatchObject({ _tag: "Succeeded", finalText: "t1" })
+        second.closeFile()
+        expect(fileSeqs(root, "resumed")).toEqual(range(0, 5))
+        expect(fileEnding(root, "resumed")).toEqual({ ended: null })
 
-      // Resumed again: the earlier ending is cut off, and the new one is the last line.
-      const third = yield* Host.makeLog(2, "test", { path, resumed: true })
-      expect(third.lastSeq()).toBe(5)
-      for (const event of turnEvents("t3")) yield* third.append(event)
-      yield* third.end(AgentError.make({ message: "it broke", provider: "test" }))
-      third.closeFile()
-      expect(fileSeqs(root, "resumed")).toEqual(range(0, 7))
-      expect(fileEnding(root, "resumed")).toMatchObject({ ended: { _tag: "AgentError", message: "it broke" } })
+        // Resumed again: the earlier ending is cut off, and the new one is the last line.
+        const third = yield* Host.makeLog(2, "test", { path, resumed: true })
+        expect(third.lastSeq()).toBe(5)
+        for (const event of turnEvents("t3")) yield* third.append(event)
+        yield* third.end(AgentError.make({ message: "it broke", provider: "test" }))
+        third.closeFile()
+        expect(fileSeqs(root, "resumed")).toEqual(range(0, 7))
+        expect(fileEnding(root, "resumed")).toMatchObject({ ended: { _tag: "AgentError", message: "it broke" } })
 
-      const fresh = yield* Host.makeLog(2, "test", { path, resumed: false })
-      expect(fresh.lastSeq()).toBe(-1)
-      fresh.closeFile()
-      expect(readFileSync(path, "utf8")).toBe("")
-      rmSync(path)
-    }),
+        const fresh = yield* Host.makeLog(2, "test", { path, resumed: false })
+        expect(fresh.lastSeq()).toBe(-1)
+        fresh.closeFile()
+        expect(readFileSync(path, "utf8")).toBe("")
+        rmSync(path)
+      })
   )
 })

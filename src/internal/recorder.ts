@@ -26,13 +26,13 @@ export const none: Recorder = { record: () => {}, flush: Effect.void }
  *
  * @internal
  */
-export const make = Effect.fnUntraced(function* (
+export const make = Effect.fnUntraced(function*(
   path: string,
   options: {
     readonly truncate: boolean
     /** Appends `data` to the file. Tests use it to slow a write down. */
     readonly append?: (path: string, data: string) => Effect.Effect<void, PlatformError.PlatformError>
-  },
+  }
 ) {
   const fs = yield* FileSystem.FileSystem
   const paths = yield* Path.Path
@@ -51,9 +51,11 @@ export const make = Effect.fnUntraced(function* (
         if (buffer.length === 0) return Effect.void
         const data = Arr.join(buffer, "")
         buffer = []
-        return append(path, data).pipe(Effect.catch((error) => Effect.logError(`cannot write recording ${path}`, error)))
-      }),
-    ),
+        return append(path, data).pipe(
+          Effect.catch((error) => Effect.logError(`cannot write recording ${path}`, error))
+        )
+      })
+    )
   )
   yield* Effect.addFinalizer(() => flush)
   yield* flush.pipe(Effect.repeat(Schedule.spaced("200 millis")), Effect.forkScoped)
@@ -61,7 +63,7 @@ export const make = Effect.fnUntraced(function* (
     record: (line) => {
       buffer.push(`${Json.stringify(line)}\n`)
     },
-    flush,
+    flush
   }
   return recorder
 })

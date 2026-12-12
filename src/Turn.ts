@@ -31,7 +31,7 @@ export type TurnId = typeof TurnId.Type
 export class AgentFailed extends Schema.TaggedError<AgentFailed, { readonly brand: unique symbol }>()("AgentFailed", {
   message: Schema.String,
   /** Provider's own classification (e.g. Claude `terminal_reason`, Codex `codexErrorInfo`). */
-  kind: Schema.NullOr(Schema.String),
+  kind: Schema.NullOr(Schema.String)
 }) {}
 
 /**
@@ -40,13 +40,15 @@ export class AgentFailed extends Schema.TaggedError<AgentFailed, { readonly bran
  * @since 0.1.0
  * @category errors
  */
-export class UsageLimited extends Schema.TaggedError<UsageLimited, { readonly brand: unique symbol }>()("UsageLimited", {
-  message: Schema.String,
-  window: LimitWindow,
-  resetsAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
-  /** Whether paid overage or credits could have kept it going; null when the provider doesn't say. */
-  overageAvailable: Schema.NullOr(Schema.Boolean),
-}) {}
+export class UsageLimited
+  extends Schema.TaggedError<UsageLimited, { readonly brand: unique symbol }>()("UsageLimited", {
+    message: Schema.String,
+    window: LimitWindow,
+    resetsAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
+    /** Whether paid overage or credits could have kept it going; null when the provider doesn't say. */
+    overageAvailable: Schema.NullOr(Schema.Boolean)
+  })
+{}
 
 /**
  * Throttled or overloaded, and the provider gave up retrying. Retries in progress are `Retrying` events.
@@ -56,7 +58,7 @@ export class UsageLimited extends Schema.TaggedError<UsageLimited, { readonly br
  */
 export class Throttled extends Schema.TaggedError<Throttled, { readonly brand: unique symbol }>()("Throttled", {
   message: Schema.String,
-  retriesLeft: Schema.NullOr(Schema.Finite),
+  retriesLeft: Schema.NullOr(Schema.Finite)
 }) {}
 
 /**
@@ -64,7 +66,7 @@ export class Throttled extends Schema.TaggedError<Throttled, { readonly brand: u
  * @category errors
  */
 export class AuthFailed extends Schema.TaggedError<AuthFailed, { readonly brand: unique symbol }>()("AuthFailed", {
-  message: Schema.String,
+  message: Schema.String
 }) {}
 
 /**
@@ -73,21 +75,25 @@ export class AuthFailed extends Schema.TaggedError<AuthFailed, { readonly brand:
  * @since 0.1.0
  * @category errors
  */
-export class SpendCapReached extends Schema.TaggedError<SpendCapReached, { readonly brand: unique symbol }>()("SpendCapReached", {
-  message: Schema.String,
-  /** Null when the provider enforced its own budget without saying what it was. */
-  capUsd: Schema.NullOr(Schema.Finite),
-  spentUsd: Schema.NullOr(Schema.Finite),
-  estimated: Schema.Boolean,
-}) {}
+export class SpendCapReached
+  extends Schema.TaggedError<SpendCapReached, { readonly brand: unique symbol }>()("SpendCapReached", {
+    message: Schema.String,
+    /** Null when the provider enforced its own budget without saying what it was. */
+    capUsd: Schema.NullOr(Schema.Finite),
+    spentUsd: Schema.NullOr(Schema.Finite),
+    estimated: Schema.Boolean
+  })
+{}
 
 /**
  * @since 0.1.0
  * @category errors
  */
-export class ContextExhausted extends Schema.TaggedError<ContextExhausted, { readonly brand: unique symbol }>()("ContextExhausted", {
-  message: Schema.String,
-}) {}
+export class ContextExhausted
+  extends Schema.TaggedError<ContextExhausted, { readonly brand: unique symbol }>()("ContextExhausted", {
+    message: Schema.String
+  })
+{}
 
 /**
  * The agent process died (signal, OOM killer, crash) rather than ending the turn itself.
@@ -95,11 +101,13 @@ export class ContextExhausted extends Schema.TaggedError<ContextExhausted, { rea
  * @since 0.1.0
  * @category errors
  */
-export class ProcessKilled extends Schema.TaggedError<ProcessKilled, { readonly brand: unique symbol }>()("ProcessKilled", {
-  message: Schema.String,
-  signal: Schema.NullOr(Schema.String),
-  exitCode: Schema.NullOr(Schema.Finite),
-}) {}
+export class ProcessKilled
+  extends Schema.TaggedError<ProcessKilled, { readonly brand: unique symbol }>()("ProcessKilled", {
+    message: Schema.String,
+    signal: Schema.NullOr(Schema.String),
+    exitCode: Schema.NullOr(Schema.Finite)
+  })
+{}
 
 /**
  * No events for longer than `RunOptions.watchdog` allows, so the turn was stopped.
@@ -111,7 +119,7 @@ export class Stalled extends Schema.TaggedError<Stalled, { readonly brand: uniqu
   message: Schema.String,
   idleMs: Schema.Finite,
   /** Whether a tool call was running (so `toolIdle` applied). */
-  inTool: Schema.Boolean,
+  inTool: Schema.Boolean
 }) {}
 
 /**
@@ -121,7 +129,7 @@ export class Stalled extends Schema.TaggedError<Stalled, { readonly brand: uniqu
  * @category errors
  */
 export class Interrupted extends Schema.TaggedError<Interrupted, { readonly brand: unique symbol }>()("Interrupted", {
-  message: Schema.String,
+  message: Schema.String
 }) {}
 
 /**
@@ -133,12 +141,14 @@ export class Interrupted extends Schema.TaggedError<Interrupted, { readonly bran
  * @since 0.10.0
  * @category errors
  */
-export class StructuredOutputFailed extends Schema.TaggedError<StructuredOutputFailed, { readonly brand: unique symbol }>()(
-  "StructuredOutputFailed",
-  {
-    message: Schema.String,
-  },
-) {}
+export class StructuredOutputFailed
+  extends Schema.TaggedError<StructuredOutputFailed, { readonly brand: unique symbol }>()(
+    "StructuredOutputFailed",
+    {
+      message: Schema.String
+    }
+  )
+{}
 
 /**
  * Every way a turn can fail: the error of `AgentSession.turn`, and the failed `TurnEnded` outcomes.
@@ -156,7 +166,7 @@ export const TurnFailure = Schema.Union([
   ProcessKilled,
   Stalled,
   Interrupted,
-  StructuredOutputFailed,
+  StructuredOutputFailed
 ])
 
 /**
@@ -180,7 +190,7 @@ export const TurnSucceeded = Schema.TaggedStruct("Succeeded", {
    *
    * @since 0.10.0
    */
-  structured: Schema.optionalKey(Schema.Json),
+  structured: Schema.optionalKey(Schema.Json)
 })
 
 /**

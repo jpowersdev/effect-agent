@@ -22,7 +22,7 @@ import {
   Throttled,
   TurnId,
   type TurnOutcome,
-  UsageLimited,
+  UsageLimited
 } from "../Turn.ts"
 import type { TokenUsage } from "../Usage.ts"
 import type { LimitWindow, LimitWindowStatus } from "../UsageLimit.ts"
@@ -38,7 +38,7 @@ export const zeroUsage: TokenUsage = {
   inputTokens: 0,
   cachedInputTokens: 0,
   outputTokens: 0,
-  reasoningTokens: null,
+  reasoningTokens: null
 }
 
 const finiteNum = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null)
@@ -49,7 +49,7 @@ export const toTokenUsage = (u: P.AcpUsage): TokenUsage => ({
   inputTokens: tokenCount(u.inputTokens) ?? 0,
   cachedInputTokens: tokenCount(u.cachedReadTokens) ?? tokenCount(u.cachedInputTokens) ?? 0,
   outputTokens: tokenCount(u.outputTokens) ?? 0,
-  reasoningTokens: tokenCount(u.thoughtTokens) ?? tokenCount(u.reasoningTokens) ?? null,
+  reasoningTokens: tokenCount(u.thoughtTokens) ?? tokenCount(u.reasoningTokens) ?? null
 })
 
 /**
@@ -60,7 +60,7 @@ export const toTokenUsage = (u: P.AcpUsage): TokenUsage => ({
  */
 export const mergeCumulativeUsage = (
   prev: TokenUsage,
-  u: P.AcpUsage,
+  u: P.AcpUsage
 ): { readonly usage: TokenUsage; readonly updated: boolean; readonly changed: boolean } => {
   const input = tokenCount(u.inputTokens)
   const cached = tokenCount(u.cachedReadTokens) ?? tokenCount(u.cachedInputTokens)
@@ -73,10 +73,9 @@ export const mergeCumulativeUsage = (
     inputTokens: input !== null ? Math.max(prev.inputTokens, input) : prev.inputTokens,
     cachedInputTokens: cached !== null ? Math.max(prev.cachedInputTokens, cached) : prev.cachedInputTokens,
     outputTokens: output !== null ? Math.max(prev.outputTokens, output) : prev.outputTokens,
-    reasoningTokens: reasoning !== null ? Math.max(prev.reasoningTokens ?? 0, reasoning) : prev.reasoningTokens,
+    reasoningTokens: reasoning !== null ? Math.max(prev.reasoningTokens ?? 0, reasoning) : prev.reasoningTokens
   }
-  const changed =
-    usage.inputTokens > prev.inputTokens ||
+  const changed = usage.inputTokens > prev.inputTokens ||
     usage.cachedInputTokens > prev.cachedInputTokens ||
     usage.outputTokens > prev.outputTokens ||
     (usage.reasoningTokens ?? 0) > (prev.reasoningTokens ?? 0)
@@ -88,10 +87,9 @@ export const addUsage = (a: TokenUsage, b: TokenUsage): TokenUsage => ({
   inputTokens: a.inputTokens + b.inputTokens,
   cachedInputTokens: a.cachedInputTokens + b.cachedInputTokens,
   outputTokens: a.outputTokens + b.outputTokens,
-  reasoningTokens:
-    a.reasoningTokens === null && b.reasoningTokens === null
-      ? null
-      : (a.reasoningTokens ?? 0) + (b.reasoningTokens ?? 0),
+  reasoningTokens: a.reasoningTokens === null && b.reasoningTokens === null
+    ? null
+    : (a.reasoningTokens ?? 0) + (b.reasoningTokens ?? 0)
 })
 
 /** @since 0.12.0 */
@@ -99,10 +97,9 @@ export const subtractUsage = (a: TokenUsage, b: TokenUsage): TokenUsage => ({
   inputTokens: Math.max(0, a.inputTokens - b.inputTokens),
   cachedInputTokens: Math.max(0, a.cachedInputTokens - b.cachedInputTokens),
   outputTokens: Math.max(0, a.outputTokens - b.outputTokens),
-  reasoningTokens:
-    a.reasoningTokens === null
-      ? null
-      : Math.max(0, a.reasoningTokens - (b.reasoningTokens ?? 0)),
+  reasoningTokens: a.reasoningTokens === null
+    ? null
+    : Math.max(0, a.reasoningTokens - (b.reasoningTokens ?? 0))
 })
 
 const hasRecognizedTokenCount = (u: P.AcpUsage): boolean =>
@@ -165,7 +162,7 @@ const textOfToolContent = (items: ReadonlyArray<P.ToolCallContent> | null | unde
       }
       return [Json.stringify(item)]
     }),
-    Arr.join("\n"),
+    Arr.join("\n")
   )
 
 const summaryFromInput = (input: unknown): string | null => {
@@ -201,8 +198,7 @@ export interface ToolCallInfo {
 
 /** @since 0.12.0 */
 export const toolCallOf = (u: P.ToolCallUpdateBase, knownServers?: ReadonlySet<string>): ToolCallInfo => {
-  const rawName =
-    (typeof u.name === "string" && u.name !== "" ? u.name : null) ??
+  const rawName = (typeof u.name === "string" && u.name !== "" ? u.name : null) ??
     metaToolName(u) ??
     (typeof u.kind === "string" && u.kind !== "" ? u.kind : null) ??
     (typeof u.title === "string" && u.title !== "" ? u.title : null) ??
@@ -222,8 +218,8 @@ export const toolCallOf = (u: P.ToolCallUpdateBase, knownServers?: ReadonlySet<s
   ) {
     const server = rawInput.ServerName
     const tool = rawInput.ToolName
-    const summary =
-      (typeof u.title === "string" && Str.trim(u.title) !== "" ? Str.trim(u.title) : null) ?? `${server}.${tool}`
+    const summary = (typeof u.title === "string" && Str.trim(u.title) !== "" ? Str.trim(u.title) : null) ??
+      `${server}.${tool}`
     const input = "Arguments" in rawInput && rawInput.Arguments !== undefined ? rawInput.Arguments : rawInput
     return { name: `mcp__${server}__${tool}`, summary, input }
   }
@@ -246,12 +242,11 @@ export const toolCallOf = (u: P.ToolCallUpdateBase, knownServers?: ReadonlySet<s
     }
   }
 
-  const firstLocation =
-    Arr.isArray(u.locations) && u.locations.length > 0 && Predicate.isObject(u.locations[0]) && typeof u.locations[0].path === "string"
-      ? u.locations[0].path
-      : null
-  const summary =
-    (typeof u.title === "string" && Str.trim(u.title) !== "" ? Str.trim(u.title) : null) ??
+  const firstLocation = Arr.isArray(u.locations) && u.locations.length > 0 && Predicate.isObject(u.locations[0]) &&
+      typeof u.locations[0].path === "string"
+    ? u.locations[0].path
+    : null
+  const summary = (typeof u.title === "string" && Str.trim(u.title) !== "" ? Str.trim(u.title) : null) ??
     summaryFromInput(u.rawInput) ??
     firstLocation ??
     name
@@ -259,17 +254,18 @@ export const toolCallOf = (u: P.ToolCallUpdateBase, knownServers?: ReadonlySet<s
 }
 
 /** @since 0.12.0 */
-export const toolResultOf = (u: P.ToolCallUpdateBase): { readonly isError: boolean; readonly output: string } | null => {
+export const toolResultOf = (
+  u: P.ToolCallUpdateBase
+): { readonly isError: boolean; readonly output: string } | null => {
   if (u.status !== "completed" && u.status !== "failed") return null
   const fromContent = textOfToolContent(u.content)
-  const output =
-    fromContent !== ""
-      ? fromContent
-      : typeof u.rawOutput === "string"
-        ? u.rawOutput
-        : u.rawOutput !== undefined && u.rawOutput !== null
-          ? Json.stringify(u.rawOutput)
-          : ""
+  const output = fromContent !== ""
+    ? fromContent
+    : typeof u.rawOutput === "string"
+    ? u.rawOutput
+    : u.rawOutput !== undefined && u.rawOutput !== null
+    ? Json.stringify(u.rawOutput)
+    : ""
   return { isError: u.status === "failed", output }
 }
 
@@ -318,7 +314,7 @@ export const makeMapState = (stream?: RunSettings["stream"], knownServers?: Read
   blockSeq: 0,
   turnTexts: [],
   ...(stream !== undefined && { stream }),
-  ...(knownServers !== undefined && { knownServers }),
+  ...(knownServers !== undefined && { knownServers })
 })
 
 /** Reset per-turn buffers at the start or end of a turn. */
@@ -357,7 +353,7 @@ export const mapNotification = (
   msg: P.Incoming,
   turnId: TurnId | null,
   state: MapState,
-  nowMs: number,
+  nowMs: number
 ): Array<AgentEvent> => {
   const raw = msg
   if ("id" in msg && msg.id !== undefined) return [{ _tag: "Other", raw }]
@@ -411,7 +407,13 @@ export const mapNotification = (
         const out: Array<AgentEvent> = [...flushText(state, turnId)]
         if (!state.announced.has(update.toolCallId)) {
           state.announced.add(update.toolCallId)
-          out.push({ _tag: "ToolCall", turnId, callId: update.toolCallId, ...toolCallOf(update, state.knownServers), raw })
+          out.push({
+            _tag: "ToolCall",
+            turnId,
+            callId: update.toolCallId,
+            ...toolCallOf(update, state.knownServers),
+            raw
+          })
         }
         const result = toolResultOf(update)
         if (result !== null && !state.completed.has(update.toolCallId)) {
@@ -428,15 +430,30 @@ export const mapNotification = (
           if (!state.announced.has(update.toolCallId)) {
             out.push(...flushText(state, turnId))
             state.announced.add(update.toolCallId)
-            out.push({ _tag: "ToolCall", turnId, callId: update.toolCallId, ...toolCallOf(update, state.knownServers), raw })
+            out.push({
+              _tag: "ToolCall",
+              turnId,
+              callId: update.toolCallId,
+              ...toolCallOf(update, state.knownServers),
+              raw
+            })
           }
           state.completed.add(update.toolCallId)
           out.push({ _tag: "ToolResult", turnId, callId: update.toolCallId, ...result, raw })
           return out
         }
-        if (!state.announced.has(update.toolCallId) && (update.title != null || update.name != null || update.kind != null)) {
+        if (
+          !state.announced.has(update.toolCallId) &&
+          (update.title != null || update.name != null || update.kind != null)
+        ) {
           state.announced.add(update.toolCallId)
-          return [...flushText(state, turnId), { _tag: "ToolCall", turnId, callId: update.toolCallId, ...toolCallOf(update, state.knownServers), raw }]
+          return [...flushText(state, turnId), {
+            _tag: "ToolCall",
+            turnId,
+            callId: update.toolCallId,
+            ...toolCallOf(update, state.knownServers),
+            raw
+          }]
         }
         return heartbeat()
       }
@@ -448,8 +465,8 @@ export const mapNotification = (
               _tag: "Compacted",
               turnId,
               trigger: update.trigger === "auto" || update.trigger === "manual" ? update.trigger : null,
-              raw,
-            },
+              raw
+            }
           ]
         }
         return heartbeat()
@@ -466,9 +483,11 @@ export const mapNotification = (
 /** @since 0.12.0 */
 export const stalledFailure = (stall: { readonly idleMs: number; readonly inTool: boolean }): Stalled =>
   Stalled.make({
-    message: `no events for ${(stall.idleMs / 1000).toFixed(1)}s${stall.inTool ? " while a tool call was running" : ""}; the watchdog stopped the turn`,
+    message: `no events for ${(stall.idleMs / 1000).toFixed(1)}s${
+      stall.inTool ? " while a tool call was running" : ""
+    }; the watchdog stopped the turn`,
     idleMs: stall.idleMs,
-    inTool: stall.inTool,
+    inTool: stall.inTool
   })
 
 const parseDateTime = (value: unknown): DateTime.Utc | null => {
@@ -486,7 +505,10 @@ const parseDateTime = (value: unknown): DateTime.Utc | null => {
 const parseLimitWindow = (value: unknown): LimitWindow => {
   if (typeof value !== "string") return "other"
   const lower = Str.toLowerCase(value)
-  if (Str.includes("five")(lower) || Str.includes("5h")(lower) || Str.includes("5_h")(lower) || Str.includes("5-h")(lower) || lower === "session") {
+  if (
+    Str.includes("five")(lower) || Str.includes("5h")(lower) || Str.includes("5_h")(lower) ||
+    Str.includes("5-h")(lower) || lower === "session"
+  ) {
     return "five_hour"
   }
   if (Str.includes("week")(lower) || Str.includes("seven")(lower) || Str.includes("7d")(lower)) {
@@ -527,7 +549,7 @@ export const classifyResponse = (response: P.PromptResponse, ctx: OutcomeContext
     return ProcessKilled.make({
       message: `agy acp exited (${ctx.processExit.signal ?? `code ${ctx.processExit.exitCode}`})`,
       signal: ctx.processExit.signal,
-      exitCode: ctx.processExit.exitCode,
+      exitCode: ctx.processExit.exitCode
     })
   }
   if (response.stopReason === "end_turn") {
@@ -536,10 +558,12 @@ export const classifyResponse = (response: P.PromptResponse, ctx: OutcomeContext
   if (response.stopReason === "cancelled") {
     if (ctx.spendCap !== null) {
       return SpendCapReached.make({
-        message: `${ctx.spendCap.estimated ? "estimated " : ""}spend $${ctx.spendCap.spentUsd.toFixed(4)} reached the cap of $${ctx.spendCap.capUsd}`,
+        message: `${ctx.spendCap.estimated ? "estimated " : ""}spend $${
+          ctx.spendCap.spentUsd.toFixed(4)
+        } reached the cap of $${ctx.spendCap.capUsd}`,
         capUsd: ctx.spendCap.capUsd,
         spentUsd: ctx.spendCap.spentUsd,
-        estimated: ctx.spendCap.estimated,
+        estimated: ctx.spendCap.estimated
       })
     }
     return Interrupted.make({ message: ctx.interruptRequested ? "interrupted" : "cancelled by agy acp" })
@@ -562,46 +586,56 @@ export const classifyRpcError = (error: AntigravityRpcError, ctx: OutcomeContext
     return ProcessKilled.make({
       message: `agy acp exited (${ctx.processExit.signal ?? `code ${ctx.processExit.exitCode}`})`,
       signal: ctx.processExit.signal,
-      exitCode: ctx.processExit.exitCode,
+      exitCode: ctx.processExit.exitCode
     })
   }
   if (error.code === P.REQUEST_CANCELLED) {
     if (ctx.spendCap !== null) {
       return SpendCapReached.make({
-        message: `${ctx.spendCap.estimated ? "estimated " : ""}spend $${ctx.spendCap.spentUsd.toFixed(4)} reached the cap of $${ctx.spendCap.capUsd}`,
+        message: `${ctx.spendCap.estimated ? "estimated " : ""}spend $${
+          ctx.spendCap.spentUsd.toFixed(4)
+        } reached the cap of $${ctx.spendCap.capUsd}`,
         capUsd: ctx.spendCap.capUsd,
         spentUsd: ctx.spendCap.spentUsd,
-        estimated: ctx.spendCap.estimated,
+        estimated: ctx.spendCap.estimated
       })
     }
     return Interrupted.make({ message: ctx.interruptRequested ? "interrupted" : error.message })
   }
   const msg = error.message
-  if (error.code === P.AUTH_REQUIRED || /authentication required|unauthenticated|sign in|invalid api key|unauthorized/i.test(msg)) {
+  if (
+    error.code === P.AUTH_REQUIRED ||
+    /authentication required|unauthenticated|sign in|invalid api key|unauthorized/i.test(msg)
+  ) {
     return AuthFailed.make({ message: msg })
   }
   const data = Predicate.isObject(error.data) ? error.data : null
   const dataWindow = data !== null && "window" in data ? data.window : undefined
-  const dataResetsAt = data !== null && "resetsAt" in data ? data.resetsAt : data !== null && "resetAt" in data ? data.resetAt : undefined
-  const dataOverage = data !== null && "overageAvailable" in data && typeof data.overageAvailable === "boolean" ? data.overageAvailable : null
+  const dataResetsAt = data !== null && "resetsAt" in data
+    ? data.resetsAt
+    : data !== null && "resetAt" in data
+    ? data.resetAt
+    : undefined
+  const dataOverage = data !== null && "overageAvailable" in data && typeof data.overageAvailable === "boolean"
+    ? data.overageAvailable
+    : null
   if (
     dataWindow !== undefined ||
     dataResetsAt !== undefined ||
     /quota|usage limit|resource_exhausted|weekly limit|five.?hour|5.?hour/i.test(msg)
   ) {
-    const window: LimitWindow =
-      dataWindow !== undefined
-        ? parseLimitWindow(dataWindow)
-        : /week|7.?day/i.test(msg)
-          ? "weekly"
-          : /5.?hour|five.?hour/i.test(msg)
-            ? "five_hour"
-            : "other"
+    const window: LimitWindow = dataWindow !== undefined
+      ? parseLimitWindow(dataWindow)
+      : /week|7.?day/i.test(msg)
+      ? "weekly"
+      : /5.?hour|five.?hour/i.test(msg)
+      ? "five_hour"
+      : "other"
     return UsageLimited.make({
       message: msg,
       window,
       resetsAt: parseDateTime(dataResetsAt) ?? extractResetFromMessage(msg),
-      overageAvailable: dataOverage,
+      overageAvailable: dataOverage
     })
   }
   if (/overloaded|too many requests|429|503|rate.?limit|temporarily unavailable/i.test(msg)) {
@@ -639,12 +673,11 @@ const usageWindows = (snapshot: P.UsageSnapshot | null): Array<LimitWindowStatus
     if (!Predicate.isObject(w) || Arr.isArray(w)) continue
     const usedPct = finiteNum(w.usedPercent)
     const remPct = finiteNum(w.remainingPercent)
-    const used =
-      usedPct !== null
-        ? clampPercent(usedPct)
-        : remPct !== null
-          ? usedFromRemaining(remPct, 100)
-          : null
+    const used = usedPct !== null
+      ? clampPercent(usedPct)
+      : remPct !== null
+      ? usedFromRemaining(remPct, 100)
+      : null
     const modelStr = nonEmptyString(w.model) ?? nonEmptyString(w.modelGroup)
     const model = modelStr !== undefined ? Option.some(modelStr) : Option.none()
     const windowName = nonEmptyString(w.window)
@@ -655,7 +688,7 @@ const usageWindows = (snapshot: P.UsageSnapshot | null): Array<LimitWindowStatus
       label: labelName ?? windowName ?? "quota",
       usedPercent: used,
       resetsAt: parseDateTime(w.resetsAt),
-      model,
+      model
     })
   }
   const quotas = Arr.isArray(snapshot.quotas) ? snapshot.quotas : []
@@ -664,14 +697,13 @@ const usageWindows = (snapshot: P.UsageSnapshot | null): Array<LimitWindowStatus
     const usedPct = finiteNum(q.usedPercent)
     const remPct = finiteNum(q.remainingPercent)
     const remFrac = finiteNum(q.remainingFraction)
-    const used =
-      usedPct !== null
-        ? clampPercent(usedPct)
-        : remPct !== null
-          ? usedFromRemaining(remPct, 100)
-          : remFrac !== null
-            ? usedFromRemaining(remFrac, 1)
-            : null
+    const used = usedPct !== null
+      ? clampPercent(usedPct)
+      : remPct !== null
+      ? usedFromRemaining(remPct, 100)
+      : remFrac !== null
+      ? usedFromRemaining(remFrac, 1)
+      : null
     const modelStr = nonEmptyString(q.model) ?? nonEmptyString(q.modelGroup) ?? nonEmptyString(q.group)
     const model = modelStr !== undefined ? Option.some(modelStr) : Option.none()
     const windowName = nonEmptyString(q.window)
@@ -682,7 +714,7 @@ const usageWindows = (snapshot: P.UsageSnapshot | null): Array<LimitWindowStatus
       label: labelName ?? windowName ?? modelStr ?? "quota",
       usedPercent: used,
       resetsAt: parseDateTime(q.resetsAt) ?? parseDateTime(q.resetTime),
-      model,
+      model
     })
   }
   return out
@@ -707,14 +739,13 @@ export const accountStatus = (input: {
       reason: "unauthenticated",
       windows: [],
       plan: null,
-      checkedAt: DateTime.makeUnsafe(input.checkedAtMs),
+      checkedAt: DateTime.makeUnsafe(input.checkedAtMs)
     }
   }
   const windows = usageWindows(input.usage)
   const overallExhausted = Arr.some(windows, (w) => Option.isNone(w.model) && (w.usedPercent ?? 0) >= 100)
   const reason: AccountStatus["reason"] = overallExhausted ? "usage_limited" : null
-  const plan =
-    (typeof input.usage?.plan === "string" && input.usage.plan !== "" ? input.usage.plan : null) ??
+  const plan = (typeof input.usage?.plan === "string" && input.usage.plan !== "" ? input.usage.plan : null) ??
     (typeof input.usage?.tier === "string" && input.usage.tier !== "" ? input.usage.tier : null) ??
     input.fallbackPlan
   return {
@@ -723,7 +754,7 @@ export const accountStatus = (input: {
     reason,
     windows,
     plan,
-    checkedAt: DateTime.makeUnsafe(input.checkedAtMs),
+    checkedAt: DateTime.makeUnsafe(input.checkedAtMs)
   }
 }
 
@@ -753,7 +784,7 @@ export const historyEvents = (notifications: ReadonlyArray<P.Incoming>, sessionI
       turnId: currentTurnId,
       messageId: pendingUser.messageId,
       text: pendingUser.text,
-      raw: pendingUser.raw,
+      raw: pendingUser.raw
     })
     pendingUser = null
   }
@@ -772,7 +803,9 @@ export const historyEvents = (notifications: ReadonlyArray<P.Incoming>, sessionI
     const update = msg.params.update
     if (P.isKnownUpdate(update) && update.sessionUpdate === "user_message_chunk") {
       const text = textOfContentBlock(update.content)
-      const msgId = typeof update.messageId === "string" && update.messageId !== "" ? MessageId.make(update.messageId) : null
+      const msgId = typeof update.messageId === "string" && update.messageId !== ""
+        ? MessageId.make(update.messageId)
+        : null
       if (pendingUser !== null && (msgId === null || pendingUser.messageId === msgId)) {
         pendingUser.text += text
         pendingUser.raw = msg

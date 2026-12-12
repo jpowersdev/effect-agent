@@ -42,12 +42,26 @@
  *
  * @internal
  */
-import { Array as Arr, Context, Effect, Fiber, FileSystem, Option, Path, pipe, Record, Schema, type Scope, String as Str, Tracer } from "effect"
-import * as Json from "../internal/json.ts"
-import { createServer, maxSocketPathBytes, type Socket } from "../internal/node.ts"
+import {
+  Array as Arr,
+  Context,
+  Effect,
+  Fiber,
+  FileSystem,
+  Option,
+  Path,
+  pipe,
+  Record,
+  Schema,
+  type Scope,
+  String as Str,
+  Tracer
+} from "effect"
 import { type Hooks, isToolRefusal } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
+import * as Json from "../internal/json.ts"
 import * as Mcp from "../internal/mcp.ts"
+import { createServer, maxSocketPathBytes, type Socket } from "../internal/node.ts"
 import * as P from "./protocol.ts"
 
 /**
@@ -73,7 +87,7 @@ const relayScript = Arr.join("")([
   `c.on("close",()=>{process.stdout.write(o)});`,
   `process.stdin.setEncoding("utf8");`,
   `process.stdin.on("data",(d)=>{i+=d});`,
-  `process.stdin.on("end",()=>{c.write(i.replace(/\\n/g," ")+"\\n")});`,
+  `process.stdin.on("end",()=>{c.write(i.replace(/\\n/g," ")+"\\n")});`
 ])
 
 /**
@@ -91,7 +105,7 @@ const mcpScript = Arr.join("")([
   `c.on("close",()=>{if(o==="allow")process.exit(0);process.stderr.write(o||"This MCP tool call was refused: effect-agent could not check it.");process.exit(1)});`,
   `process.stdin.setEncoding("utf8");`,
   `process.stdin.on("data",(d)=>{i+=d});`,
-  `process.stdin.on("end",()=>{c.write("mcp "+i.replace(/\\n/g," ")+"\\n")});`,
+  `process.stdin.on("end",()=>{c.write("mcp "+i.replace(/\\n/g," ")+"\\n")});`
 ])
 
 const shellQuote = (s: string) => `'${Str.replaceAll("'", `'\\''`)(s)}'`
@@ -167,16 +181,21 @@ const toml = (s: string) => Json.stringify(s)
 export const stoppedByConfig = (config: Readonly<Record<string, P.JsonValue>> | undefined): string | null => {
   if (config === undefined) return null
   const features = config["features"]
-  const nestedHooks = typeof features === "object" && features !== null && "hooks" in features ? features.hooks : undefined
+  const nestedHooks = typeof features === "object" && features !== null && "hooks" in features
+    ? features.hooks
+    : undefined
   if (config["features.hooks"] === false || nestedHooks === false) return "features.hooks"
   return pipe(
     Record.keys(config),
     Arr.findFirst((key) => key === "hooks" || Str.startsWith("hooks.")(key)),
-    Option.getOrNull,
+    Option.getOrNull
   )
 }
 
-const flag = (event: string, groups: ReadonlyArray<string>) => (groups.length > 0 ? ["-c", `hooks.${event}=[${Arr.join(groups, ",")}]`] : [])
+const flag = (
+  event: string,
+  groups: ReadonlyArray<string>
+) => (groups.length > 0 ? ["-c", `hooks.${event}=[${Arr.join(groups, ",")}]`] : [])
 
 const group = (matcher: string | null, command: string) =>
   `{${matcher !== null ? `matcher=${toml(matcher)},` : ""}hooks=[{type="command",command=${toml(command)}}]}`
@@ -187,7 +206,12 @@ const group = (matcher: string | null, command: string) =>
  *
  * @internal
  */
-export const plan = (hooks: Hooks | undefined, refused: ReadonlyArray<string>, mcp = false, execPath?: string): Plan | null => {
+export const plan = (
+  hooks: Hooks | undefined,
+  refused: ReadonlyArray<string>,
+  mcp = false,
+  execPath?: string
+): Plan | null => {
   const command = relayCommand(execPath)
   const check = mcpCommand(execPath)
   const refuse = refused.length > 0 ? [group(refuseMatcher(refused), refuseCommand)] : []
@@ -198,10 +222,18 @@ export const plan = (hooks: Hooks | undefined, refused: ReadonlyArray<string>, m
   const relayed = before.length + after.length + stop.length
   if (relayed + refuse.length + checks.length === 0) return null
   return {
-    flags: [...flag("PreToolUse", [...refuse, ...checks, ...before]), ...flag("PostToolUse", after), ...flag("Stop", stop)],
+    flags: [
+      ...flag("PreToolUse", [...refuse, ...checks, ...before]),
+      ...flag("PostToolUse", after),
+      ...flag("Stop", stop)
+    ],
     hookCount: relayed + refuse.length + checks.length,
-    commands: new Set([...(refuse.length > 0 ? [refuseCommand] : []), ...(checks.length > 0 ? [check] : []), ...(relayed > 0 ? [command] : [])]),
-    relay: relayed + checks.length > 0,
+    commands: new Set([
+      ...(refuse.length > 0 ? [refuseCommand] : []),
+      ...(checks.length > 0 ? [check] : []),
+      ...(relayed > 0 ? [command] : [])
+    ]),
+    relay: relayed + checks.length > 0
   }
 }
 
@@ -214,7 +246,7 @@ export const ownHooks = (hookPlan: Plan, listed: P.HooksListResponse): ReadonlyA
   pipe(
     listed.data,
     Arr.flatMap((entry) => entry.hooks),
-    Arr.filter((h) => h.source === "sessionFlags" && h.command !== undefined && hookPlan.commands.has(h.command)),
+    Arr.filter((h) => h.source === "sessionFlags" && h.command !== undefined && hookPlan.commands.has(h.command))
   )
 
 /**
@@ -228,7 +260,7 @@ export const otherHooks = (hookPlan: Plan, listed: P.HooksListResponse): Readonl
   return pipe(
     listed.data,
     Arr.flatMap((entry) => entry.hooks),
-    Arr.filter((h) => !own.has(h.key) && !h.isManaged),
+    Arr.filter((h) => !own.has(h.key) && !h.isManaged)
   )
 }
 
@@ -244,10 +276,21 @@ export const hooksOn: ReadonlyArray<string> = ["-c", "features.hooks=true"]
  *
  * @internal
  */
-export const stateFlags = (own: ReadonlyArray<P.HookMetadata>, others: ReadonlyArray<P.HookMetadata> = []): ReadonlyArray<string> =>
+export const stateFlags = (
+  own: ReadonlyArray<P.HookMetadata>,
+  others: ReadonlyArray<P.HookMetadata> = []
+): ReadonlyArray<string> =>
   own.length + others.length === 0
     ? []
-    : ["-c", `hooks.state={${Arr.join([...Arr.map(own, (h) => `${toml(h.key)}={trusted_hash=${toml(h.currentHash)}}`), ...Arr.map(others, (h) => `${toml(h.key)}={enabled=false}`)], ",")}}`]
+    : [
+      "-c",
+      `hooks.state={${
+        Arr.join([
+          ...Arr.map(own, (h) => `${toml(h.key)}={trusted_hash=${toml(h.currentHash)}}`),
+          ...Arr.map(others, (h) => `${toml(h.key)}={enabled=false}`)
+        ], ",")
+      }}`
+    ]
 
 /**
  * Why Codex wouldn't run the plan's hooks; null if it will. A session whose
@@ -257,9 +300,15 @@ export const stateFlags = (own: ReadonlyArray<P.HookMetadata>, others: ReadonlyA
  */
 export const notRunnable = (hookPlan: Plan, listed: P.HooksListResponse): string | null => {
   const own = ownHooks(hookPlan, listed)
-  if (own.length !== hookPlan.hookCount) return `Codex found ${own.length} of effect-agent's ${hookPlan.hookCount} hooks (is a managed policy turning hooks off, or restricting them to managed ones?)`
+  if (own.length !== hookPlan.hookCount) {
+    return `Codex found ${own.length} of effect-agent's ${hookPlan.hookCount} hooks (is a managed policy turning hooks off, or restricting them to managed ones?)`
+  }
   const stopped = Arr.filter(own, (h) => !h.enabled || (h.trustStatus !== "trusted" && h.trustStatus !== "managed"))
-  return stopped.length === 0 ? null : `Codex won't run ${pipe(stopped, Arr.map((h) => `${h.eventName} (${h.enabled ? h.trustStatus : "disabled"})`), Arr.join(", "))}`
+  return stopped.length === 0
+    ? null
+    : `Codex won't run ${
+      pipe(stopped, Arr.map((h) => `${h.eventName} (${h.enabled ? h.trustStatus : "disabled"})`), Arr.join(", "))
+    }`
 }
 
 /**
@@ -272,7 +321,10 @@ export const notRunnable = (hookPlan: Plan, listed: P.HooksListResponse): string
 export const failedCallId = (msg: P.Incoming): string | null => {
   if (!P.isKnownNotification(msg) || msg.method !== "item/completed") return null
   const { item } = msg.params
-  return P.isItem(item, "commandExecution") && (item.status === "failed" || (item.exitCode !== null && item.exitCode !== 0)) ? item.id : null
+  return P.isItem(item, "commandExecution") &&
+      (item.status === "failed" || (item.exitCode !== null && item.exitCode !== 0))
+    ? item.id
+    : null
 }
 
 const HookCall = Schema.Struct({
@@ -280,7 +332,7 @@ const HookCall = Schema.Struct({
   tool_name: Schema.optionalKey(Schema.String),
   tool_use_id: Schema.optionalKey(Schema.String),
   tool_input: Schema.optionalKey(Schema.Unknown),
-  tool_response: Schema.optionalKey(Schema.Unknown),
+  tool_response: Schema.optionalKey(Schema.Unknown)
 })
 const decodeCall = Schema.decodeUnknownOption(Schema.fromJsonString(HookCall))
 
@@ -289,11 +341,13 @@ const toolResponseText = (response: unknown): string => {
   return response === undefined ? "" : Json.stringify(response)
 }
 
-const addContext = (hookEventName: string, additionalContext: string) => ({ hookSpecificOutput: { hookEventName, additionalContext } })
+const addContext = (hookEventName: string, additionalContext: string) => ({
+  hookSpecificOutput: { hookEventName, additionalContext }
+})
 
 /** PreToolUse's deny, which Codex gives the model as "Command blocked by PreToolUse hook: <reason>". Its reason can't be empty. */
 const refusal = (reason: string) => ({
-  hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason },
+  hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason }
 })
 
 const none = Effect.succeed(Option.none<string>())
@@ -322,7 +376,12 @@ const respond = (hook: Effect.Effect<Option.Option<string>>, output: (text: stri
  *
  * @internal
  */
-export const answer = (hooks: Hooks, line: string, consumeFailed: (callId: string) => boolean, mcp?: Mcp.Policy): Effect.Effect<string> =>
+export const answer = (
+  hooks: Hooks,
+  line: string,
+  consumeFailed: (callId: string) => boolean,
+  mcp?: Mcp.Policy
+): Effect.Effect<string> =>
   Effect.suspend(() => {
     if (Str.startsWith("mcp ")(line)) return Effect.succeed(checkMcp(mcp, Str.slice("mcp ".length)(line)))
     const decoded = decodeCall(line)
@@ -334,16 +393,19 @@ export const answer = (hooks: Hooks, line: string, consumeFailed: (callId: strin
         return hooks.beforeTool === undefined
           ? Effect.succeed("")
           : Effect.map(hooks.beforeTool(tool), (result) =>
-              isToolRefusal(result)
-                ? Json.stringify(refusal(result.reason))
-                : Option.isSome(result) && result.value !== ""
-                  ? Json.stringify(addContext("PreToolUse", result.value))
-                  : "",
-            )
+            isToolRefusal(result)
+              ? Json.stringify(refusal(result.reason))
+              : Option.isSome(result) && result.value !== ""
+              ? Json.stringify(addContext("PreToolUse", result.value))
+              : "")
       case "PostToolUse":
         return respond(
-          hooks.afterTool?.({ ...tool, output: toolResponseText(call.tool_response), isError: consumeFailed(tool.callId) }) ?? none,
-          (text) => addContext("PostToolUse", text),
+          hooks.afterTool?.({
+            ...tool,
+            output: toolResponseText(call.tool_response),
+            isError: consumeFailed(tool.callId)
+          }) ?? none,
+          (text) => addContext("PostToolUse", text)
         )
       case "Stop":
         // Not a rejection: Codex continues the turn with `reason` as a prompt.
@@ -351,7 +413,9 @@ export const answer = (hooks: Hooks, line: string, consumeFailed: (callId: strin
       default:
         return Effect.succeed("")
     }
-  }).pipe(Effect.catchCause(() => Effect.succeed(Str.startsWith("mcp ")(line) ? Mcp.refusalMessage("effect-agent could not check it") : "")))
+  }).pipe(Effect.catchCause(() =>
+    Effect.succeed(Str.startsWith("mcp ")(line) ? Mcp.refusalMessage("effect-agent could not check it") : "")
+  ))
 
 /**
  * Serves the relay (hooks, and MCP checks against `mcp`) for the session's
@@ -365,23 +429,31 @@ export const answer = (hooks: Hooks, line: string, consumeFailed: (callId: strin
 export const serve = (
   hooks: Hooks,
   consumeFailed: (callId: string) => boolean,
-  mcp?: Mcp.Policy,
+  mcp?: Mcp.Policy
 ): Effect.Effect<string, AgentError, Scope.Scope | FileSystem.FileSystem | Path.Path> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     const paths = yield* Path.Path
     const context = yield* Effect.context()
     const run = Effect.runForkWith(Context.omit(Tracer.ParentSpan)(context))
     // Removed when the scope closes, after the server has stopped (finalizers run in reverse).
     const dir = yield* fs.makeTempDirectoryScoped({ prefix: "ea-hooks-" }).pipe(
-      Effect.mapError((cause) => AgentError.make({ message: "cannot make a directory for the hooks socket", provider: "codex", cause })),
+      Effect.mapError((cause) =>
+        AgentError.make({ message: "cannot make a directory for the hooks socket", provider: "codex", cause })
+      )
     )
     const path = paths.join(dir, "s")
     if (Buffer.byteLength(path) > maxSocketPathBytes) {
-      return yield* AgentError.make({ message: `cannot serve hooks on ${path}: too long for a unix socket`, provider: "codex" })
+      return yield* AgentError.make({
+        message: `cannot serve hooks on ${path}: too long for a unix socket`,
+        provider: "codex"
+      })
     }
     return yield* Effect.acquireRelease(
-      Effect.callback<{ readonly path: string; readonly stop: () => void; readonly running: Set<Fiber.Fiber<void>> }, AgentError>((resume) => {
+      Effect.callback<
+        { readonly path: string; readonly stop: () => void; readonly running: Set<Fiber.Fiber<void>> },
+        AgentError
+      >((resume) => {
         const sockets = new Set<Socket>()
         const running = new Set<Fiber.Fiber<void>>()
         // Set by `stop`: from then on the release interrupts the calls, sparing the one that is closing the scope.
@@ -404,7 +476,7 @@ export const serve = (
             const call = Effect.yieldNow.pipe(
               Effect.andThen(answer(hooks, Str.slice(0, end.value)(input), consumeFailed, mcp)),
               Effect.map((output) => void socket.end(output)),
-              run,
+              run
             )
             fiber = call
             running.add(call)
@@ -425,7 +497,7 @@ export const serve = (
       ({ stop, running }) =>
         Effect.andThen(
           Effect.sync(stop),
-          Effect.withFiber((self) => Fiber.interruptAll(Arr.filter(running, (call) => call.id !== self.id))),
-        ),
+          Effect.withFiber((self) => Fiber.interruptAll(Arr.filter(running, (call) => call.id !== self.id)))
+        )
     ).pipe(Effect.map((served) => served.path))
   })

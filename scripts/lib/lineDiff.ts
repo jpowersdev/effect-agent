@@ -22,8 +22,9 @@ const ops = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): Array<Op> => {
   const lcs = new Int32Array((n + 1) * (m + 1))
   for (let i = n - 1; i >= 0; i--) {
     for (let j = m - 1; j >= 0; j--) {
-      lcs[i * (m + 1) + j] =
-        a[i] === b[j] ? lcs[(i + 1) * (m + 1) + j + 1] + 1 : Math.max(lcs[(i + 1) * (m + 1) + j], lcs[i * (m + 1) + j + 1])
+      lcs[i * (m + 1) + j] = a[i] === b[j]
+        ? lcs[(i + 1) * (m + 1) + j + 1] + 1
+        : Math.max(lcs[(i + 1) * (m + 1) + j], lcs[i * (m + 1) + j + 1])
     }
   }
   const out: Array<Op> = []
@@ -50,7 +51,9 @@ export const unifiedDiff = (a: string, b: string, options: DiffOptions = {}): st
   const all = ops(lines(a), lines(b))
   if (all.every((o) => o.kind === " ")) return ""
   const out: Array<string> = []
-  if (options.from !== undefined || options.to !== undefined) out.push(`--- ${options.from ?? "a"}`, `+++ ${options.to ?? "b"}`)
+  if (options.from !== undefined || options.to !== undefined) {
+    out.push(`--- ${options.from ?? "a"}`, `+++ ${options.to ?? "b"}`)
+  }
   // Line numbers (1-based) before each op, in a and b.
   const posA: Array<number> = []
   const posB: Array<number> = []

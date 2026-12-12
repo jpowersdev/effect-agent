@@ -79,7 +79,9 @@ const identity: Wrap = (command) => command
 export const prepare = (context: LaunchContext): Effect.Effect<Wrap, AgentError, Scope.Scope> =>
   Launcher.pipe(
     Effect.serviceOption,
-    Effect.flatMap(Option.match({ onNone: () => Effect.succeed(identity), onSome: (launcher) => launcher.prepare(context) })),
+    Effect.flatMap(
+      Option.match({ onNone: () => Effect.succeed(identity), onSome: (launcher) => launcher.prepare(context) })
+    )
   )
 
 /**
@@ -97,6 +99,6 @@ export const prepareWithFallback =
       Effect.flatMap((caller) =>
         Option.isNone(caller) && Option.isSome(fallback)
           ? Effect.provideService(prepare(context), Launcher, fallback.value)
-          : prepare(context),
-      ),
+          : prepare(context)
+      )
     )

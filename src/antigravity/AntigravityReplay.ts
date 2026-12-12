@@ -19,17 +19,31 @@
  *
  * @since 0.12.0
  */
-import { Array as Arr, Cause, Deferred, Effect, Exit, Fiber, Layer, Option, pipe, Predicate, Queue, Schema, String as Str } from "effect"
+import {
+  Array as Arr,
+  Cause,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  pipe,
+  Predicate,
+  Queue,
+  Schema,
+  String as Str
+} from "effect"
 import { AgentError } from "../AgentError.ts"
 import {
   AntigravityAcp,
-  type ConnectOptions,
   type Connection,
+  type ConnectOptions,
   decodeMessageValue,
   defaultServerRequestHandler,
   initializeParams,
   makeRpcCore,
-  type ProcessExit,
+  type ProcessExit
 } from "./AntigravityAcp.ts"
 import * as P from "./protocol.ts"
 
@@ -46,8 +60,12 @@ export type Frame =
 
 const RecordingLine = Schema.Union([
   Schema.Struct({ dir: Schema.Literals(["out", "in"]), msg: Schema.Unknown }),
-  Schema.Struct({ dir: Schema.Literal("exit"), exitCode: Schema.NullOr(Schema.Finite), signal: Schema.NullOr(Schema.String) }),
-  Schema.Struct({ dir: Schema.Literal("usage"), usage: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)) }),
+  Schema.Struct({
+    dir: Schema.Literal("exit"),
+    exitCode: Schema.NullOr(Schema.Finite),
+    signal: Schema.NullOr(Schema.String)
+  }),
+  Schema.Struct({ dir: Schema.Literal("usage"), usage: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)) })
 ])
 const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(RecordingLine))
 
@@ -81,7 +99,7 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 const rewriteIdField = (
   obj: Readonly<Record<string, unknown>>,
   key: string,
-  map: ReadonlyMap<string, string>,
+  map: ReadonlyMap<string, string>
 ): Readonly<Record<string, unknown>> => {
   const value = obj[key]
   if (typeof value !== "string") return obj
@@ -113,7 +131,7 @@ const rewriteMessageIds = (msg: P.Message, map: ReadonlyMap<string, string>): P.
   return {
     ...msg,
     ...(result !== msg.result ? { result } : {}),
-    ...(params !== msg.params ? { params } : {}),
+    ...(params !== msg.params ? { params } : {})
   }
 }
 
@@ -121,7 +139,7 @@ const messageIdOf = (params: unknown): unknown =>
   Predicate.hasProperty(params, "messageId") ? params.messageId : undefined
 
 const connect = (frames: ReadonlyArray<Frame>, options?: ConnectOptions) =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     let cursor = 0
     /** recorded request id -> client request id */
     const ids = new Map<P.RequestId, P.RequestId>()
@@ -134,7 +152,9 @@ const connect = (frames: ReadonlyArray<Frame>, options?: ConnectOptions) =>
     const scope = yield* Effect.scope
     const outQueue = yield* Queue.unbounded<P.Message, Cause.Done>()
     const write = (msg: P.Message): Effect.Effect<void> =>
-      Effect.suspend(() => (msg.method === undefined || exited ? Effect.void : Effect.asVoid(Queue.offer(outQueue, msg))))
+      Effect.suspend(
+        () => (msg.method === undefined || exited ? Effect.void : Effect.asVoid(Queue.offer(outQueue, msg)))
+      )
 
     const core = yield* makeRpcCore(write, options?.onIncoming)
     const onServerRequest = options?.onServerRequest ?? defaultServerRequestHandler
@@ -150,11 +170,11 @@ const connect = (frames: ReadonlyArray<Frame>, options?: ConnectOptions) =>
                 id: req.id,
                 error: Option.isSome(error)
                   ? { code: error.value.code, message: error.value.message }
-                  : { code: P.INTERNAL_ERROR, message: `effect-agent failed to handle ${req.method}` },
+                  : { code: P.INTERNAL_ERROR, message: `effect-agent failed to handle ${req.method}` }
               })
             },
-            onSuccess: (result) => write({ jsonrpc: "2.0", id: req.id, result }),
-          }),
+            onSuccess: (result) => write({ jsonrpc: "2.0", id: req.id, result })
+          })
         )
       })
 
@@ -165,14 +185,14 @@ const connect = (frames: ReadonlyArray<Frame>, options?: ConnectOptions) =>
           Effect.flatMap(
             Option.match({
               onNone: () => Effect.void,
-              onSome: (req) => (exited ? Effect.void : Effect.forkIn(answer(req), scope)),
-            }),
+              onSome: (req) => (exited ? Effect.void : Effect.forkIn(answer(req), scope))
+            })
           ),
-          Effect.asVoid,
+          Effect.asVoid
         )
       })
     const finish = (exit: ProcessExit, reason?: string) =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         if (yield* Deferred.isDone(core.exitSignal)) return
         yield* Queue.end(outQueue)
         yield* core.failPending(reason ?? `agy acp exited (${exit.signal ?? `code ${exit.exitCode}`})`)
@@ -206,7 +226,7 @@ const connect = (frames: ReadonlyArray<Frame>, options?: ConnectOptions) =>
     }
 
     const processOut = (msg: P.Message): Effect.Effect<void> =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         if (msg.method === undefined || exited) return
         const method = msg.method
         let i = cursor
@@ -221,7 +241,7 @@ const connect = (frames: ReadonlyArray<Frame>, options?: ConnectOptions) =>
             yield* deliver({
               jsonrpc: "2.0",
               id: msg.id,
-              error: { code: -32099, message: `replay: no recorded ${method} request left` },
+              error: { code: -32099, message: `replay: no recorded ${method} request left` }
             })
           }
           return
@@ -230,7 +250,9 @@ const connect = (frames: ReadonlyArray<Frame>, options?: ConnectOptions) =>
         if (recorded.id !== undefined && msg.id !== undefined) ids.set(recorded.id, msg.id)
         const recordedMsgId = messageIdOf(recorded.params)
         const clientMsgId = messageIdOf(msg.params)
-        if (typeof recordedMsgId === "string" && typeof clientMsgId === "string") strings.set(recordedMsgId, clientMsgId)
+        if (typeof recordedMsgId === "string" && typeof clientMsgId === "string") {
+          strings.set(recordedMsgId, clientMsgId)
+        }
         cursor = i + 1
         while (!exited && cursor < frames.length && !isOutMethod(frames[cursor])) {
           const frame = frames[cursor++]
@@ -254,7 +276,7 @@ const connect = (frames: ReadonlyArray<Frame>, options?: ConnectOptions) =>
             { exitCode: null, signal: null },
             cursor >= frames.length
               ? "replay: recording ended before response"
-              : `replay: ${method} has no remaining response or exit in recording`,
+              : `replay: ${method} has no remaining response or exit in recording`
           )
         }
       })
@@ -275,7 +297,7 @@ const connect = (frames: ReadonlyArray<Frame>, options?: ConnectOptions) =>
           : "replay driver stopped unexpectedly"
         return finish({ exitCode: null, signal: null }, reason)
       }),
-      Effect.forkIn(scope),
+      Effect.forkIn(scope)
     )
 
     const initialize = yield* core
@@ -288,9 +310,9 @@ const connect = (frames: ReadonlyArray<Frame>, options?: ConnectOptions) =>
           exited = true
           return finish({ exitCode: null, signal }).pipe(
             Effect.andThen(Fiber.interrupt(driver).pipe(Effect.forkDetach)),
-            Effect.asVoid,
+            Effect.asVoid
           )
-        }),
+        })
       )
     const close = stop("SIGTERM")
     yield* Effect.addFinalizer(() => close)
@@ -303,10 +325,10 @@ const connect = (frames: ReadonlyArray<Frame>, options?: ConnectOptions) =>
       incoming: core.incomingStream,
       exit: Deferred.await(core.exitSignal),
       exited: Deferred.isDone(core.exitSignal).pipe(
-        Effect.flatMap((done) => (done ? core.exitSignal.pipe(Deferred.await, Effect.asSome) : Effect.succeedNone)),
+        Effect.flatMap((done) => (done ? core.exitSignal.pipe(Deferred.await, Effect.asSome) : Effect.succeedNone))
       ),
       close,
-      kill: stop("SIGKILL"),
+      kill: stop("SIGKILL")
     } satisfies Connection
   })
 
@@ -325,12 +347,14 @@ export const layer = (recording: string | ReadonlyArray<Frame>): Layer.Layer<Ant
         f.dir === "in" &&
         P.isResponse(f.msg) &&
         i > 0 &&
-        Arr.some(Arr.take(frames, i), (g) => g.dir === "out" && g.msg.method === "initialize"),
+        Arr.some(Arr.take(frames, i), (g) => g.dir === "out" && g.msg.method === "initialize")
     ),
     Option.flatMap((f) => (f.dir === "in" ? Option.some(f.msg.result) : Option.none())),
-    Option.getOrUndefined,
+    Option.getOrUndefined
   )
-  const agentInfo = Predicate.hasProperty(init, "agentInfo") && Predicate.isObject(init.agentInfo) ? init.agentInfo : undefined
+  const agentInfo = Predicate.hasProperty(init, "agentInfo") && Predicate.isObject(init.agentInfo)
+    ? init.agentInfo
+    : undefined
   const version =
     agentInfo !== undefined && Predicate.hasProperty(agentInfo, "version") && typeof agentInfo.version === "string"
       ? agentInfo.version
@@ -339,14 +363,14 @@ export const layer = (recording: string | ReadonlyArray<Frame>): Layer.Layer<Ant
     frames,
     Arr.findFirst((f): f is { readonly dir: "usage"; readonly usage: P.UsageSnapshot | null } => f.dir === "usage"),
     Option.map((f) => f.usage),
-    Option.getOrNull,
+    Option.getOrNull
   )
   return Layer.succeed(
     AntigravityAcp,
     AntigravityAcp.of({
       connect: (options) => connect(frames, options),
       version: Effect.succeed(version),
-      usage: () => Effect.succeed(usageSnapshot),
-    }),
+      usage: () => Effect.succeed(usageSnapshot)
+    })
   )
 }

@@ -16,5 +16,5 @@ import { Schema } from "effect"
 export class AgentError extends Schema.TaggedError<AgentError, { readonly brand: unique symbol }>()("AgentError", {
   message: Schema.String,
   provider: Schema.String,
-  cause: Schema.optional(Schema.Defect()),
+  cause: Schema.optional(Schema.Defect())
 }) {}

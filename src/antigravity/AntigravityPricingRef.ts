@@ -12,6 +12,6 @@ import { prices } from "./AntigravityPrices.ts"
 export const AntigravityPricing: Context.Reference<PriceTable> = Context.Reference<PriceTable>(
   "@jpowersdev/effect-agent/antigravity/AntigravityPricing",
   {
-    defaultValue: () => prices,
-  },
+    defaultValue: () => prices
+  }
 )

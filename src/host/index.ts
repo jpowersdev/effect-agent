@@ -36,7 +36,7 @@ export {
    * @since 0.1.0
    * @category re-exports
    */
-  type SeqEvent,
+  type SeqEvent
 } from "./protocol.ts"
 
 /**
@@ -57,7 +57,7 @@ export {
    * @since 0.1.0
    * @category re-exports
    */
-  type DetachedSession,
+  type DetachedSession
 } from "./DetachedAgent.ts"
 
 /**

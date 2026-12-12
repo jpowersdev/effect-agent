@@ -62,7 +62,9 @@ export const isNotification = (m: Message): m is Notification => m.id === undefi
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | (string & {})
 export type AskForApproval = "untrusted" | "on-request" | "never"
 
-export type JsonValue = string | number | boolean | null | ReadonlyArray<JsonValue> | { readonly [key: string]: JsonValue }
+export type JsonValue = string | number | boolean | null | ReadonlyArray<JsonValue> | {
+  readonly [key: string]: JsonValue
+}
 export type SandboxMode = "read-only" | "workspace-write" | "danger-full-access"
 
 export interface TextInput {
@@ -140,66 +142,73 @@ export interface CommandAction {
 }
 
 export type ThreadItem =
-  | { readonly type: "userMessage"; readonly id: string; readonly clientId: string | null; readonly content: ReadonlyArray<unknown> }
+  | {
+    readonly type: "userMessage"
+    readonly id: string
+    readonly clientId: string | null
+    readonly content: ReadonlyArray<unknown>
+  }
   | { readonly type: "agentMessage"; readonly id: string; readonly text: string; readonly phase: MessagePhase | null }
   | { readonly type: "reasoning"; readonly id: string }
   | {
-      readonly type: "commandExecution"
-      readonly id: string
-      readonly command: string
-      readonly cwd: string
-      readonly processId: string | null
-      readonly status: "inProgress" | "completed" | "failed" | "declined"
-      readonly commandActions: ReadonlyArray<CommandAction>
-      readonly aggregatedOutput: string | null
-      readonly exitCode: number | null
-    }
+    readonly type: "commandExecution"
+    readonly id: string
+    readonly command: string
+    readonly cwd: string
+    readonly processId: string | null
+    readonly status: "inProgress" | "completed" | "failed" | "declined"
+    readonly commandActions: ReadonlyArray<CommandAction>
+    readonly aggregatedOutput: string | null
+    readonly exitCode: number | null
+  }
   | {
-      readonly type: "fileChange"
-      readonly id: string
-      readonly changes: ReadonlyArray<{ readonly path: string; readonly kind: unknown; readonly diff: string }>
-      readonly status: "inProgress" | "completed" | "failed" | "declined"
-    }
+    readonly type: "fileChange"
+    readonly id: string
+    readonly changes: ReadonlyArray<{ readonly path: string; readonly kind: unknown; readonly diff: string }>
+    readonly status: "inProgress" | "completed" | "failed" | "declined"
+  }
   | {
-      readonly type: "mcpToolCall"
-      readonly id: string
-      readonly server: string
-      readonly tool: string
-      readonly status: "inProgress" | "completed" | "failed"
-      readonly arguments: unknown
-      readonly result: { readonly content: ReadonlyArray<unknown>; readonly structuredContent: unknown } | null
-      readonly error: { readonly message: string } | null
-    }
+    readonly type: "mcpToolCall"
+    readonly id: string
+    readonly server: string
+    readonly tool: string
+    readonly status: "inProgress" | "completed" | "failed"
+    readonly arguments: unknown
+    readonly result: { readonly content: ReadonlyArray<unknown>; readonly structuredContent: unknown } | null
+    readonly error: { readonly message: string } | null
+  }
   | {
-      readonly type: "dynamicToolCall"
-      readonly id: string
-      readonly namespace: string | null
-      readonly tool: string
-      readonly arguments: unknown
-      readonly status: "inProgress" | "completed" | "failed"
-      readonly contentItems: ReadonlyArray<{ readonly type: string; readonly text?: string }> | null
-      readonly success: boolean | null
-    }
+    readonly type: "dynamicToolCall"
+    readonly id: string
+    readonly namespace: string | null
+    readonly tool: string
+    readonly arguments: unknown
+    readonly status: "inProgress" | "completed" | "failed"
+    readonly contentItems: ReadonlyArray<{ readonly type: string; readonly text?: string }> | null
+    readonly success: boolean | null
+  }
   | {
-      readonly type: "webSearch"
-      readonly id: string
-      readonly query: string
-      readonly action: unknown
-      readonly results: ReadonlyArray<unknown> | null
-    }
+    readonly type: "webSearch"
+    readonly id: string
+    readonly query: string
+    readonly action: unknown
+    readonly results: ReadonlyArray<unknown> | null
+  }
   | {
-      readonly type: "collabAgentToolCall"
-      readonly id: string
-      readonly tool: string
-      readonly status: string
-      readonly prompt: string | null
-    }
+    readonly type: "collabAgentToolCall"
+    readonly id: string
+    readonly tool: string
+    readonly status: string
+    readonly prompt: string | null
+  }
   | { readonly type: "contextCompaction"; readonly id: string }
   | { readonly type: string & {}; readonly id: string; readonly [key: string]: unknown }
 
 /** A `ThreadItem` of a type named above (the open variant keeps `item.type === ...` from narrowing). */
-export const isItem = <T extends ThreadItem["type"]>(item: ThreadItem, type: T): item is Extract<ThreadItem, { readonly type: T }> =>
-  item.type === type
+export const isItem = <T extends ThreadItem["type"]>(
+  item: ThreadItem,
+  type: T
+): item is Extract<ThreadItem, { readonly type: T }> => item.type === type
 
 export interface TokenUsageBreakdown {
   readonly totalTokens: number
@@ -397,7 +406,10 @@ export interface HooksListResponse {
 
 export interface ClientRequests {
   readonly initialize: { readonly params: InitializeParams; readonly result: InitializeResponse }
-  readonly "hooks/list": { readonly params: { readonly cwds?: ReadonlyArray<string> }; readonly result: HooksListResponse }
+  readonly "hooks/list": {
+    readonly params: { readonly cwds?: ReadonlyArray<string> }
+    readonly result: HooksListResponse
+  }
   readonly "thread/start": { readonly params: ThreadStartParams; readonly result: ThreadStartResponse }
   readonly "thread/resume": { readonly params: ThreadResumeParams; readonly result: ThreadResumeResponse }
   readonly "thread/fork": { readonly params: ThreadForkParams; readonly result: ThreadForkResponse }
@@ -546,7 +558,7 @@ const notificationParamsRead = {
   "turn/moderationMetadata": false,
   "remoteControl/status/changed": false,
   "rawResponse/completed": false,
-  "rawResponseItem/completed": false,
+  "rawResponseItem/completed": false
 } satisfies { readonly [M in NotificationMethod]: M extends ReadNotification["method"] ? true : false }
 
 /** By any string. Only the methods above map to a boolean (`toString` and the like are inherited, and aren't). */
@@ -575,7 +587,7 @@ export const ServerRequestMethods = {
   legacyExecApproval: "execCommandApproval",
   legacyPatchApproval: "applyPatchApproval",
   requestUserInput: "item/tool/requestUserInput",
-  mcpElicitation: "mcpServer/elicitation/request",
+  mcpElicitation: "mcpServer/elicitation/request"
 } as const
 
 /** Answer to `commandApproval` and `fileChangeApproval`. */

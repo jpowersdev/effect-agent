@@ -165,7 +165,9 @@ export const make = (options: {
     running = null
     for (const [turnId, waiter] of turnWaiters) Deferred.doneUnsafe(waiter, Exit.fail(reason ?? neverEnded(turnId)))
     turnWaiters.clear()
-    for (const [messageId, waiter] of messageWaiters) Deferred.doneUnsafe(waiter, Exit.fail(reason ?? neverLanded(messageId)))
+    for (const [messageId, waiter] of messageWaiters) {
+      Deferred.doneUnsafe(waiter, Exit.fail(reason ?? neverLanded(messageId)))
+    }
     messageWaiters.clear()
   }
 
@@ -186,6 +188,6 @@ export const make = (options: {
       running = null
     },
     busy: () => running !== null || unlanded.size > 0,
-    oldestUnlanded: () => unlanded.values().next().value ?? null,
+    oldestUnlanded: () => unlanded.values().next().value ?? null
   }
 }

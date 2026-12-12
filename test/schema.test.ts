@@ -8,11 +8,11 @@ import {
   Pricing,
   type RunOptions,
   RunSettings,
-  settingsOf,
   SessionId,
+  settingsOf,
   TurnId,
-  UsageLimited,
   usableFor,
+  UsageLimited
 } from "../src/index.ts"
 
 const window = (label: string, usedPercent: number, model: Option.Option<string>) =>
@@ -24,7 +24,7 @@ const status = (usable: boolean, windows: AccountStatus["windows"]): AccountStat
   reason: usable ? null : "usage_limited",
   windows,
   plan: "max",
-  checkedAt: DateTime.makeUnsafe(0),
+  checkedAt: DateTime.makeUnsafe(0)
 })
 
 describe("schemas", () => {
@@ -37,7 +37,7 @@ describe("schemas", () => {
       mcp: { allow: ["claude_ai_Slack/slack_read_*"], deny: ["*/*send*"] },
       resume: SessionId.make("s-1"),
       watchdog: { idle: "30 seconds", grace: Duration.seconds(2) },
-      hooks: { beforeStop: () => Effect.succeedNone },
+      hooks: { beforeStop: () => Effect.succeedNone }
     }
     const json = Schema.encodeSync(Schema.fromJsonString(RunSettings))(settingsOf(run))
     expect(JSON.parse(json)).toEqual({
@@ -47,21 +47,25 @@ describe("schemas", () => {
       disable: { tools: ["Bash"] },
       mcp: { allow: ["claude_ai_Slack/slack_read_*"], deny: ["*/*send*"] },
       resume: "s-1",
-      watchdog: { idle: 30_000, grace: 2_000 },
+      watchdog: { idle: 30_000, grace: 2_000 }
     })
     const back = Schema.decodeSync(Schema.fromJsonString(RunSettings))(json)
     // Strict: `DROP` must still be there (as undefined), or the host variable wouldn't be removed.
     expect(back.env).toStrictEqual({ KEEP: "1", DROP: undefined })
     expect(Duration.toMillis(Duration.fromInputUnsafe(back.watchdog!.idle))).toBe(30_000)
     // Infinite durations survive JSON too (JSON has no Infinity: they encode as text).
-    for (const [idle, millis] of [[Duration.infinity, Infinity], ["Infinity", Infinity], ["-Infinity", -Infinity]] as const) {
+    for (
+      const [idle, millis] of [[Duration.infinity, Infinity], ["Infinity", Infinity], ["-Infinity", -Infinity]] as const
+    ) {
       const text = Schema.encodeSync(Schema.fromJsonString(RunSettings))({ cwd: "/w", watchdog: { idle } })
       const decoded = Schema.decodeSync(Schema.fromJsonString(RunSettings))(text)
       expect(Duration.toMillis(Duration.fromInputUnsafe(decoded.watchdog!.idle))).toBe(millis)
     }
     // Text durations decode too; nonsense doesn't.
     expect(Schema.decodeSync(RunSettings)({ cwd: "/w", watchdog: { idle: "5 minutes" } }).watchdog).toBeDefined()
-    expect(() => Schema.decodeSync(RunSettings)({ cwd: "/w", watchdog: { idle: "soonish" } })).toThrow(`["watchdog"]["idle"]`)
+    expect(() => Schema.decodeSync(RunSettings)({ cwd: "/w", watchdog: { idle: "soonish" } })).toThrow(
+      `["watchdog"]["idle"]`
+    )
   })
 
   it("round-trips a TurnEnded with a typed usage-limit outcome through JSON", () => {
@@ -72,7 +76,7 @@ describe("schemas", () => {
       outcome: UsageLimited.make({ message: "limit", window: "weekly", resetsAt, overageAvailable: false }),
       usage: { inputTokens: 10, cachedInputTokens: 4, outputTokens: 2, reasoningTokens: null },
       cost: { usd: 0.01, source: "estimated" },
-      raw: { anything: true },
+      raw: { anything: true }
     }
     const json = Schema.encodeUnknownSync(Schema.fromJsonString(AgentEvent))(event)
     expect(JSON.parse(json).outcome).toMatchObject({ _tag: "UsageLimited", window: "weekly", resetsAt: 1793803680_000 })
@@ -82,7 +86,7 @@ describe("schemas", () => {
     if (decoded._tag !== "TurnEnded") return
     expect(decoded.outcome).toBeInstanceOf(UsageLimited)
     expect(decoded.outcome._tag === "UsageLimited" && DateTime.toEpochMillis(decoded.outcome.resetsAt!)).toBe(
-      1793803680_000,
+      1793803680_000
     )
   })
 
@@ -93,7 +97,7 @@ describe("schemas", () => {
   it("prices cached input at the cached rate", () => {
     const usd = Pricing.costOf(
       { input: 2, cachedInput: 0.5, output: 8 },
-      { inputTokens: 1_000_000, cachedInputTokens: 400_000, outputTokens: 100_000, reasoningTokens: null },
+      { inputTokens: 1_000_000, cachedInputTokens: 400_000, outputTokens: 100_000, reasoningTokens: null }
     )
     expect(usd).toBeCloseTo(0.6 * 2 + 0.4 * 0.5 + 0.1 * 8)
   })
@@ -108,7 +112,10 @@ describe("schemas", () => {
 
   describe("usableFor", () => {
     it("a full per-model window stops only that model", () => {
-      const s = status(true, [window("seven_day", 40, Option.none()), window("model_scoped:Fable", 100, Option.some("fable"))])
+      const s = status(true, [
+        window("seven_day", 40, Option.none()),
+        window("model_scoped:Fable", 100, Option.some("fable"))
+      ])
       expect(usableFor(s, "claude-fable-5-1")).toBe(false)
       expect(usableFor(s, "claude-haiku-5-5")).toBe(true)
     })

@@ -18,7 +18,7 @@ const ENV = {
   GIT_COMMITTER_NAME: "Test",
   GIT_COMMITTER_EMAIL: "test@example.com",
   GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_CONFIG_SYSTEM: "/dev/null",
+  GIT_CONFIG_SYSTEM: "/dev/null"
 }
 
 const git = (cwd: string, ...args: ReadonlyArray<string>): string =>
@@ -50,7 +50,7 @@ const withRepository = <A, E>(use: (paths: ReturnType<typeof setup>) => Effect.E
     const paths = setup()
     return use(paths).pipe(
       Effect.ensuring(Effect.sync(() => rmSync(paths.dir, { recursive: true, force: true }))),
-      Effect.provide(NodeServices.layer),
+      Effect.provide(NodeServices.layer)
     )
   })
 
@@ -65,7 +65,12 @@ describe("Worktree.parseList", () => {
     const output = [
       ["worktree /repo", "HEAD aaa", "branch refs/heads/main"],
       ["worktree /trees/one", "HEAD bbb", "detached", "locked being used"],
-      ["worktree /trees/two", "HEAD ccc", "branch refs/heads/feat/x", "prunable gitdir file points to non-existent location"],
+      [
+        "worktree /trees/two",
+        "HEAD ccc",
+        "branch refs/heads/feat/x",
+        "prunable gitdir file points to non-existent location"
+      ]
     ]
       .map((lines) => lines.join("\0") + "\0")
       .join("\0")
@@ -78,8 +83,8 @@ describe("Worktree.parseList", () => {
         branch: Option.some("feat/x"),
         isBare: false,
         isLocked: false,
-        isPrunable: true,
-      },
+        isPrunable: true
+      }
     ])
   })
 })
@@ -88,14 +93,19 @@ describe("Worktree.nameFor", () => {
   it.each([
     ["feat/add-thing", "feat-add-thing"],
     ["jp/FND-12 fix it", "jp-FND-12-fix-it"],
-    ["../..", "worktree"],
+    ["../..", "worktree"]
   ])("names the folder for %s %s", (branch, name) => {
     expect(Worktree.nameFor(branch)).toBe(name)
   })
 })
 
 describe("Worktree.wouldLose", () => {
-  const clean = { uncommittedChanges: 0, upstream: "none", unpushedCommits: Option.none<number>(), merged: "no" } as const
+  const clean = {
+    uncommittedChanges: 0,
+    upstream: "none",
+    unpushedCommits: Option.none<number>(),
+    merged: "no"
+  } as const
 
   it("loses nothing when the work is merged, even if it was never pushed", () => {
     expect(Worktree.wouldLose({ ...clean, merged: "squashed" })).toEqual([])
@@ -107,7 +117,7 @@ describe("Worktree.wouldLose", () => {
 
   it("names uncommitted changes and unpushed commits", () => {
     expect(
-      Worktree.wouldLose({ ...clean, uncommittedChanges: 2, upstream: "tracked", unpushedCommits: Option.some(1) }),
+      Worktree.wouldLose({ ...clean, uncommittedChanges: 2, upstream: "tracked", unpushedCommits: Option.some(1) })
     ).toEqual(["2 uncommitted changes", "1 unpushed commit"])
   })
 
@@ -119,28 +129,26 @@ describe("Worktree.wouldLose", () => {
 describe("Worktree", () => {
   it.live("makes a worktree under the root, named after the branch", () =>
     withRepository(({ repository, root }) =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const made = yield* Worktree.create({ repository, branch: "feat/one", base: "origin/main", root })
         expect(made).toEqual({ path: join(root, "app", "feat-one"), branch: "feat/one" })
         expect(git(made.path, "branch", "--show-current")).toBe("feat/one")
-      }),
-    ),
-  )
+      })
+    ))
 
   it.live("adds a suffix only when the folder name is taken", () =>
     withRepository(({ repository, root }) =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const first = yield* Worktree.create({ repository, branch: "feat/one", base: "origin/main", root })
         const second = yield* Worktree.create({ repository, branch: "feat-one", base: "origin/main", root })
         expect(second.path).not.toBe(first.path)
         expect(second.path.startsWith(`${first.path}-`)).toBe(true)
-      }),
-    ),
-  )
+      })
+    ))
 
   it.live("lists the repository's own checkout and tells its own worktrees from others", () =>
     withRepository(({ dir, repository, root }) =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const ours = yield* Worktree.create({ repository, branch: "ours", base: "origin/main", root })
         const theirs = join(dir, "by-hand")
         git(repository, "worktree", "add", "-b", "theirs", theirs, "origin/main")
@@ -149,13 +157,12 @@ describe("Worktree", () => {
         expect(find(all, repository)).toMatchObject({ isMain: true, isOurs: false, safeToRemove: false })
         expect(find(all, ours.path)).toMatchObject({ isMain: false, isOurs: true, branch: Option.some("ours") })
         expect(find(all, theirs)).toMatchObject({ isOurs: false })
-      }),
-    ),
-  )
+      })
+    ))
 
   it.live("says a new worktree with nothing in it is safe to remove", () =>
     withRepository(({ repository, root }) =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const made = yield* Worktree.create({ repository, branch: "empty", base: "origin/main", root })
         const all = yield* Worktree.list({ repository, root })
         expect(find(all, made.path)).toMatchObject({
@@ -163,15 +170,14 @@ describe("Worktree", () => {
           upstream: "none",
           uncommittedChanges: 0,
           safeToRemove: true,
-          wouldLose: [],
+          wouldLose: []
         })
-      }),
-    ),
-  )
+      })
+    ))
 
   it.live("reports uncommitted changes, unpushed commits and work that was never pushed", () =>
     withRepository(({ repository, root }) =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const local = yield* Worktree.create({ repository, branch: "local", base: "origin/main", root })
         commit(local.path, "a.txt", "a\n", "Local only")
         writeFileSync(join(local.path, "untracked.txt"), "x\n")
@@ -190,28 +196,27 @@ describe("Worktree", () => {
           uncommittedChanges: 1,
           upstream: "none",
           merged: "no",
-          safeToRemove: false,
+          safeToRemove: false
         })
         expect(find(all, local.path).wouldLose).toHaveLength(2)
         expect(find(all, pushed.path)).toMatchObject({
           upstream: "tracked",
           unpushedCommits: Option.some(0),
           merged: "no",
-          safeToRemove: true,
+          safeToRemove: true
         })
         expect(find(all, ahead.path)).toMatchObject({
           unpushedCommits: Option.some(1),
           safeToRemove: false,
-          wouldLose: ["1 unpushed commit"],
+          wouldLose: ["1 unpushed commit"]
         })
         expect(Option.isSome(find(all, local.path).lastCommitAt)).toBe(true)
-      }),
-    ),
-  )
+      })
+    ))
 
   it.live("recognises a branch that was squash-merged and whose remote branch was deleted", () =>
     withRepository(({ repository, root }) =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const made = yield* Worktree.create({ repository, branch: "squashed", base: "origin/main", root })
         commit(made.path, "a.txt", "a\n", "One")
         commit(made.path, "b.txt", "b\n", "Two")
@@ -229,19 +234,18 @@ describe("Worktree", () => {
         expect(find(all, made.path)).toMatchObject({
           upstream: "gone",
           merged: "squashed",
-          safeToRemove: true,
+          safeToRemove: true
         })
         expect(git(repository, "count-objects", "-v")).toBe(objectsBefore)
 
         const unchecked = yield* Worktree.list({ repository, root, detectSquash: false })
         expect(find(unchecked, made.path)).toMatchObject({ merged: "no", safeToRemove: false })
-      }),
-    ),
-  )
+      })
+    ))
 
   it.live("refuses to remove a worktree that holds work, and removes it when forced", () =>
     withRepository(({ repository, root }) =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const made = yield* Worktree.create({ repository, branch: "work", base: "origin/main", root })
         commit(made.path, "a.txt", "a\n", "Local only")
         const refused = yield* Effect.flip(Worktree.remove({ repository, path: made.path, root }))
@@ -252,13 +256,12 @@ describe("Worktree", () => {
         expect(existsSync(made.path)).toBe(false)
         // The branch, and so the commit, is kept.
         expect(git(repository, "branch", "--list", "work")).toContain("work")
-      }),
-    ),
-  )
+      })
+    ))
 
   it.live("removes a worktree with nothing to lose, and never the repository's own checkout", () =>
     withRepository(({ dir, repository, root }) =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const made = yield* Worktree.create({ repository, branch: "empty", base: "origin/main", root })
         yield* Worktree.remove({ repository, path: made.path, root })
         expect(existsSync(made.path)).toBe(false)
@@ -268,13 +271,12 @@ describe("Worktree", () => {
         const stranger = yield* Effect.flip(Worktree.remove({ repository, path: dir, root, force: true }))
         expect(stranger._tag).toBe("NotAWorktree")
         expect(existsSync(repository)).toBe(true)
-      }),
-    ),
-  )
+      })
+    ))
 
   it.live("prunes only the records of worktrees whose folders are gone", () =>
     withRepository(({ repository, root }) =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const kept = yield* Worktree.create({ repository, branch: "kept", base: "origin/main", root })
         const gone = yield* Worktree.create({ repository, branch: "gone", base: "origin/main", root })
         rmSync(gone.path, { recursive: true, force: true })
@@ -286,7 +288,6 @@ describe("Worktree", () => {
         expect(pruned).toEqual([gone.path])
         const after = yield* Worktree.list({ repository, root })
         expect(after.map(({ path }) => path).toSorted()).toEqual([repository, kept.path].toSorted())
-      }),
-    ),
-  )
+      })
+    ))
 })

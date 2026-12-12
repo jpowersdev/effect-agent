@@ -22,7 +22,9 @@ const isJson = Schema.is(Schema.Json)
  *
  * @internal
  */
-export const asJson = (value: unknown): Option.Option<Schema.Json> => (isJson(value) ? Option.some(value) : Option.none())
+export const asJson = (
+  value: unknown
+): Option.Option<Schema.Json> => (isJson(value) ? Option.some(value) : Option.none())
 
 /**
  * JSON text, parsed as a JSON value; none if it isn't JSON.

@@ -27,7 +27,7 @@ export const nestingMarkers: ReadonlyArray<string> = [
   "CLAUDE_AGENT_SDK_VERSION",
   "AI_AGENT",
   "CODEX_THREAD_ID",
-  "CODEX_SESSION_ID",
+  "CODEX_SESSION_ID"
 ]
 
 const markers: ReadonlySet<string> = new Set(nestingMarkers)
@@ -48,7 +48,7 @@ export const overrides = (
   host: Env,
   extra: Env = {},
   /** Also removed (unless `extra` sets them), e.g. another provider's credentials. */
-  remove: ReadonlyArray<string> = [],
+  remove: ReadonlyArray<string> = []
 ): Record<string, string | undefined> => {
   const env: Record<string, string | undefined> = {}
   for (const name of Record.keys(host)) if (isNestingMarker(name) || remove.includes(name)) env[name] = undefined
@@ -92,7 +92,7 @@ export const host = (): Env => (globalThis as { process?: { env?: Env } }).proce
  * @internal
  */
 export const variable = (name: string): Effect.Effect<string | undefined> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const value = yield* Config.option(Config.String(name))
     return Option.getOrUndefined(value)
   }).pipe(Effect.orElseSucceed(() => undefined))

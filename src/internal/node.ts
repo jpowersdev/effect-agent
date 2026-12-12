@@ -33,7 +33,7 @@ export {
   readSync,
   renameSync,
   rmSync,
-  writeSync,
+  writeSync
 } from "node:fs"
 
 // The user's home directory (where Claude Code keeps its transcripts) and the

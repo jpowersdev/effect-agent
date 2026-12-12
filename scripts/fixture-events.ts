@@ -22,17 +22,17 @@
  * per frame kind, across each provider's fixtures. New fields and frame
  * kinds show up here even when the mapping ignores them.
  */
+import { DateTime } from "effect"
 import { execFileSync } from "node:child_process"
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { DateTime } from "effect"
 import type { AgentEvent } from "../src/AgentEvent.ts"
-import { TurnId, type TurnOutcome } from "../src/Turn.ts"
 import { SessionId } from "../src/AgentSession.ts"
 import * as ClaudeAgent from "../src/claude/ClaudeAgent.ts"
 import type * as ClaudeSdk from "../src/claude/ClaudeSdk.ts"
 import * as CodexEvents from "../src/codex/CodexEvents.ts"
 import type * as P from "../src/codex/protocol.ts"
+import { TurnId, type TurnOutcome } from "../src/Turn.ts"
 import { unifiedDiff } from "./lib/lineDiff.ts"
 
 const repo = join(import.meta.dirname, "..")
@@ -80,7 +80,11 @@ const short = (text: string, max = 60) => {
 const kindOf = (raw: unknown): string => {
   const r = isRecord(raw) ? raw : {}
   if (typeof r["method"] === "string") return "id" in r ? `${r["method"]} (request)` : r["method"]
-  if (typeof r["type"] === "string") return typeof r["subtype"] === "string" ? `${r["type"]}/${r["subtype"]}` : r["type"]
+  if (typeof r["type"] === "string") {
+    return typeof r["subtype"] === "string"
+      ? `${r["type"]}/${r["subtype"]}`
+      : r["type"]
+  }
   return "?"
 }
 
@@ -125,14 +129,17 @@ const eventLine = (e: AgentEvent, id: ReturnType<typeof makeIds>): string | null
     case "Other":
       return `Other ${kindOf(e.raw)}`
     case "TurnEnded":
-      return `TurnEnded ${id("t", e.turnId)} ${outcomeText(e.outcome)} usage=${e.usage !== null ? "yes" : "no"} cost=${e.cost?.source ?? "none"}`
+      return `TurnEnded ${id("t", e.turnId)} ${outcomeText(e.outcome)} usage=${e.usage !== null ? "yes" : "no"} cost=${
+        e.cost?.source ?? "none"
+      }`
     default:
       return e satisfies never
   }
 }
 
 /** The mapping threw on a frame: the live session would end with a defect. */
-const threw = (frame: unknown, e: unknown) => `!! mapping threw on ${kindOf(frame)}: ${e instanceof Error ? e.message : String(e)}`
+const threw = (frame: unknown, e: unknown) =>
+  `!! mapping threw on ${kindOf(frame)}: ${e instanceof Error ? e.message : String(e)}`
 
 /** Lines, with runs of the same line counted. */
 const collapse = (lines: ReadonlyArray<string>): Array<string> => {
@@ -152,7 +159,10 @@ const statusLine = (s: {
   readonly reason: string | null
   readonly plan: string | null
   readonly windows: ReadonlyArray<{ readonly label: string; readonly window: string }>
-}) => `Status usable=${s.usable} reason=${s.reason ?? "-"} plan=${s.plan ?? "-"} windows=${s.windows.map((w) => `${w.label}:${w.window}`).join(",")}`
+}) =>
+  `Status usable=${s.usable} reason=${s.reason ?? "-"} plan=${s.plan ?? "-"} windows=${
+    s.windows.map((w) => `${w.label}:${w.window}`).join(",")
+  }`
 
 // ---------------------------------------------------------------------------
 // Claude: ClaudeAgent.step over the recorded frames
@@ -171,7 +181,9 @@ const claudeEvents = (lines: ReadonlyArray<ClaudeSdk.RecordLine>): Array<string>
     if (session === null) return
     session.state = step.state
     for (const e of step.events) {
-      if (e._tag === "MessageLanded" || e._tag === "MessageDropped") session.pending = session.pending.filter((p) => p !== e.messageId)
+      if (e._tag === "MessageLanded" || e._tag === "MessageDropped") {
+        session.pending = session.pending.filter((p) => p !== e.messageId)
+      }
       const line = eventLine(e, id)
       if (line !== null) out.push(line)
     }
@@ -193,9 +205,9 @@ const claudeEvents = (lines: ReadonlyArray<ClaudeSdk.RecordLine>): Array<string>
               sessionId: SessionId.make(line.options.resume ?? line.options.sessionId ?? "session"),
               resumed: line.options.resume !== undefined,
               capUsd: null,
-              nowMs: 0,
+              nowMs: 0
             },
-            pending: [],
+            pending: []
           }
         } else if (line.call === "interrupt") {
           out.push("-- interrupt")
@@ -212,7 +224,13 @@ const claudeEvents = (lines: ReadonlyArray<ClaudeSdk.RecordLine>): Array<string>
       case "in":
         if (session !== null) {
           try {
-            emit(ClaudeAgent.step({ ...session.ctx, nowMs, nextPending: session.pending[0] ?? null }, session.state, line.frame))
+            emit(
+              ClaudeAgent.step(
+                { ...session.ctx, nowMs, nextPending: session.pending[0] ?? null },
+                session.state,
+                line.frame
+              )
+            )
           } catch (e) {
             // The live session dies here ("bug while reading Claude Code frames").
             out.push(threw(line.frame, e))
@@ -224,7 +242,11 @@ const claudeEvents = (lines: ReadonlyArray<ClaudeSdk.RecordLine>): Array<string>
         out.push(`-- hook ${line.event}`)
         break
       case "error":
-        out.push(`-- error ${line.error.operation} ${line.error.errorClass ?? "-"} signal=${line.error.signal ?? "-"} exit=${line.error.exitCode ?? "-"}`)
+        out.push(
+          `-- error ${line.error.operation} ${line.error.errorClass ?? "-"} signal=${line.error.signal ?? "-"} exit=${
+            line.error.exitCode ?? "-"
+          }`
+        )
         close({ message: line.error.message, signal: line.error.signal, exitCode: line.error.exitCode })
         break
       case "status":
@@ -247,9 +269,20 @@ const claudeEvents = (lines: ReadonlyArray<ClaudeSdk.RecordLine>): Array<string>
 // Codex: CodexEvents, with CodexAgent's turn lifecycle
 // ---------------------------------------------------------------------------
 
-type CodexFrame = { dir: "out" | "in"; msg: P.Message } | { dir: "exit"; exitCode: number | null; signal: string | null }
+type CodexFrame = { dir: "out" | "in"; msg: P.Message } | {
+  dir: "exit"
+  exitCode: number | null
+  signal: string | null
+}
 
-const newRun = () => ({ turnId: null, announced: false, unlanded: [], interruptRequested: false, sawUsage: false, messages: [] })
+const newRun = () => ({
+  turnId: null,
+  announced: false,
+  unlanded: [],
+  interruptRequested: false,
+  sawUsage: false,
+  messages: []
+})
 const isRateLimits = (u: unknown): u is P.GetAccountRateLimitsResponse => isRecord(u) && "rateLimits" in u
 const isIncoming = (m: P.Message): m is P.Message & P.Incoming => m.method !== undefined
 
@@ -315,12 +348,12 @@ const codexEvents = (frames: ReadonlyArray<CodexFrame>): Array<string> => {
               capUsd: null,
               processExit: { exitCode: f.exitCode, signal: f.signal },
               finalText: "",
-              rateLimits: null,
+              rateLimits: null
             }),
             usage: null,
             cost: null,
-            raw: f,
-          },
+            raw: f
+          }
         ])
       }
       run = null
@@ -331,7 +364,9 @@ const codexEvents = (frames: ReadonlyArray<CodexFrame>): Array<string> => {
     if (f.dir === "out") {
       if (msg.method === undefined || msg.id === undefined) return
       methods.set(msg.id, msg.method)
-      if (msg.method === "initialize" || msg.method === "account/read" || msg.method === "account/rateLimits/read") return
+      if (msg.method === "initialize" || msg.method === "account/read" || msg.method === "account/rateLimits/read") {
+        return
+      }
       out.push(`-- ${msg.method}`)
       if (msg.method === "turn/start") {
         run = { ...newRun(), unlanded: [params.clientUserMessageId] }
@@ -391,22 +426,27 @@ const codexEvents = (frames: ReadonlyArray<CodexFrame>): Array<string> => {
         }
         case "turn/completed" satisfies P.NotificationMethod: {
           const turn: P.Turn = params.turn
-          if (run === null || (run.turnId !== null && run.turnId !== turn.id)) return void out.push(`Other ${kindOf(msg)}`)
+          if (run === null || (run.turnId !== null && run.turnId !== turn.id)) {
+            return void out.push(`Other ${kindOf(msg)}`)
+          }
           run.turnId ??= turn.id
           const kind = CodexEvents.errorKind(turn.error?.codexErrorInfo)
-          const messages =
-            run.messages.length > 0
-              ? run.messages
-              : turn.items.flatMap((item: any) => (item.type === "agentMessage" ? [{ text: item.text ?? "", phase: item.phase ?? null }] : []))
+          const messages = run.messages.length > 0
+            ? run.messages
+            : turn.items.flatMap((
+              item: any
+            ) => (item.type === "agentMessage" ? [{ text: item.text ?? "", phase: item.phase ?? null }] : []))
           const outcome = CodexEvents.classifyOutcome(turn, {
             interruptRequested: run.interruptRequested,
             spendCap: null,
             capUsd: null,
             processExit: null,
             finalText: CodexEvents.finalTextOf(messages),
-            rateLimits: turn.status === "failed" && kind === "usageLimitExceeded" ? nextRateLimits(i) : null,
+            rateLimits: turn.status === "failed" && kind === "usageLimitExceeded" ? nextRateLimits(i) : null
           })
-          out.push(`TurnEnded ${id("t", turn.id)} ${outcomeText(outcome)} usage=${run.sawUsage ? "yes" : "no"} cost=none`)
+          out.push(
+            `TurnEnded ${id("t", turn.id)} ${outcomeText(outcome)} usage=${run.sawUsage ? "yes" : "no"} cost=none`
+          )
           run = null
           return
         }
@@ -416,14 +456,22 @@ const codexEvents = (frames: ReadonlyArray<CodexFrame>): Array<string> => {
         case "item/started" satisfies P.NotificationMethod:
           if (params.item?.type === "userMessage") {
             const clientId: string | null = params.item.clientId
-            const messageId = run === null ? undefined : clientId !== null && run.unlanded.includes(clientId) ? clientId : run.unlanded[0]
-            if (run === null || messageId === undefined || run.turnId === null) return void out.push(`Other ${kindOf(msg)}`)
+            const messageId = run === null
+              ? undefined
+              : clientId !== null && run.unlanded.includes(clientId)
+              ? clientId
+              : run.unlanded[0]
+            if (run === null || messageId === undefined || run.turnId === null) {
+              return void out.push(`Other ${kindOf(msg)}`)
+            }
             run.unlanded.splice(run.unlanded.indexOf(messageId), 1)
             return void out.push(`MessageLanded ${id("m", messageId)} in ${id("t", run.turnId)}`)
           }
           break
         case "item/completed" satisfies P.NotificationMethod:
-          if (params.item?.type === "agentMessage") run?.messages.push({ text: params.item.text ?? "", phase: params.item.phase ?? null })
+          if (params.item?.type === "agentMessage") {
+            run?.messages.push({ text: params.item.text ?? "", phase: params.item.phase ?? null })
+          }
           break
       }
     }
@@ -469,8 +517,9 @@ const frameShapes = (provider: Provider, text: string, out: Set<string>) => {
     if (l.dir === "out" && l.msg.method !== undefined) methods.set(l.msg.id, l.msg.method)
     if (l.dir !== "in") continue
     const m = l.msg
-    const kind =
-      m.method !== undefined ? kindOf(m) : `${methods.get(m.id) ?? "?"} (${m.error !== undefined ? "error" : "result"})`
+    const kind = m.method !== undefined
+      ? kindOf(m)
+      : `${methods.get(m.id) ?? "?"} (${m.error !== undefined ? "error" : "result"})`
     shapes(m.params ?? m.result ?? m.error ?? null, kind, out)
   }
 }
@@ -479,17 +528,20 @@ const frameShapes = (provider: Provider, text: string, out: Set<string>) => {
 // Fixtures at the ref and in the working tree
 // ---------------------------------------------------------------------------
 
-const git = (argv: ReadonlyArray<string>) => execFileSync("git", argv, { cwd: repo, encoding: "utf8", maxBuffer: 1 << 28 })
+const git = (argv: ReadonlyArray<string>) =>
+  execFileSync("git", argv, { cwd: repo, encoding: "utf8", maxBuffer: 1 << 28 })
 
 const fixtureNames = (provider: Provider, ref: string | null): Array<string> =>
   ref === null
     ? readdirSync(join(repo, "test", "fixtures", provider)).filter((n) => n.endsWith(".jsonl"))
     : git(["ls-tree", "--name-only", `${ref}:test/fixtures/${provider}/`])
-        .split("\n")
-        .filter((n) => n.endsWith(".jsonl"))
+      .split("\n")
+      .filter((n) => n.endsWith(".jsonl"))
 
 const fixtureText = (provider: Provider, name: string, ref: string | null): string =>
-  ref === null ? readFileSync(join(repo, "test", "fixtures", provider, name), "utf8") : git(["show", `${ref}:test/fixtures/${provider}/${name}`])
+  ref === null
+    ? readFileSync(join(repo, "test", "fixtures", provider, name), "utf8")
+    : git(["show", `${ref}:test/fixtures/${provider}/${name}`])
 
 const listing = (provider: Provider, text: string): string =>
   collapse(provider === "claude" ? claudeEvents(parse(text)) : codexEvents(parse(text))).join("\n") + "\n"
@@ -518,10 +570,12 @@ for (const provider of providers) {
     const label = `${provider}/${name.replace(/\.jsonl$/, "")}`
     const a = before.has(name) ? fixtureText(provider, name, base) : null
     const b = after.has(name) ? fixtureText(provider, name, null) : null
-    for (const [text, side] of [
-      [a, "before"],
-      [b, "after"],
-    ] as const) {
+    for (
+      const [text, side] of [
+        [a, "before"],
+        [b, "after"]
+      ] as const
+    ) {
       if (text === null) continue
       const v = versionOf(text)
       if (v !== null) versions[side].add(v)
@@ -542,8 +596,16 @@ for (const provider of providers) {
   }
   console.log(`\nversions: ${[...versions.before].join(", ") || "-"} -> ${[...versions.after].join(", ") || "-"}`)
   console.log(`events unchanged: ${unchanged.length === 0 ? "none" : unchanged.join(", ")}`)
-  const shapeDiff = unifiedDiff([...shapeSets.before].toSorted().join("\n"), [...shapeSets.after].toSorted().join("\n"), { context: 0 })
-  console.log(`\n== ${provider} frame shapes ==\n${shapeDiff === "" ? "unchanged" : shapeDiff.split("\n").filter((l) => !l.startsWith("@@")).join("\n")}\n`)
+  const shapeDiff = unifiedDiff(
+    [...shapeSets.before].toSorted().join("\n"),
+    [...shapeSets.after].toSorted().join("\n"),
+    { context: 0 }
+  )
+  console.log(
+    `\n== ${provider} frame shapes ==\n${
+      shapeDiff === "" ? "unchanged" : shapeDiff.split("\n").filter((l) => !l.startsWith("@@")).join("\n")
+    }\n`
+  )
   if (shapeDiff !== "") changes++
 }
 console.log(changes === 0 ? "no differences" : `${changes} difference(s)`)

@@ -39,7 +39,7 @@ import {
   Record,
   Scope,
   Stream,
-  String as Str,
+  String as Str
 } from "effect"
 import { SecureRandom } from "effect/crypto"
 import { type AccountStatus, Agent, type Capabilities, type Effort, type RunOptions } from "../Agent.ts"
@@ -60,7 +60,7 @@ import {
   type Connection,
   defaultServerRequestHandler,
   pickPermissionOption,
-  type ProcessExit,
+  type ProcessExit
 } from "./AntigravityAcp.ts"
 import * as Events from "./AntigravityEvents.ts"
 import * as Hooks from "./AntigravityHooks.ts"
@@ -171,7 +171,7 @@ export const acpArgs = (options: AntigravityAgentOptions): ReadonlyArray<string>
   ...(options.sandbox === true ? ["--sandbox"] : []),
   ...(options.agent !== undefined ? ["--agent", options.agent] : []),
   ...Arr.flatMap(options.addDirs ?? [], (dir) => ["--add-dir", dir]),
-  ...(options.disableTelemetry === true ? ["--disable-telemetry"] : []),
+  ...(options.disableTelemetry === true ? ["--disable-telemetry"] : [])
 ]
 
 /**
@@ -186,18 +186,18 @@ export const acpMcpServers = (servers: RunOptions["mcpServers"]): ReadonlyArray<
     Arr.map(([name, s]): P.AcpMcpServer =>
       s.type === "http"
         ? {
-            type: "http",
-            name,
-            url: s.url,
-            headers: Arr.map(Record.toEntries(s.headers ?? {}), ([k, v]) => ({ name: k, value: v })),
-          }
+          type: "http",
+          name,
+          url: s.url,
+          headers: Arr.map(Record.toEntries(s.headers ?? {}), ([k, v]) => ({ name: k, value: v }))
+        }
         : {
-            name,
-            command: s.command,
-            args: [...(s.args ?? [])],
-            env: Arr.map(Record.toEntries(s.env ?? {}), ([k, v]) => ({ name: k, value: v })),
-          },
-    ),
+          name,
+          command: s.command,
+          args: [...(s.args ?? [])],
+          env: Arr.map(Record.toEntries(s.env ?? {}), ([k, v]) => ({ name: k, value: v }))
+        }
+    )
   )
 
 /**
@@ -210,9 +210,9 @@ export const appendPromptOf = (options: Pick<RunOptions, "appendSystemPrompt" | 
     [
       options.appendSystemPrompt,
       options.disable?.askUser === true ? askUserNote : undefined,
-      options.disable?.subagents === true ? subagentNote : undefined,
+      options.disable?.subagents === true ? subagentNote : undefined
     ],
-    (s): s is string => s !== undefined && s !== "",
+    (s): s is string => s !== undefined && s !== ""
   )
   return parts.length > 0 ? Arr.join(parts, "\n\n") : null
 }
@@ -224,18 +224,19 @@ export const appendPromptOf = (options: Pick<RunOptions, "appendSystemPrompt" | 
  */
 export const openSessionRequest = (
   options: RunOptions,
-  addDirs?: ReadonlyArray<string>,
+  addDirs?: ReadonlyArray<string>
 ):
   | { readonly method: "session/new"; readonly params: P.SessionNewParams }
   | { readonly method: "session/resume"; readonly params: P.SessionResumeParams }
-  | { readonly method: "session/fork"; readonly params: P.SessionForkParams } => {
+  | { readonly method: "session/fork"; readonly params: P.SessionForkParams } =>
+{
   const mcpServers = acpMcpServers(options.mcpServers)
   const append = appendPromptOf(options)
   const common = {
     cwd: options.cwd,
     mcpServers,
     ...(addDirs !== undefined && addDirs.length > 0 ? { additionalDirectories: [...addDirs] } : {}),
-    ...(append !== null ? { _meta: { antigravity: { systemPrompt: { append } } } } : {}),
+    ...(append !== null ? { _meta: { antigravity: { systemPrompt: { append } } } } : {})
   }
   if (options.resume === undefined) return { method: "session/new", params: common }
   if (options.fork === true) return { method: "session/fork", params: { sessionId: options.resume, ...common } }
@@ -253,7 +254,7 @@ const thoughtCandidates: Readonly<Record<Effort, ReadonlyArray<string>>> = {
   medium: ["medium", "low", "high", "minimal", "xhigh", "none", "max"],
   high: ["high", "medium", "xhigh", "low", "max", "minimal", "none"],
   xhigh: ["xhigh", "high", "max", "medium", "low", "minimal", "none"],
-  max: ["max", "xhigh", "high", "medium", "low", "minimal", "none"],
+  max: ["max", "xhigh", "high", "medium", "low", "minimal", "none"]
 }
 
 const defaultThoughtLevel: Readonly<Record<Effort, string>> = {
@@ -262,7 +263,7 @@ const defaultThoughtLevel: Readonly<Record<Effort, string>> = {
   medium: "medium",
   high: "high",
   xhigh: "xhigh",
-  max: "max",
+  max: "max"
 }
 
 /**
@@ -274,10 +275,9 @@ const defaultThoughtLevel: Readonly<Record<Effort, string>> = {
 export const thoughtLevelFor = (effort: Effort, available?: ReadonlyArray<string>): string => {
   if (available === undefined || available.length === 0) return defaultThoughtLevel[effort]
   const set = new Set(available)
-  const fallback =
-    effort === "high" || effort === "xhigh" || effort === "max"
-      ? available[available.length - 1]
-      : available[0]
+  const fallback = effort === "high" || effort === "xhigh" || effort === "max"
+    ? available[available.length - 1]
+    : available[0]
   return Option.getOrElse(Arr.findFirst(thoughtCandidates[effort], (c) => set.has(c)), () => fallback)
 }
 
@@ -290,7 +290,7 @@ export const thoughtLevelFor = (effort: Effort, available?: ReadonlyArray<string
 export const sessionEnv = (
   host: Readonly<Record<string, string | undefined>>,
   layerEnv?: Readonly<Record<string, string | undefined>>,
-  runEnv?: Readonly<Record<string, string | undefined>>,
+  runEnv?: Readonly<Record<string, string | undefined>>
 ): Record<string, string | undefined> => Env.overrides(host, { ...layerEnv, ...runEnv }, Env.claudeCredentials)
 
 /**
@@ -302,7 +302,7 @@ export const sessionEnv = (
  */
 export const resolveHome = (
   host: Readonly<Record<string, string | undefined>>,
-  overrides: Readonly<Record<string, string | undefined>>,
+  overrides: Readonly<Record<string, string | undefined>>
 ): string | undefined => ("HOME" in overrides ? overrides["HOME"] : host["HOME"])
 
 /**
@@ -312,9 +312,10 @@ export const resolveHome = (
  */
 export const isSessionNotFoundError = (e: AntigravityRpcError): boolean =>
   e.code === P.RESOURCE_NOT_FOUND ||
-  /session not found|unknown session|no session found|session.*does not exist|failed to read session.*(?:enoent|no such file|not found)/i.test(
-    e.message,
-  )
+  /session not found|unknown session|no session found|session.*does not exist|failed to read session.*(?:enoent|no such file|not found)/i
+    .test(
+      e.message
+    )
 
 /**
  * Whether an ACP RPC error means the user is not authenticated.
@@ -346,7 +347,7 @@ const deathOf = (exit: ProcessExit) =>
   ProcessKilled.make({
     message: `agy acp exited (${exit.signal ?? `code ${exit.exitCode}`})`,
     signal: exit.signal,
-    exitCode: exit.exitCode,
+    exitCode: exit.exitCode
   })
 
 /** Server request handler for a session: approve or decline `session/request_permission`. */
@@ -354,8 +355,7 @@ const permissionHandler =
   (permissionMode: "bypassPermissions" | "dontAsk") =>
   (request: P.ServerRequest): Effect.Effect<unknown, AntigravityRpcError> => {
     if (P.isRequestPermission(request)) {
-      const kinds =
-        permissionMode === "dontAsk" ? ["reject_once", "reject_always"] : ["allow_once", "allow_always"]
+      const kinds = permissionMode === "dontAsk" ? ["reject_once", "reject_always"] : ["allow_once", "allow_always"]
       return Effect.succeed<P.RequestPermissionResponse>(pickPermissionOption(request.params.options, kinds))
     }
     return defaultServerRequestHandler(request)
@@ -364,11 +364,13 @@ const permissionHandler =
 /** Env-based auth method when `agy acp` reports `-32000 Authentication required`. */
 const autoAuthMethod = (
   host: Readonly<Record<string, string | undefined>>,
-  overrides: Readonly<Record<string, string | undefined>>,
+  overrides: Readonly<Record<string, string | undefined>>
 ): string | null => {
   const resolved = { ...host, ...overrides }
   if (typeof resolved["GEMINI_API_KEY"] === "string" && resolved["GEMINI_API_KEY"] !== "") return "gemini-api-key"
-  if (typeof resolved["GOOGLE_CLOUD_PROJECT"] === "string" && resolved["GOOGLE_CLOUD_PROJECT"] !== "") return "agent-platform"
+  if (typeof resolved["GOOGLE_CLOUD_PROJECT"] === "string" && resolved["GOOGLE_CLOUD_PROJECT"] !== "") {
+    return "agent-platform"
+  }
   return null
 }
 
@@ -376,7 +378,7 @@ const autoAuthMethod = (
 const withAutoAuth = <A>(
   conn: Connection,
   envOverrides: Readonly<Record<string, string | undefined>>,
-  call: () => Effect.Effect<A, AntigravityRpcError | AgentError>,
+  call: () => Effect.Effect<A, AntigravityRpcError | AgentError>
 ): Effect.Effect<A, AntigravityRpcError | AgentError> =>
   call().pipe(
     Effect.catchTag("AntigravityRpcError", (e) => {
@@ -384,11 +386,12 @@ const withAutoAuth = <A>(
       const methodId = autoAuthMethod(Env.host(), envOverrides)
       if (methodId === null) return Effect.fail(e)
       return timed("authenticate", conn.request("authenticate", { methodId })).pipe(Effect.andThen(call()))
-    }),
+    })
   )
 
 const hasHooks = (hooks: RunOptions["hooks"]): boolean =>
-  hooks !== undefined && (hooks.beforeTool !== undefined || hooks.afterTool !== undefined || hooks.beforeStop !== undefined)
+  hooks !== undefined &&
+  (hooks.beforeTool !== undefined || hooks.afterTool !== undefined || hooks.beforeStop !== undefined)
 
 const validateOptions = (options: RunOptions): AgentError | null => {
   const common = Session.optionsProblem(options) ?? Mcp.serverNameProblem(options.mcpServers, provider)
@@ -439,15 +442,17 @@ const applySessionConfig = (
   sessionId: string,
   opened: P.SessionConfigResponse,
   options: Pick<RunOptions, "model" | "effort">,
-  mode: AntigravityMode | undefined,
+  mode: AntigravityMode | undefined
 ): Effect.Effect<{ readonly model: string | null; readonly pricingModel: string | null }, AgentError> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     let configOptions: ReadonlyArray<P.ConfigOption> = opened.configOptions ?? []
     let model = currentModelOf(opened)
 
     if (options.model !== undefined) {
       const requested = options.model
-      const modelOption = Option.getOrUndefined(Arr.findFirst(configOptions, (o) => o.id === "model" || o.category === "model"))
+      const modelOption = Option.getOrUndefined(
+        Arr.findFirst(configOptions, (o) => o.id === "model" || o.category === "model")
+      )
       const baseChoices = flattenChoices(modelOption)
       const isBaseModel = Arr.some(baseChoices, (c) => c.value === requested)
       const isAvailableSlug = Arr.some(opened.models?.availableModels ?? [], (m) => m.modelId === requested)
@@ -455,32 +460,34 @@ const applySessionConfig = (
       if (isBaseModel && modelOption !== undefined) {
         const res = yield* timed(
           "session/set_config_option",
-          conn.request("session/set_config_option", { sessionId, configId: modelOption.id, value: requested }),
+          conn.request("session/set_config_option", { sessionId, configId: modelOption.id, value: requested })
         ).pipe(Effect.mapError(toAgentError("session/set_config_option (model) failed")))
         if (res.configOptions != null) configOptions = res.configOptions
         model = requested
       } else if (isAvailableSlug) {
         yield* timed("session/set_model", conn.request("session/set_model", { sessionId, modelId: requested })).pipe(
-          Effect.mapError(toAgentError("session/set_model failed")),
+          Effect.mapError(toAgentError("session/set_model failed"))
         )
         model = requested
       } else if (modelOption !== undefined) {
         const res = yield* timed(
           "session/set_config_option",
-          conn.request("session/set_config_option", { sessionId, configId: modelOption.id, value: requested }),
+          conn.request("session/set_config_option", { sessionId, configId: modelOption.id, value: requested })
         ).pipe(
-          Effect.catchTag("AntigravityRpcError", () =>
-            timed("session/set_model", conn.request("session/set_model", { sessionId, modelId: requested })).pipe(
-              Effect.as<P.SetConfigOptionResponse>({}),
-            ),
+          Effect.catchTag(
+            "AntigravityRpcError",
+            () =>
+              timed("session/set_model", conn.request("session/set_model", { sessionId, modelId: requested })).pipe(
+                Effect.as<P.SetConfigOptionResponse>({})
+              )
           ),
-          Effect.mapError(toAgentError("selecting model failed")),
+          Effect.mapError(toAgentError("selecting model failed"))
         )
         if (res.configOptions != null) configOptions = res.configOptions
         model = requested
       } else {
         yield* timed("session/set_model", conn.request("session/set_model", { sessionId, modelId: requested })).pipe(
-          Effect.mapError(toAgentError("session/set_model failed")),
+          Effect.mapError(toAgentError("session/set_model failed"))
         )
         model = requested
       }
@@ -489,25 +496,34 @@ const applySessionConfig = (
     let appliedThought: string | undefined = undefined
     if (options.effort !== undefined) {
       const thoughtOption = Option.getOrUndefined(
-        Arr.findFirst(configOptions, (o) => o.id === "thought_level" || o.category === "thought_level"),
+        Arr.findFirst(configOptions, (o) => o.id === "thought_level" || o.category === "thought_level")
       )
       const choices = Arr.map(flattenChoices(thoughtOption), (c) => c.value)
       const value = thoughtLevelFor(options.effort, choices)
       const configId = thoughtOption?.id ?? "thought_level"
       const res = yield* timed(
         "session/set_config_option",
-        conn.request("session/set_config_option", { sessionId, configId, value }),
+        conn.request("session/set_config_option", { sessionId, configId, value })
       ).pipe(Effect.mapError(toAgentError("session/set_config_option (thought_level) failed")))
       appliedThought = value
       if (res.configOptions != null) {
         configOptions = res.configOptions
-        const updatedThought = Arr.findFirst(configOptions, (o) => o.id === "thought_level" || o.category === "thought_level")
-        if (Option.isSome(updatedThought) && typeof updatedThought.value.currentValue === "string" && updatedThought.value.currentValue !== "") {
+        const updatedThought = Arr.findFirst(
+          configOptions,
+          (o) => o.id === "thought_level" || o.category === "thought_level"
+        )
+        if (
+          Option.isSome(updatedThought) && typeof updatedThought.value.currentValue === "string" &&
+          updatedThought.value.currentValue !== ""
+        ) {
           appliedThought = updatedThought.value.currentValue
         }
         if (model === null) {
           const updatedOpt = Arr.findFirst(configOptions, (o) => o.id === "model" || o.category === "model")
-          if (Option.isSome(updatedOpt) && typeof updatedOpt.value.currentValue === "string" && updatedOpt.value.currentValue !== "") {
+          if (
+            Option.isSome(updatedOpt) && typeof updatedOpt.value.currentValue === "string" &&
+            updatedOpt.value.currentValue !== ""
+          ) {
             model = updatedOpt.value.currentValue
           }
         }
@@ -523,16 +539,16 @@ const applySessionConfig = (
       const shouldResolveCombined = appliedThought !== undefined || base === model
       if (shouldResolveCombined) {
         const currentThoughtOpt = Option.getOrUndefined(
-          Arr.findFirst(configOptions, (o) => o.id === "thought_level" || o.category === "thought_level"),
+          Arr.findFirst(configOptions, (o) => o.id === "thought_level" || o.category === "thought_level")
         )
-        const openedCurrentId = typeof opened.models?.currentModelId === "string" ? opened.models.currentModelId : undefined
-        const openedSuffix =
-          openedCurrentId !== undefined && Str.replace(effortSuffix, "")(openedCurrentId) === base
-            ? effortSuffix.exec(openedCurrentId)?.[0]
-            : undefined
+        const openedCurrentId = typeof opened.models?.currentModelId === "string"
+          ? opened.models.currentModelId
+          : undefined
+        const openedSuffix = openedCurrentId !== undefined && Str.replace(effortSuffix, "")(openedCurrentId) === base
+          ? effortSuffix.exec(openedCurrentId)?.[0]
+          : undefined
         const openedThought = openedSuffix !== undefined ? Str.slice(1)(openedSuffix) : undefined
-        const activeThought =
-          appliedThought ??
+        const activeThought = appliedThought ??
           (typeof currentThoughtOpt?.currentValue === "string" && currentThoughtOpt.currentValue !== ""
             ? currentThoughtOpt.currentValue
             : undefined) ??
@@ -540,8 +556,7 @@ const applySessionConfig = (
         if (activeThought !== undefined) {
           const candidate = `${base}-${activeThought}`
           pricingModel = candidate
-          const hasCandidate =
-            openedCurrentId === candidate ||
+          const hasCandidate = openedCurrentId === candidate ||
             Arr.some(opened.models?.availableModels ?? [], (m) => m.modelId === candidate)
           if ((appliedThought !== undefined && base !== model) || hasCandidate) {
             model = candidate
@@ -552,7 +567,7 @@ const applySessionConfig = (
 
     if (mode !== undefined) {
       yield* timed("session/set_mode", conn.request("session/set_mode", { sessionId, modeId: mode })).pipe(
-        Effect.mapError(toAgentError("session/set_mode failed")),
+        Effect.mapError(toAgentError("session/set_mode failed"))
       )
     }
 
@@ -616,31 +631,46 @@ type SubmitReply =
 type ActorInput =
   | { readonly _tag: "Frame"; readonly msg: P.Incoming }
   | { readonly _tag: "TransportEnded"; readonly exit: ProcessExit }
-  | { readonly _tag: "PromptFinished"; readonly seq: number; readonly exit: Exit.Exit<P.PromptResponse, AntigravityRpcError | AgentError> }
-  | { readonly _tag: "Submit"; readonly input: string; readonly front: boolean; readonly messageId: MessageId; readonly reply: Deferred.Deferred<SubmitReply> }
-  | { readonly _tag: "Steer"; readonly input: string; readonly messageId: MessageId; readonly reply: Deferred.Deferred<SubmitReply> }
   | {
-      readonly _tag: "Steered"
-      readonly seq: number
-      readonly turnId: TurnId
-      readonly input: string
-      readonly messageId: MessageId
-      readonly params: P.PromptParams
-      readonly exit: Exit.Exit<P.PromptResponse, AntigravityRpcError | AgentError>
-      readonly reply: Deferred.Deferred<SubmitReply>
-      readonly token: object
-    }
+    readonly _tag: "PromptFinished"
+    readonly seq: number
+    readonly exit: Exit.Exit<P.PromptResponse, AntigravityRpcError | AgentError>
+  }
+  | {
+    readonly _tag: "Submit"
+    readonly input: string
+    readonly front: boolean
+    readonly messageId: MessageId
+    readonly reply: Deferred.Deferred<SubmitReply>
+  }
+  | {
+    readonly _tag: "Steer"
+    readonly input: string
+    readonly messageId: MessageId
+    readonly reply: Deferred.Deferred<SubmitReply>
+  }
+  | {
+    readonly _tag: "Steered"
+    readonly seq: number
+    readonly turnId: TurnId
+    readonly input: string
+    readonly messageId: MessageId
+    readonly params: P.PromptParams
+    readonly exit: Exit.Exit<P.PromptResponse, AntigravityRpcError | AgentError>
+    readonly reply: Deferred.Deferred<SubmitReply>
+    readonly token: object
+  }
   | { readonly _tag: "Interrupt"; readonly reply: Deferred.Deferred<TurnId | null, SessionClosed | AgentError> }
   | { readonly _tag: "Stall"; readonly expiry: Watchdog.Expiry; readonly reply: Deferred.Deferred<boolean> }
   | { readonly _tag: "Kill" }
   | { readonly _tag: "End"; readonly reply: Deferred.Deferred<void, AgentError> }
   | { readonly _tag: "Closed" }
 
-const openSession = Effect.fn("AntigravityAgent.open")(function* (
+const openSession = Effect.fn("AntigravityAgent.open")(function*(
   server: AntigravityAcp["Service"],
   agentOptions: AntigravityAgentOptions,
   options: RunOptions,
-  sessionScope: Scope.Closeable,
+  sessionScope: Scope.Closeable
 ) {
   const invalid = validateOptions(options)
   if (invalid !== null) return yield* invalid
@@ -659,7 +689,7 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
   const prepared = yield* Hooks.prepareGeminiDir(options, resolvedHome)
   const env = {
     ...baseEnv,
-    ...(prepared.socketPath !== null ? { [Hooks.socketVariable]: prepared.socketPath } : {}),
+    ...(prepared.socketPath !== null ? { [Hooks.socketVariable]: prepared.socketPath } : {})
   }
   const inbox = yield* Queue.unbounded<ActorInput>()
   const tell = (input: ActorInput) => Effect.asVoid(Queue.offer(inbox, input))
@@ -670,42 +700,38 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
     env,
     args: [...acpArgs(agentOptions), "--gemini-dir", prepared.geminiDir],
     onServerRequest: permissionHandler(mode),
-    onIncoming: (msg) => tell({ _tag: "Frame", msg }),
+    onIncoming: (msg) => tell({ _tag: "Frame", msg })
   })
   const closeOnError = <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.tapError(self, () => conn.close)
 
-  const version =
-    typeof conn.initialize.agentInfo?.version === "string" && conn.initialize.agentInfo.version !== ""
-      ? conn.initialize.agentInfo.version
-      : null
+  const version = typeof conn.initialize.agentInfo?.version === "string" && conn.initialize.agentInfo.version !== ""
+    ? conn.initialize.agentInfo.version
+    : null
 
   const opening = openSessionRequest(options, agentOptions.addDirs)
   const resumed = opening.method !== "session/new"
-  const started: P.SessionOpenResponse | P.SessionResumeResponse =
-    opening.method === "session/new"
-      ? yield* timed(opening.method, withAutoAuth(conn, env, () => conn.request(opening.method, opening.params))).pipe(
-          Effect.mapError(toAgentError("session/new failed")),
-          closeOnError,
-        )
-      : yield* timed(
-          opening.method,
-          withAutoAuth(conn, env, () =>
-            opening.method === "session/fork"
-              ? conn.request("session/fork", opening.params)
-              : conn.request("session/resume", opening.params),
-          ),
-        ).pipe(
-          Effect.catchTag("AntigravityRpcError", (e) =>
-            Effect.fail(
-              isSessionNotFoundError(e)
-                ? SessionNotFound.make({ message: e.message, sessionId: SessionId.make(opening.params.sessionId) })
-                : e.code === P.METHOD_NOT_FOUND && opening.method === "session/fork"
-                  ? agentError(`fork: this agy version (${version ?? "unknown"}) does not support session/fork`, e)
-                  : agentError(`${opening.method} failed: ${e.message}`, e),
-            ),
-          ),
-          closeOnError,
-        )
+  const started: P.SessionOpenResponse | P.SessionResumeResponse = opening.method === "session/new"
+    ? yield* timed(opening.method, withAutoAuth(conn, env, () => conn.request(opening.method, opening.params))).pipe(
+      Effect.mapError(toAgentError("session/new failed")),
+      closeOnError
+    )
+    : yield* timed(
+      opening.method,
+      withAutoAuth(conn, env, () =>
+        opening.method === "session/fork"
+          ? conn.request("session/fork", opening.params)
+          : conn.request("session/resume", opening.params))
+    ).pipe(
+      Effect.catchTag("AntigravityRpcError", (e) =>
+        Effect.fail(
+          isSessionNotFoundError(e)
+            ? SessionNotFound.make({ message: e.message, sessionId: SessionId.make(opening.params.sessionId) })
+            : e.code === P.METHOD_NOT_FOUND && opening.method === "session/fork"
+            ? agentError(`fork: this agy version (${version ?? "unknown"}) does not support session/fork`, e)
+            : agentError(`${opening.method} failed: ${e.message}`, e)
+        )),
+      closeOnError
+    )
 
   // ACP v1 allows `session/resume` to omit `sessionId` from its response; keep the requested ID.
   const sessionId = opening.method === "session/resume" ? opening.params.sessionId : started.sessionId
@@ -715,7 +741,9 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
   }
   yield* Effect.annotateCurrentSpan({ provider, sessionId, resume: resumed })
 
-  const { model, pricingModel } = yield* applySessionConfig(conn, sessionId, started, options, agentOptions.mode).pipe(closeOnError)
+  const { model, pricingModel } = yield* applySessionConfig(conn, sessionId, started, options, agentOptions.mode).pipe(
+    closeOnError
+  )
   const price = (pricingModel !== null ? ownPrice(pricing, pricingModel) : undefined) ?? priceForModel(pricing, model)
   if (capUsd !== undefined && price === undefined) {
     yield* conn.close
@@ -732,7 +760,7 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
     version,
     model,
     resumed,
-    raw: { method: opening.method, result: started },
+    raw: { method: opening.method, result: started }
   })
 
   // ---- session actor state ----
@@ -767,7 +795,10 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
   // all finalizers finish running.
   const closeSessionScope = () => Effect.forkDetach(Scope.close(sessionScope, Exit.void)).pipe(Effect.asVoid)
 
-  const ask = <A, E>(make: (reply: Deferred.Deferred<A, E>) => ActorInput, over: () => Exit.Exit<A, E>): Effect.Effect<A, E> =>
+  const ask = <A, E>(
+    make: (reply: Deferred.Deferred<A, E>) => ActorInput,
+    over: () => Exit.Exit<A, E>
+  ): Effect.Effect<A, E> =>
     Effect.suspend(() => {
       if (life._tag === "Ended") return over()
       const reply = Deferred.makeUnsafe<A, E>()
@@ -797,7 +828,7 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
       message: `${estimated ? "estimated " : ""}spend $${spent.toFixed(4)} reached the cap of $${capUsd}`,
       capUsd: capUsd ?? null,
       spentUsd: spent,
-      estimated,
+      estimated
     })
 
   const checkSpendCap = (): Effect.Effect<void> =>
@@ -815,9 +846,17 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
   const unavailable = (forInterrupt = false): SessionClosed | null => {
     switch (life._tag) {
       case "Ended":
-        return sessionClosed(dead !== null ? `session is gone: ${dead.message}` : life.error !== null ? life.error.message : "session has ended")
+        return sessionClosed(
+          dead !== null
+            ? `session is gone: ${dead.message}`
+            : life.error !== null
+            ? life.error.message
+            : "session has ended"
+        )
       case "Failing":
-        return sessionClosed(`session is gone: ${life.reason ?? (dead !== null ? dead.message : "lost the connection to agy acp")}`)
+        return sessionClosed(
+          `session is gone: ${life.reason ?? (dead !== null ? dead.message : "lost the connection to agy acp")}`
+        )
       case "Closing":
         return sessionClosed("session has ended")
       case "Open":
@@ -830,15 +869,19 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
     for (const q of queue.splice(0)) Deferred.doneUnsafe(q.started, Exit.fail(error))
   }
 
-  const finish = (error: AgentError | null, streamError: AgentError | null = error, waiters?: AgentError | SessionClosed) =>
+  const finish = (
+    error: AgentError | null,
+    streamError: AgentError | null = error,
+    waiters?: AgentError | SessionClosed
+  ) =>
     Effect.suspend(() => {
       life = { _tag: "Ended", error }
       return runtime.end(streamError, waiters).pipe(
         Effect.andThen(
           Effect.sync(() => {
             for (const w of endWaiters.splice(0)) Deferred.doneUnsafe(w, error === null ? Exit.void : Exit.fail(error))
-          }),
-        ),
+          })
+        )
       )
     })
 
@@ -852,7 +895,7 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
         _tag: "MessageDropped",
         messageId: q.messageId,
         reason: "spend_cap_reached",
-        raw: { capUsd: failure.capUsd, spentUsd: failure.spentUsd, estimated: failure.estimated },
+        raw: { capUsd: failure.capUsd, spentUsd: failure.spentUsd, estimated: failure.estimated }
       }))
       return runtime.emitAll(droppedEvents).pipe(Effect.andThen(drive))
     }
@@ -874,18 +917,18 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
         sawUsage: false,
         pendingSteers: 0,
         pendingCompletion: null,
-        promptDone,
+        promptDone
       }
       const promptParams: P.PromptParams = {
         sessionId,
         prompt: [{ type: "text", text: q.input }],
-        messageId: q.messageId,
+        messageId: q.messageId
       }
       Deferred.doneUnsafe(q.started, Exit.succeed(turnId))
       return runtime
         .emitAll([
           { _tag: "TurnStarted", turnId, raw: promptParams },
-          { _tag: "MessageLanded", messageId: q.messageId, turnId, raw: promptParams },
+          { _tag: "MessageLanded", messageId: q.messageId, turnId, raw: promptParams }
         ])
         .pipe(
           Effect.andThen(
@@ -894,46 +937,51 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
                 Effect.exit,
                 Effect.onExit((fiberExit) =>
                   Effect.sync(() => {
-                    const settled: Exit.Exit<P.PromptResponse, AntigravityRpcError | AgentError> = Exit.isSuccess(fiberExit)
-                      ? fiberExit.value
-                      : Exit.fail(agentError("session/prompt interrupted"))
+                    const settled: Exit.Exit<P.PromptResponse, AntigravityRpcError | AgentError> =
+                      Exit.isSuccess(fiberExit)
+                        ? fiberExit.value
+                        : Exit.fail(agentError("session/prompt interrupted"))
                     Deferred.doneUnsafe(promptDone, Exit.succeed(settled))
-                  }),
-                ),
+                  })
+                )
               ),
-              (exit): ActorInput => ({ _tag: "PromptFinished", seq, exit }),
-            ),
-          ),
+              (exit): ActorInput => ({ _tag: "PromptFinished", seq, exit })
+            )
+          )
         )
     }
     if (!endRequested) return Effect.void
     life = { _tag: "Closing" }
     return launch(
-      conn.request("session/close", { sessionId }).pipe(Effect.timeoutOption(Duration.seconds(5)), Effect.ignore, Effect.andThen(conn.close)),
-      (): ActorInput => ({ _tag: "Closed" }),
+      conn.request("session/close", { sessionId }).pipe(
+        Effect.timeoutOption(Duration.seconds(5)),
+        Effect.ignore,
+        Effect.andThen(conn.close)
+      ),
+      (): ActorInput => ({ _tag: "Closed" })
     )
   })
 
   const onUsageUpdate = (u: P.UsageUpdateNotification): Effect.Effect<void> =>
     Effect.suspend(() => {
       const hasCostObject = Predicate.isObject(u.cost) && !Arr.isArray(u.cost)
-      const usdAmount =
-        hasCostObject &&
-        typeof u.cost.currency === "string" &&
-        Str.toUpperCase(u.cost.currency) === "USD" &&
-        typeof u.cost.amount === "number" &&
-        Number.isFinite(u.cost.amount) &&
-        u.cost.amount >= 0
-          ? u.cost.amount
-          : null
+      const usdAmount = hasCostObject &&
+          typeof u.cost.currency === "string" &&
+          Str.toUpperCase(u.cost.currency) === "USD" &&
+          typeof u.cost.amount === "number" &&
+          Number.isFinite(u.cost.amount) &&
+          u.cost.amount >= 0
+        ? u.cost.amount
+        : null
       // Discard an entire stale/regressing USD report before touching sessionUsage so its older
       // counters cannot inflate the estimated delta against a newer pending cost report.
       if (usdAmount !== null && reportedCost !== null && usdAmount < reportedCost.usd) {
         return Effect.void
       }
       let cumulativeUpdated = false
-      const cumulativeRaw =
-        Predicate.isObject(u.cumulativeUsage) && !Arr.isArray(u.cumulativeUsage) ? u.cumulativeUsage : null
+      const cumulativeRaw = Predicate.isObject(u.cumulativeUsage) && !Arr.isArray(u.cumulativeUsage)
+        ? u.cumulativeUsage
+        : null
       if (cumulativeRaw !== null) {
         const merged = Events.mergeCumulativeUsage(sessionUsage, cumulativeRaw)
         if (merged.updated) {
@@ -944,22 +992,24 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
             run = {
               ...run,
               turnUsage: Events.subtractUsage(sessionUsage, run.usageAtStart),
-              sawUsage: true,
+              sawUsage: true
             }
             // If a cost-only USD update arrived earlier in this same turn, pair its baseline
             // with the first standalone usage snapshot that actually advances counters so
             // unchanged duplicates or reports carrying their own `cost` do not consume it.
-            if (!hasCostObject && merged.changed && reportedCost !== null && reportedCost.turnSeq === run.seq && !reportedCost.hasUsage) {
+            if (
+              !hasCostObject && merged.changed && reportedCost !== null && reportedCost.turnSeq === run.seq &&
+              !reportedCost.hasUsage
+            ) {
               reportedCost = { ...reportedCost, usageAtReport: sessionUsage, hasUsage: true }
               lastPairedUsageVersion = usageVersion
             }
           }
         }
       }
-      const reportMerged =
-        cumulativeUpdated && cumulativeRaw !== null
-          ? Events.mergeCumulativeUsage(reportedCost?.usageAtReport ?? Events.zeroUsage, cumulativeRaw)
-          : null
+      const reportMerged = cumulativeUpdated && cumulativeRaw !== null
+        ? Events.mergeCumulativeUsage(reportedCost?.usageAtReport ?? Events.zeroUsage, cumulativeRaw)
+        : null
       if (
         usdAmount !== null &&
         (reportedCost === null ||
@@ -968,8 +1018,7 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
             reportMerged !== null &&
             (!reportedCost.hasUsage || reportMerged.changed)))
       ) {
-        const pairedWithExisting =
-          cumulativeUpdated ||
+        const pairedWithExisting = cumulativeUpdated ||
           (run !== null && usageVersion > run.usageVersionAtStart && usageVersion > lastPairedUsageVersion)
         // When the report carries explicit cumulativeUsage, anchor its baseline to the
         // coverage it actually reports (not a higher local sessionUsage from later updates)
@@ -979,7 +1028,7 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
           usd: usdAmount,
           usageAtReport,
           turnSeq: run?.seq ?? null,
-          hasUsage: pairedWithExisting,
+          hasUsage: pairedWithExisting
         }
         if (pairedWithExisting) lastPairedUsageVersion = usageVersion
       }
@@ -996,7 +1045,7 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
         run = {
           ...run,
           turnUsage: Events.addUsage(run.turnUsage, delta),
-          sawUsage: true,
+          sawUsage: true
         }
         // If a cost-only USD update arrived earlier in this same turn, pair its baseline
         // with the first non-zero token delta so zero-token updates do not consume the report.
@@ -1009,7 +1058,7 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
     })
 
   const onFrame = (msg: P.Incoming): Effect.Effect<void> =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       // Ignore notifications for other sessions (e.g. subagent sessions on the same connection).
       if (P.isSessionUpdateNotification(msg) && msg.params.sessionId !== sessionId) {
         yield* runtime.emit({ _tag: "Other", raw: msg })
@@ -1027,9 +1076,9 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
 
   const completePrompt = (
     seq: number,
-    exit: Exit.Exit<P.PromptResponse, AntigravityRpcError | AgentError>,
+    exit: Exit.Exit<P.PromptResponse, AntigravityRpcError | AgentError>
   ): Effect.Effect<void> =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       if (run === null || run.seq !== seq) return
       const active = run
       // If transport died (`AgentError` loss), wait for `TransportEnded` to emit `ProcessKilled` cleanly.
@@ -1060,14 +1109,13 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
           sessionUsage = !active.sawUsage
             ? expected
             : {
-                inputTokens: Math.max(sessionUsage.inputTokens, expected.inputTokens),
-                cachedInputTokens: Math.max(sessionUsage.cachedInputTokens, expected.cachedInputTokens),
-                outputTokens: Math.max(sessionUsage.outputTokens, expected.outputTokens),
-                reasoningTokens:
-                  sessionUsage.reasoningTokens === null && expected.reasoningTokens === null
-                    ? null
-                    : Math.max(sessionUsage.reasoningTokens ?? 0, expected.reasoningTokens ?? 0),
-              }
+              inputTokens: Math.max(sessionUsage.inputTokens, expected.inputTokens),
+              cachedInputTokens: Math.max(sessionUsage.cachedInputTokens, expected.cachedInputTokens),
+              outputTokens: Math.max(sessionUsage.outputTokens, expected.outputTokens),
+              reasoningTokens: sessionUsage.reasoningTokens === null && expected.reasoningTokens === null
+                ? null
+                : Math.max(sessionUsage.reasoningTokens ?? 0, expected.reasoningTokens ?? 0)
+            }
           if (
             sessionUsage.inputTokens > prevSession.inputTokens ||
             sessionUsage.cachedInputTokens > prevSession.cachedInputTokens ||
@@ -1079,14 +1127,13 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
           turnUsage = !active.sawUsage
             ? reported
             : {
-                inputTokens: Math.max(active.turnUsage.inputTokens, reported.inputTokens),
-                cachedInputTokens: Math.max(active.turnUsage.cachedInputTokens, reported.cachedInputTokens),
-                outputTokens: Math.max(active.turnUsage.outputTokens, reported.outputTokens),
-                reasoningTokens:
-                  active.turnUsage.reasoningTokens === null && reported.reasoningTokens === null
-                    ? null
-                    : Math.max(active.turnUsage.reasoningTokens ?? 0, reported.reasoningTokens ?? 0),
-              }
+              inputTokens: Math.max(active.turnUsage.inputTokens, reported.inputTokens),
+              cachedInputTokens: Math.max(active.turnUsage.cachedInputTokens, reported.cachedInputTokens),
+              outputTokens: Math.max(active.turnUsage.outputTokens, reported.outputTokens),
+              reasoningTokens: active.turnUsage.reasoningTokens === null && reported.reasoningTokens === null
+                ? null
+                : Math.max(active.turnUsage.reasoningTokens ?? 0, reported.reasoningTokens ?? 0)
+            }
         }
         // If a cost-only USD update arrived earlier in this same turn (before token counts),
         // seal this turn's finalized usage into the report's baseline so it is not double-charged
@@ -1101,22 +1148,23 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
             spendCap = { capUsd, spentUsd: cost.usd, estimated }
           }
         }
-        const outcome =
-          spendCap !== null && res.stopReason === "end_turn"
-            ? SpendCapReached.make({
-                message: `${spendCap.estimated ? "estimated " : ""}spend $${spendCap.spentUsd.toFixed(4)} reached the cap of $${spendCap.capUsd}`,
-                capUsd: spendCap.capUsd,
-                spentUsd: spendCap.spentUsd,
-                estimated: spendCap.estimated,
-              })
-            : Events.classifyResponse(res, {
-                turnId: active.turnId,
-                finalText,
-                interruptRequested: active.interruptRequested,
-                spendCap,
-                stalled: active.stalled,
-                processExit: null,
-              })
+        const outcome = spendCap !== null && res.stopReason === "end_turn"
+          ? SpendCapReached.make({
+            message: `${spendCap.estimated ? "estimated " : ""}spend $${
+              spendCap.spentUsd.toFixed(4)
+            } reached the cap of $${spendCap.capUsd}`,
+            capUsd: spendCap.capUsd,
+            spentUsd: spendCap.spentUsd,
+            estimated: spendCap.estimated
+          })
+          : Events.classifyResponse(res, {
+            turnId: active.turnId,
+            finalText,
+            interruptRequested: active.interruptRequested,
+            spendCap,
+            stalled: active.stalled,
+            processExit: null
+          })
         run = null
         Events.resetTurnBuffers(mapState)
         yield* runtime.emit({
@@ -1125,7 +1173,7 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
           outcome,
           usage: turnUsage,
           cost: currentCost(),
-          raw: res,
+          raw: res
         })
         return
       }
@@ -1133,50 +1181,48 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
       // Also seal any cost-only USD baseline when a turn ends via RPC error so later turns still price incremental tokens.
       sealPendingCost()
       const failure = Cause.findErrorOption(exit.cause)
-      const outcome =
-        Option.isSome(failure) && failure.value._tag === "AntigravityRpcError"
-          ? Events.classifyRpcError(failure.value, {
-              turnId: active.turnId,
-              finalText,
-              interruptRequested: active.interruptRequested,
-              spendCap,
-              stalled: active.stalled,
-              processExit: null,
-            })
-          : Events.classifyRpcError(
-              AntigravityRpcError.make({
-                method: "session/prompt",
-                code: P.INTERNAL_ERROR,
-                message: Cause.pretty(exit.cause),
-              }),
-              {
-                turnId: active.turnId,
-                finalText,
-                interruptRequested: active.interruptRequested,
-                spendCap,
-                stalled: active.stalled,
-                processExit: null,
-              },
-            )
+      const outcome = Option.isSome(failure) && failure.value._tag === "AntigravityRpcError"
+        ? Events.classifyRpcError(failure.value, {
+          turnId: active.turnId,
+          finalText,
+          interruptRequested: active.interruptRequested,
+          spendCap,
+          stalled: active.stalled,
+          processExit: null
+        })
+        : Events.classifyRpcError(
+          AntigravityRpcError.make({
+            method: "session/prompt",
+            code: P.INTERNAL_ERROR,
+            message: Cause.pretty(exit.cause)
+          }),
+          {
+            turnId: active.turnId,
+            finalText,
+            interruptRequested: active.interruptRequested,
+            spendCap,
+            stalled: active.stalled,
+            processExit: null
+          }
+        )
       run = null
       Events.resetTurnBuffers(mapState)
-      const rawError =
-        Option.isSome(failure) && failure.value._tag === "AntigravityRpcError"
-          ? {
-              error: {
-                code: failure.value.code,
-                message: failure.value.message,
-                ...(failure.value.data !== undefined ? { data: failure.value.data } : {}),
-              },
-            }
-          : { error: Cause.pretty(exit.cause) }
+      const rawError = Option.isSome(failure) && failure.value._tag === "AntigravityRpcError"
+        ? {
+          error: {
+            code: failure.value.code,
+            message: failure.value.message,
+            ...(failure.value.data !== undefined ? { data: failure.value.data } : {})
+          }
+        }
+        : { error: Cause.pretty(exit.cause) }
       yield* runtime.emit({
         _tag: "TurnEnded",
         turnId: active.turnId,
         outcome,
         usage: turnUsage,
         cost: currentCost(),
-        raw: rawError,
+        raw: rawError
       })
     })
 
@@ -1194,13 +1240,16 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
       case "Stall":
         return Deferred.doneUnsafe(input.reply, Exit.succeed(false))
       case "End":
-        return Deferred.doneUnsafe(input.reply, life._tag === "Ended" && life.error !== null ? Exit.fail(life.error) : Exit.void)
+        return Deferred.doneUnsafe(
+          input.reply,
+          life._tag === "Ended" && life.error !== null ? Exit.fail(life.error) : Exit.void
+        )
     }
     return undefined
   }
 
   const process = (input: ActorInput): Effect.Effect<void> =>
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       if (life._tag === "Ended") return reject(input)
       switch (input._tag) {
         case "Frame":
@@ -1222,7 +1271,10 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
           const error = unavailable()
           if (error !== null) return Deferred.doneUnsafe(input.reply, Exit.succeed({ _tag: "Unavailable", error }))
           if (capReached !== null && !input.front) {
-            return Deferred.doneUnsafe(input.reply, Exit.succeed({ _tag: "CapReached", spent: capReached.spentUsd, estimated: capReached.estimated }))
+            return Deferred.doneUnsafe(
+              input.reply,
+              Exit.succeed({ _tag: "CapReached", spent: capReached.spentUsd, estimated: capReached.estimated })
+            )
           }
           const q: Queued = { messageId: input.messageId, input: input.input, started: Deferred.makeUnsafe() }
           const wasIdle = run === null && queue.length === 0
@@ -1235,7 +1287,10 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
           const error = unavailable()
           if (error !== null) return Deferred.doneUnsafe(input.reply, Exit.succeed({ _tag: "Unavailable", error }))
           if (capReached !== null) {
-            return Deferred.doneUnsafe(input.reply, Exit.succeed({ _tag: "CapReached", spent: capReached.spentUsd, estimated: capReached.estimated }))
+            return Deferred.doneUnsafe(
+              input.reply,
+              Exit.succeed({ _tag: "CapReached", spent: capReached.spentUsd, estimated: capReached.estimated })
+            )
           }
           if (
             run === null ||
@@ -1244,14 +1299,20 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
             run.stalled !== null ||
             run.pendingCompletion !== null
           ) {
-            return yield* process({ _tag: "Submit", input: input.input, front: true, messageId: input.messageId, reply: input.reply })
+            return yield* process({
+              _tag: "Submit",
+              input: input.input,
+              front: true,
+              messageId: input.messageId,
+              reply: input.reply
+            })
           }
           const seq = run.seq
           const turnId = run.turnId
           const steerParams: P.PromptParams = {
             sessionId,
             prompt: [{ type: "text", text: input.input }],
-            messageId: input.messageId,
+            messageId: input.messageId
           }
           const token = {}
           const steerDone = Deferred.makeUnsafe<Exit.Exit<P.PromptResponse, AntigravityRpcError | AgentError>>()
@@ -1262,21 +1323,23 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
             params: steerParams,
             reply: input.reply,
             done: steerDone,
-            token,
+            token
           })
-          outstanding.set(token, (err) => Deferred.doneUnsafe(input.reply, Exit.succeed({ _tag: "Unavailable", error: err })))
+          outstanding.set(token, (err) =>
+            Deferred.doneUnsafe(input.reply, Exit.succeed({ _tag: "Unavailable", error: err })))
           run = { ...run, pendingSteers: run.pendingSteers + 1 }
           return yield* launch(
             conn.request("session/prompt", steerParams).pipe(
               Effect.exit,
               Effect.onExit((fiberExit) =>
                 Effect.sync(() => {
-                  const settled: Exit.Exit<P.PromptResponse, AntigravityRpcError | AgentError> = Exit.isSuccess(fiberExit)
-                    ? fiberExit.value
-                    : Exit.fail(agentError("steer interrupted"))
+                  const settled: Exit.Exit<P.PromptResponse, AntigravityRpcError | AgentError> =
+                    Exit.isSuccess(fiberExit)
+                      ? fiberExit.value
+                      : Exit.fail(agentError("steer interrupted"))
                   Deferred.doneUnsafe(steerDone, Exit.succeed(settled))
-                }),
-              ),
+                })
+              )
             ),
             (exit): ActorInput => ({
               _tag: "Steered",
@@ -1287,8 +1350,8 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
               params: steerParams,
               exit,
               reply: input.reply,
-              token,
-            }),
+              token
+            })
           )
         }
         case "Steered": {
@@ -1300,7 +1363,12 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
           if (Exit.isSuccess(input.exit)) {
             outstanding.delete(input.token)
             if (sameTurn) {
-              yield* runtime.emit({ _tag: "MessageLanded", messageId: input.messageId, turnId: input.turnId, raw: input.params })
+              yield* runtime.emit({
+                _tag: "MessageLanded",
+                messageId: input.messageId,
+                turnId: input.turnId,
+                raw: input.params
+              })
             }
             Deferred.doneUnsafe(input.reply, Exit.succeed({ _tag: "Landed", turnId: input.turnId }))
             if (run !== null && run.seq === input.seq && run.pendingSteers === 0 && run.pendingCompletion !== null) {
@@ -1320,11 +1388,22 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
           }
           outstanding.delete(input.token)
           const failure = Cause.findErrorOption(input.exit.cause)
-          if (Option.isSome(failure) && failure.value._tag === "AntigravityRpcError" && isStaleSteerError(failure.value)) {
-            yield* process({ _tag: "Submit", input: input.input, front: true, messageId: input.messageId, reply: input.reply })
+          if (
+            Option.isSome(failure) && failure.value._tag === "AntigravityRpcError" && isStaleSteerError(failure.value)
+          ) {
+            yield* process({
+              _tag: "Submit",
+              input: input.input,
+              front: true,
+              messageId: input.messageId,
+              reply: input.reply
+            })
             return yield* drive
           }
-          Deferred.doneUnsafe(input.reply, Exit.succeed({ _tag: "Failed", error: causeError("steer failed", input.exit.cause) }))
+          Deferred.doneUnsafe(
+            input.reply,
+            Exit.succeed({ _tag: "Failed", error: causeError("steer failed", input.exit.cause) })
+          )
           return yield* drive
         }
         case "Interrupt": {
@@ -1352,7 +1431,9 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
         case "End":
           switch (life._tag) {
             case "Failing":
-              if (life.reason !== null) return Deferred.doneUnsafe(input.reply, Exit.fail(agentError(`session is gone: ${life.reason}`)))
+              if (life.reason !== null) {
+                return Deferred.doneUnsafe(input.reply, Exit.fail(agentError(`session is gone: ${life.reason}`)))
+              }
               endWaiters.push(input.reply)
               return undefined
             case "Closing":
@@ -1383,14 +1464,25 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
               outstanding.delete(steer.token)
               if (run !== null && run.seq === steer.seq) {
                 run = { ...run, pendingSteers: Math.max(0, run.pendingSteers - 1) }
-                yield* runtime.emit({ _tag: "MessageLanded", messageId: steer.messageId, turnId: steer.turnId, raw: steer.params })
+                yield* runtime.emit({
+                  _tag: "MessageLanded",
+                  messageId: steer.messageId,
+                  turnId: steer.turnId,
+                  raw: steer.params
+                })
               }
               Deferred.doneUnsafe(steer.reply, Exit.succeed({ _tag: "Landed", turnId: steer.turnId }))
             } else if (!lostIn(steerExit)) {
               const failure = Cause.findErrorOption(steerExit.cause)
-              if (!(Option.isSome(failure) && failure.value._tag === "AntigravityRpcError" && isStaleSteerError(failure.value))) {
+              if (
+                !(Option.isSome(failure) && failure.value._tag === "AntigravityRpcError" &&
+                  isStaleSteerError(failure.value))
+              ) {
                 outstanding.delete(steer.token)
-                Deferred.doneUnsafe(steer.reply, Exit.succeed({ _tag: "Failed", error: causeError("steer failed", steerExit.cause) }))
+                Deferred.doneUnsafe(
+                  steer.reply,
+                  Exit.succeed({ _tag: "Failed", error: causeError("steer failed", steerExit.cause) })
+                )
               }
             }
           }
@@ -1414,8 +1506,8 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
                   outcome,
                   usage: active.sawUsage ? active.turnUsage : null,
                   cost: currentCost(),
-                  raw: { exit: input.exit },
-                },
+                  raw: { exit: input.exit }
+                }
               ])
             }
           }
@@ -1433,7 +1525,11 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
     Effect.suspend(() => {
       activeSteers.clear()
       const left: Array<ActorInput> = []
-      for (let next = Queue.takeUnsafe(inbox); next !== undefined && Exit.isSuccess(next); next = Queue.takeUnsafe(inbox)) {
+      for (
+        let next = Queue.takeUnsafe(inbox);
+        next !== undefined && Exit.isSuccess(next);
+        next = Queue.takeUnsafe(inbox)
+      ) {
         left.push(next.value)
       }
       if (life._tag === "Ended") {
@@ -1441,10 +1537,13 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
         for (const input of left) reject(input)
         return Effect.void
       }
-      const failure =
-        life._tag === "Failing" || dead !== null
-          ? agentError(`session is gone: ${(life._tag === "Failing" ? life.reason : null) ?? dead?.message ?? "lost the connection to agy acp"}`)
-          : null
+      const failure = life._tag === "Failing" || dead !== null
+        ? agentError(
+          `session is gone: ${
+            (life._tag === "Failing" ? life.reason : null) ?? dead?.message ?? "lost the connection to agy acp"
+          }`
+        )
+        : null
       const waiting = failure ?? sessionClosed("session closed")
       failWaiting(waiting)
       failOutstanding(unavailable(true) ?? sessionClosed("session closed"))
@@ -1452,39 +1551,40 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
         Effect.andThen(
           Effect.sync(() => {
             for (const input of left) reject(input)
-          }),
-        ),
+          })
+        )
       )
-    }),
+    })
   )
 
   yield* Effect.uninterruptibleMask((restore) => restore(Queue.take(inbox)).pipe(Effect.flatMap(process))).pipe(
     Effect.forever,
-    Effect.forkScoped,
+    Effect.forkScoped
   )
 
   yield* conn.exit.pipe(
     Effect.flatMap((exit) => tell({ _tag: "TransportEnded", exit })),
-    Effect.forkScoped,
+    Effect.forkScoped
   )
 
   yield* runtime.supervise({
     stall: (expiry) => ask<boolean, never>((reply) => ({ _tag: "Stall", expiry, reply }), () => Exit.succeed(false)),
     interrupt: () => conn.notify("session/cancel", { sessionId }),
-    kill: tell({ _tag: "Kill" }),
+    kill: tell({ _tag: "Kill" })
   })
 
   // ---- public AgentSession ----
 
-  const over = <A>(): Exit.Exit<A, SessionClosed | AgentError> => Exit.fail(unavailable(true) ?? sessionClosed("session has ended"))
+  const over = <A>(): Exit.Exit<A, SessionClosed | AgentError> =>
+    Exit.fail(unavailable(true) ?? sessionClosed("session has ended"))
 
   const submit = (input: string) =>
     ask<SubmitReply, never>(
       (reply) => ({ _tag: "Submit", input, front: false, messageId: Session.newMessageId(), reply }),
-      () => Exit.succeed({ _tag: "Unavailable", error: unavailable() ?? sessionClosed("session has ended") }),
+      () => Exit.succeed({ _tag: "Unavailable", error: unavailable() ?? sessionClosed("session has ended") })
     )
 
-  const sendMessage = Effect.fn("AntigravityAgent.send")(function* (input: string) {
+  const sendMessage = Effect.fn("AntigravityAgent.send")(function*(input: string) {
     const r = yield* submit(input)
     if (r._tag === "Unavailable") return yield* r.error
     if (r._tag === "CapReached") return yield* agentError(capFailure(r.spent, r.estimated).message)
@@ -1495,7 +1595,7 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
     return r.q.messageId
   })
 
-  const turn = Effect.fn("AntigravityAgent.turn")(function* (input: string) {
+  const turn = Effect.fn("AntigravityAgent.turn")(function*(input: string) {
     const r = yield* submit(input)
     if (r._tag === "Unavailable") return yield* r.error
     if (r._tag === "CapReached") return yield* capFailure(r.spent, r.estimated)
@@ -1506,11 +1606,11 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
     return yield* outcome
   })
 
-  const steer = Effect.fn("AntigravityAgent.steer")(function* (input: string) {
+  const steer = Effect.fn("AntigravityAgent.steer")(function*(input: string) {
     const messageId = Session.newMessageId()
     const r = yield* ask<SubmitReply, never>(
       (reply) => ({ _tag: "Steer", input, messageId, reply }),
-      () => Exit.succeed({ _tag: "Unavailable", error: unavailable() ?? sessionClosed("session has ended") }),
+      () => Exit.succeed({ _tag: "Unavailable", error: unavailable() ?? sessionClosed("session has ended") })
     )
     switch (r._tag) {
       case "Unavailable":
@@ -1529,18 +1629,21 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
     return r satisfies never
   })
 
-  const interrupt = Effect.gen(function* () {
-    const turnId = yield* ask<TurnId | null, SessionClosed | AgentError>((reply) => ({ _tag: "Interrupt", reply }), over)
+  const interrupt = Effect.gen(function*() {
+    const turnId = yield* ask<TurnId | null, SessionClosed | AgentError>(
+      (reply) => ({ _tag: "Interrupt", reply }),
+      over
+    )
     if (turnId !== null) yield* turns.outcome(turnId).pipe(Effect.ignore)
   }).pipe(Effect.withSpan("AntigravityAgent.interrupt"))
 
   const end: Effect.Effect<void, AgentError> = ask<void, AgentError>(
     (reply) => ({ _tag: "End", reply }),
-    () => (life._tag === "Ended" && life.error !== null ? Exit.fail(life.error) : Exit.void),
+    () => (life._tag === "Ended" && life.error !== null ? Exit.fail(life.error) : Exit.void)
   ).pipe(
     Effect.tap(() => Deferred.await(scopeClosed)),
     Effect.tapError(() => Deferred.await(scopeClosed)),
-    Effect.withSpan("AntigravityAgent.end"),
+    Effect.withSpan("AntigravityAgent.end")
   )
 
   return {
@@ -1554,7 +1657,7 @@ const openSession = Effect.fn("AntigravityAgent.open")(function* (
     turn,
     steer,
     interrupt,
-    end,
+    end
   } satisfies AgentSession
 })
 
@@ -1582,41 +1685,45 @@ export const readStatus = (
   server: AntigravityAcp["Service"],
   layerEnv?: Readonly<Record<string, string | undefined>>,
   env?: Readonly<Record<string, string | undefined>>,
-  disableTelemetry?: boolean,
+  disableTelemetry?: boolean
 ): Effect.Effect<AccountStatus, AgentError> =>
   Effect.scoped(
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const mergedEnv = sessionEnv(Env.host(), layerEnv, env)
       const conn = yield* server.connect({
         cwd: neutralCwd(),
         env: mergedEnv,
-        ...(disableTelemetry === true ? { args: ["--disable-telemetry"] } : {}),
+        ...(disableTelemetry === true ? { args: ["--disable-telemetry"] } : {})
       })
-      const signedIn = yield* timed("session/list", withAutoAuth(conn, mergedEnv, () => conn.request("session/list", {}))).pipe(
+      const signedIn = yield* timed(
+        "session/list",
+        withAutoAuth(conn, mergedEnv, () => conn.request("session/list", {}))
+      ).pipe(
         Effect.as(true),
-        Effect.catchTag("AntigravityRpcError", (e) =>
-          isAuthError(e) ? Effect.succeed(false) : Effect.fail(agentError(`session/list failed: ${e.message}`, e)),
-        ),
+        Effect.catchTag(
+          "AntigravityRpcError",
+          (e) =>
+            isAuthError(e) ? Effect.succeed(false) : Effect.fail(agentError(`session/list failed: ${e.message}`, e))
+        )
       )
-      const fallbackPlan =
-        tierFromInit(conn.initialize) ??
+      const fallbackPlan = tierFromInit(conn.initialize) ??
         (autoAuthMethod(Env.host(), mergedEnv) === "gemini-api-key" ? "api" : null)
       yield* conn.close
       const usage = signedIn ? yield* server.usage(mergedEnv) : null
       if (signedIn && conn.recordUsage !== undefined) yield* conn.recordUsage(usage)
       const now = yield* Clock.currentTimeMillis
       return Events.accountStatus({ signedIn, usage, fallbackPlan, checkedAtMs: now })
-    }),
+    })
   ).pipe(Effect.withSpan("AntigravityAgent.status"))
 
 const sessionExistsInList = (conn: Connection, sessionId: SessionId): Effect.Effect<boolean, AgentError> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const seen = new Set<string>()
     let cursor: string | undefined = undefined
     while (true) {
       const listed: P.SessionListResponse = yield* timed(
         "session/list",
-        conn.request("session/list", cursor !== undefined ? { cursor } : {}),
+        conn.request("session/list", cursor !== undefined ? { cursor } : {})
       ).pipe(Effect.mapError(toAgentError("session/list failed")))
       if (Arr.some(listed.sessions, (s) => s.sessionId === sessionId)) return true
       const next = listed.nextCursor
@@ -1637,10 +1744,10 @@ export const readHistory = (
   layerEnv: Readonly<Record<string, string | undefined>> | undefined,
   sessionId: SessionId,
   options: { readonly cwd: string },
-  disableTelemetry?: boolean,
+  disableTelemetry?: boolean
 ): Effect.Effect<ReadonlyArray<AgentEvent>, SessionNotFound | AgentError> =>
   Effect.scoped(
-    Effect.gen(function* () {
+    Effect.gen(function*() {
       const mergedEnv = sessionEnv(Env.host(), layerEnv)
       const updates: Array<P.Incoming> = []
       const conn = yield* server.connect({
@@ -1652,19 +1759,22 @@ export const readHistory = (
             if (P.isSessionUpdateNotification(msg) && msg.params.sessionId === sessionId) {
               updates.push(msg)
             }
-          }),
+          })
       })
       yield* timed(
         "session/load",
-        withAutoAuth(conn, mergedEnv, () => conn.request("session/load", { sessionId, cwd: options.cwd, mcpServers: [] })),
+        withAutoAuth(
+          conn,
+          mergedEnv,
+          () => conn.request("session/load", { sessionId, cwd: options.cwd, mcpServers: [] })
+        )
       ).pipe(
         Effect.catchTag("AntigravityRpcError", (e) =>
           Effect.fail(
             isSessionNotFoundError(e)
               ? SessionNotFound.make({ message: e.message, sessionId })
-              : agentError(`session/load failed: ${e.message}`, e),
-          ),
-        ),
+              : agentError(`session/load failed: ${e.message}`, e)
+          ))
       )
       const events = Events.historyEvents(updates, sessionId)
       if (updates.length === 0) {
@@ -1677,7 +1787,7 @@ export const readHistory = (
       }
       yield* conn.close
       return events
-    }),
+    })
   ).pipe(Effect.withSpan("AntigravityAgent.history"))
 
 /**
@@ -1687,7 +1797,7 @@ export const readHistory = (
  * @category constructors
  */
 export const make = (options: AntigravityAgentOptions = {}) =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const server = yield* AntigravityAcp
     const fs = yield* FileSystem.FileSystem
     const paths = yield* Path.Path
@@ -1708,8 +1818,8 @@ export const make = (options: AntigravityAgentOptions = {}) =>
         hooks: false,
         refuseTool: false,
         reattach: false,
-        disable: { askUser: true, subagents: true, tools: "any" as const },
-      })),
+        disable: { askUser: true, subagents: true, tools: "any" as const }
+      }))
     )
     return Agent.of({
       provider,
@@ -1722,12 +1832,13 @@ export const make = (options: AntigravityAgentOptions = {}) =>
               Effect.provideService(FileSystem.FileSystem, fs),
               Effect.provideService(Path.Path, paths),
               Scope.provide(scope),
-              Effect.onError(() => Scope.close(scope, Exit.void)),
-            ),
-          ),
+              Effect.onError(() => Scope.close(scope, Exit.void))
+            )
+          )
         ),
       status: (statusOptions = {}) => readStatus(server, options.env, statusOptions.env, options.disableTelemetry),
-      history: (sessionId, historyOptions) => readHistory(server, options.env, sessionId, historyOptions, options.disableTelemetry),
+      history: (sessionId, historyOptions) =>
+        readHistory(server, options.env, sessionId, historyOptions, options.disableTelemetry)
     })
   })
 
@@ -1751,5 +1862,5 @@ export const make = (options: AntigravityAgentOptions = {}) =>
  * @category layers
  */
 export const layer = (
-  options: AntigravityAgentOptions = {},
+  options: AntigravityAgentOptions = {}
 ): Layer.Layer<Agent, never, AntigravityAcp | FileSystem.FileSystem | Path.Path> => Layer.effect(Agent, make(options))

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@effect/vitest"
 import { DateTime, Option } from "effect"
+import { usableFor } from "../src/Agent.ts"
 import { AntigravityRpcError } from "../src/antigravity/AntigravityAcp.ts"
 import * as Events from "../src/antigravity/AntigravityEvents.ts"
 import type * as P from "../src/antigravity/protocol.ts"
-import { usableFor } from "../src/Agent.ts"
 import { TurnId } from "../src/Turn.ts"
 
 const sid = "sess-1"
@@ -12,7 +12,7 @@ const turnId = TurnId.make("turn-1")
 const update = (u: P.SessionUpdate): P.Incoming => ({
   jsonrpc: "2.0",
   method: "session/update",
-  params: { sessionId: sid, update: u },
+  params: { sessionId: sid, update: u }
 })
 
 describe("AntigravityEvents", () => {
@@ -22,23 +22,23 @@ describe("AntigravityEvents", () => {
       update({ sessionUpdate: "agent_thought_chunk", messageId: "th-1", content: { type: "text", text: "step 1" } }),
       turnId,
       state,
-      1000,
+      1000
     )
     expect(e1).toEqual([
-      expect.objectContaining({ _tag: "ThinkingDelta", turnId, key: "th-1", text: "step 1" }),
+      expect.objectContaining({ _tag: "ThinkingDelta", turnId, key: "th-1", text: "step 1" })
     ])
 
     const e2 = Events.mapNotification(
       update({ sessionUpdate: "agent_message_chunk", messageId: "msg-1", content: { type: "text", text: "hel" } }),
       turnId,
       state,
-      1100,
+      1100
     )
     const e3 = Events.mapNotification(
       update({ sessionUpdate: "agent_message_chunk", messageId: "msg-1", content: { type: "text", text: "lo" } }),
       turnId,
       state,
-      1200,
+      1200
     )
     expect(e2).toEqual([expect.objectContaining({ _tag: "TextDelta", turnId, key: "msg-1", text: "hel" })])
     expect(e3).toEqual([expect.objectContaining({ _tag: "TextDelta", turnId, key: "msg-1", text: "lo" })])
@@ -54,19 +54,19 @@ describe("AntigravityEvents", () => {
       update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "a" } }),
       turnId,
       state,
-      1000,
+      1000
     )
     const e2 = Events.mapNotification(
       update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "b" } }),
       turnId,
       state,
-      1500,
+      1500
     )
     const e3 = Events.mapNotification(
       update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "c" } }),
       turnId,
       state,
-      2100,
+      2100
     )
     expect(e1.map((e) => e._tag)).toEqual(["Heartbeat"])
     expect(e2).toEqual([])
@@ -81,7 +81,7 @@ describe("AntigravityEvents", () => {
       update({ sessionUpdate: "agent_message_chunk", messageId: "m1", content: { type: "text", text: "Checking..." } }),
       turnId,
       state,
-      1000,
+      1000
     )
     const callEvents = Events.mapNotification(
       update({
@@ -91,11 +91,11 @@ describe("AntigravityEvents", () => {
         title: "Edit src/a.ts",
         kind: "edit",
         status: "in_progress",
-        rawInput: { Path: "src/a.ts" },
+        rawInput: { Path: "src/a.ts" }
       }),
       turnId,
       state,
-      2000,
+      2000
     )
     expect(callEvents.map((e) => e._tag)).toEqual(["Text", "ToolCall"])
     expect(callEvents[1]).toMatchObject({ _tag: "ToolCall", callId: "c1", name: "edit_file", summary: "Edit src/a.ts" })
@@ -105,14 +105,14 @@ describe("AntigravityEvents", () => {
         sessionUpdate: "tool_call_update",
         toolCallId: "c1",
         status: "completed",
-        content: [{ type: "diff", path: "src/a.ts", oldText: "a", newText: "b" }],
+        content: [{ type: "diff", path: "src/a.ts", oldText: "a", newText: "b" }]
       }),
       turnId,
       state,
-      3000,
+      3000
     )
     expect(resEvents).toEqual([
-      expect.objectContaining({ _tag: "ToolResult", callId: "c1", isError: false, output: "src/a.ts\nb" }),
+      expect.objectContaining({ _tag: "ToolResult", callId: "c1", isError: false, output: "src/a.ts\nb" })
     ])
   })
 
@@ -124,11 +124,11 @@ describe("AntigravityEvents", () => {
         toolCallId: "m1",
         name: "call_mcp_tool",
         title: "Open Home",
-        rawInput: { ServerName: "perch", ToolName: "open_page", Arguments: { page: "home" } },
+        rawInput: { ServerName: "perch", ToolName: "open_page", Arguments: { page: "home" } }
       }),
       turnId,
       state,
-      1000,
+      1000
     )
     expect(lazy).toEqual([
       expect.objectContaining({
@@ -136,8 +136,8 @@ describe("AntigravityEvents", () => {
         callId: "m1",
         name: "mcp__perch__open_page",
         summary: "Open Home",
-        input: { page: "home" },
-      }),
+        input: { page: "home" }
+      })
     ])
 
     const eager = Events.mapNotification(
@@ -145,19 +145,19 @@ describe("AntigravityEvents", () => {
         sessionUpdate: "tool_call",
         toolCallId: "m2",
         name: "mcp_my_srv_get_items",
-        rawInput: { limit: 10 },
+        rawInput: { limit: 10 }
       }),
       turnId,
       state,
-      2000,
+      2000
     )
     expect(eager).toEqual([
       expect.objectContaining({
         _tag: "ToolCall",
         callId: "m2",
         name: "mcp__my_srv__get_items",
-        input: { limit: 10 },
-      }),
+        input: { limit: 10 }
+      })
     ])
 
     // Server starting with `_` (`_build`) produces `mcp__build_run` in eager mode
@@ -166,19 +166,19 @@ describe("AntigravityEvents", () => {
         sessionUpdate: "tool_call",
         toolCallId: "m3",
         name: "mcp__build_run",
-        rawInput: { target: "all" },
+        rawInput: { target: "all" }
       }),
       turnId,
       state,
-      3000,
+      3000
     )
     expect(leadingUnderscore).toEqual([
       expect.objectContaining({
         _tag: "ToolCall",
         callId: "m3",
         name: "mcp___build__run",
-        input: { target: "all" },
-      }),
+        input: { target: "all" }
+      })
     ])
   })
 
@@ -188,7 +188,7 @@ describe("AntigravityEvents", () => {
       update({ sessionUpdate: "compaction_update", compactionId: "cmp-1", status: "completed", trigger: "auto" }),
       turnId,
       state,
-      1000,
+      1000
     )
     expect(events).toEqual([expect.objectContaining({ _tag: "Compacted", turnId, trigger: "auto" })])
   })
@@ -200,27 +200,32 @@ describe("AntigravityEvents", () => {
       interruptRequested: false,
       spendCap: null,
       stalled: null,
-      processExit: null,
+      processExit: null
     }
     expect(Events.classifyResponse({ stopReason: "end_turn" }, baseCtx)).toEqual({
       _tag: "Succeeded",
       turnId,
-      finalText: "done",
+      finalText: "done"
     })
     expect(Events.classifyResponse({ stopReason: "max_tokens" }, baseCtx)._tag).toBe("ContextExhausted")
-    expect(Events.classifyResponse({ stopReason: "refusal" }, baseCtx)).toMatchObject({ _tag: "AgentFailed", kind: "refusal" })
-    expect(Events.classifyResponse({ stopReason: "cancelled" }, { ...baseCtx, interruptRequested: true })._tag).toBe("Interrupted")
+    expect(Events.classifyResponse({ stopReason: "refusal" }, baseCtx)).toMatchObject({
+      _tag: "AgentFailed",
+      kind: "refusal"
+    })
+    expect(Events.classifyResponse({ stopReason: "cancelled" }, { ...baseCtx, interruptRequested: true })._tag).toBe(
+      "Interrupted"
+    )
     expect(
       Events.classifyResponse(
         { stopReason: "cancelled" },
-        { ...baseCtx, spendCap: { capUsd: 1, spentUsd: 1.2, estimated: true } },
-      ),
+        { ...baseCtx, spendCap: { capUsd: 1, spentUsd: 1.2, estimated: true } }
+      )
     ).toMatchObject({ _tag: "SpendCapReached", capUsd: 1, spentUsd: 1.2, estimated: true })
     expect(
       Events.classifyResponse(
         { stopReason: "cancelled" },
-        { ...baseCtx, stalled: { idleMs: 5000, inTool: true } },
-      ),
+        { ...baseCtx, stalled: { idleMs: 5000, inTool: true } }
+      )
     ).toMatchObject({ _tag: "Stalled", idleMs: 5000, inTool: true })
   })
 
@@ -231,47 +236,57 @@ describe("AntigravityEvents", () => {
       interruptRequested: false,
       spendCap: null,
       stalled: null,
-      processExit: null,
+      processExit: null
     }
     expect(
       Events.classifyRpcError(
         AntigravityRpcError.make({ method: "session/prompt", code: -32000, message: "Authentication required" }),
-        baseCtx,
-      )._tag,
+        baseCtx
+      )._tag
     ).toBe("AuthFailed")
     expect(
       Events.classifyRpcError(
         AntigravityRpcError.make({
           method: "session/prompt",
           code: -32001,
-          message: "Weekly quota exceeded; resets 2026-12-20T00:00:00Z",
+          message: "Weekly quota exceeded; resets 2026-12-20T00:00:00Z"
         }),
-        baseCtx,
-      ),
+        baseCtx
+      )
     ).toMatchObject({ _tag: "UsageLimited", window: "weekly" })
     expect(
       Events.classifyRpcError(
         AntigravityRpcError.make({ method: "session/prompt", code: -32001, message: "HTTP 503 server overloaded" }),
-        baseCtx,
-      )._tag,
+        baseCtx
+      )._tag
     ).toBe("Throttled")
     expect(
       Events.classifyRpcError(
-        AntigravityRpcError.make({ method: "session/prompt", code: -32001, message: "maximum context length exceeded" }),
-        baseCtx,
-      )._tag,
+        AntigravityRpcError.make({
+          method: "session/prompt",
+          code: -32001,
+          message: "maximum context length exceeded"
+        }),
+        baseCtx
+      )._tag
     ).toBe("ContextExhausted")
     expect(
       Events.classifyRpcError(
         AntigravityRpcError.make({ method: "session/prompt", code: -32603, message: "boom" }),
-        baseCtx,
-      ),
+        baseCtx
+      )
     ).toMatchObject({ _tag: "AgentFailed", kind: "-32603" })
   })
 
   it("maps accountStatus with signed-out, active quotas, and exhausted windows", () => {
     const signedOut = Events.accountStatus({ signedIn: false, usage: null, fallbackPlan: null, checkedAtMs: 1000 })
-    expect(signedOut).toMatchObject({ provider: "antigravity", usable: false, reason: "unauthenticated", plan: null, windows: [] })
+    expect(signedOut).toMatchObject({
+      provider: "antigravity",
+      usable: false,
+      reason: "unauthenticated",
+      plan: null,
+      windows: []
+    })
 
     const active = Events.accountStatus({
       signedIn: true,
@@ -279,11 +294,11 @@ describe("AntigravityEvents", () => {
         plan: "ultra",
         quotas: [
           { window: "5h", remainingPercent: 75, resetsAt: "2026-12-13T00:00:00Z" },
-          { window: "weekly", modelGroup: "gemini-4-neon", remainingFraction: 0, resetsAt: "2026-12-19T00:00:00Z" },
-        ],
+          { window: "weekly", modelGroup: "gemini-4-neon", remainingFraction: 0, resetsAt: "2026-12-19T00:00:00Z" }
+        ]
       },
       fallbackPlan: null,
-      checkedAtMs: 1000,
+      checkedAtMs: 1000
     })
     expect(active.usable).toBe(true)
     expect(active.plan).toBe("ultra")
@@ -295,16 +310,18 @@ describe("AntigravityEvents", () => {
       signedIn: true,
       usage: { plan: "pro", windows: [{ window: "five_hour", label: "5h", usedPercent: 100 }] },
       fallbackPlan: null,
-      checkedAtMs: 1000,
+      checkedAtMs: 1000
     })
     expect(limited).toMatchObject({ usable: false, reason: "usage_limited" })
 
     // Malformed windows/quotas entries are skipped without throwing
     const malformed = Events.accountStatus({
       signedIn: true,
-      usage: JSON.parse('{"plan":"pro","windows":[null,"bad",{"window":"weekly","usedPercent":25}],"quotas":"not-an-array"}'),
+      usage: JSON.parse(
+        "{\"plan\":\"pro\",\"windows\":[null,\"bad\",{\"window\":\"weekly\",\"usedPercent\":25}],\"quotas\":\"not-an-array\"}"
+      ),
       fallbackPlan: null,
-      checkedAtMs: 1000,
+      checkedAtMs: 1000
     })
     expect(malformed.usable).toBe(true)
     expect(malformed.windows).toHaveLength(1)
@@ -317,17 +334,19 @@ describe("AntigravityEvents", () => {
         plan: "pro",
         windows: [
           { window: "five_hour", usedPercent: 10, resetsAt: 1_765_584_000 },
-          { window: "weekly", usedPercent: 20, resetsAt: 1e20 },
+          { window: "weekly", usedPercent: 20, resetsAt: 1e20 }
         ],
-        quotas: [{ window: "five_hour", remainingPercent: 50, resetTime: 1_765_584_000_000 }],
+        quotas: [{ window: "five_hour", remainingPercent: 50, resetTime: 1_765_584_000_000 }]
       },
       fallbackPlan: null,
-      checkedAtMs: 1000,
+      checkedAtMs: 1000
     })
     expect(numericResets.windows).toHaveLength(3)
-    expect(numericResets.windows[0].resetsAt !== null && DateTime.toEpochMillis(numericResets.windows[0].resetsAt)).toBe(1_765_584_000_000)
+    expect(numericResets.windows[0].resetsAt !== null && DateTime.toEpochMillis(numericResets.windows[0].resetsAt))
+      .toBe(1_765_584_000_000)
     expect(numericResets.windows[1].resetsAt).toBeNull()
-    expect(numericResets.windows[2].resetsAt !== null && DateTime.toEpochMillis(numericResets.windows[2].resetsAt)).toBe(1_765_584_000_000)
+    expect(numericResets.windows[2].resetsAt !== null && DateTime.toEpochMillis(numericResets.windows[2].resetsAt))
+      .toBe(1_765_584_000_000)
 
     // Small positive remainingFraction / remainingPercent (including below float64 epsilon) must stay < 100%
     const nearLimit = Events.accountStatus({
@@ -337,11 +356,11 @@ describe("AntigravityEvents", () => {
         windows: [{ window: "five_hour", remainingPercent: 1e-16 }],
         quotas: [
           { window: "five_hour", remainingFraction: 0.00001 },
-          { window: "weekly", model: "gemini-4-neon", remainingFraction: 1e-17 },
-        ],
+          { window: "weekly", model: "gemini-4-neon", remainingFraction: 1e-17 }
+        ]
       },
       fallbackPlan: null,
-      checkedAtMs: 1000,
+      checkedAtMs: 1000
     })
     expect(nearLimit.usable).toBe(true)
     expect(nearLimit.reason).toBeNull()
@@ -351,19 +370,21 @@ describe("AntigravityEvents", () => {
     expect(usableFor(nearLimit, "gemini-4-neon")).toBe(true)
 
     // Negative token counts are rejected rather than reducing totals
-    expect(Events.toTokenUsage({ inputTokens: -10, outputTokens: -50, cachedReadTokens: -5, thoughtTokens: -2 })).toEqual({
-      inputTokens: 0,
-      cachedInputTokens: 0,
-      outputTokens: 0,
-      reasoningTokens: null,
-    })
-    expect(Events.tokenUsageFromUpdate({ sessionUpdate: "token_usage", inputTokens: -10, outputTokens: -50 })).toBeNull()
+    expect(Events.toTokenUsage({ inputTokens: -10, outputTokens: -50, cachedReadTokens: -5, thoughtTokens: -2 }))
+      .toEqual({
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: null
+      })
+    expect(Events.tokenUsageFromUpdate({ sessionUpdate: "token_usage", inputTokens: -10, outputTokens: -50 }))
+      .toBeNull()
     expect(Events.tokenUsageFromUpdate({ sessionUpdate: "token_usage", usage: {} })).toBeNull()
     expect(Events.tokenUsageFromUpdate({ sessionUpdate: "token_usage", usage: { inputTokens: 0 } })).toEqual({
       inputTokens: 0,
       cachedInputTokens: 0,
       outputTokens: 0,
-      reasoningTokens: null,
+      reasoningTokens: null
     })
   })
 
@@ -372,9 +393,15 @@ describe("AntigravityEvents", () => {
       update({ sessionUpdate: "available_commands_update" }),
       update({ sessionUpdate: "user_message_chunk", messageId: "u1", content: { type: "text", text: "Hi " } }),
       update({ sessionUpdate: "user_message_chunk", messageId: "u1", content: { type: "text", text: "there" } }),
-      update({ sessionUpdate: "tool_call", toolCallId: "t1", name: "read_file", title: "Read a.ts", status: "in_progress" }),
+      update({
+        sessionUpdate: "tool_call",
+        toolCallId: "t1",
+        name: "read_file",
+        title: "Read a.ts",
+        status: "in_progress"
+      }),
       update({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed", rawOutput: "contents" }),
-      update({ sessionUpdate: "agent_message_chunk", messageId: "a1", content: { type: "text", text: "Done." } }),
+      update({ sessionUpdate: "agent_message_chunk", messageId: "a1", content: { type: "text", text: "Done." } })
     ])
     expect(events.map((e) => e._tag)).toEqual(["TurnStarted", "UserMessage", "ToolCall", "ToolResult", "Text"])
     expect(events[1]).toMatchObject({ _tag: "UserMessage", text: "Hi there" })
@@ -382,14 +409,14 @@ describe("AntigravityEvents", () => {
 
     // A user-only history must not fabricate a successful TurnEnded
     const userOnly = Events.historyEvents([
-      update({ sessionUpdate: "user_message_chunk", messageId: "u2", content: { type: "text", text: "still running" } }),
+      update({ sessionUpdate: "user_message_chunk", messageId: "u2", content: { type: "text", text: "still running" } })
     ])
     expect(userOnly.map((e) => e._tag)).toEqual(["TurnStarted", "UserMessage"])
     expect(userOnly[1]).toMatchObject({ _tag: "UserMessage", text: "still running" })
 
     // An assistant-only history must not fabricate an empty UserMessage
     const assistantOnly = Events.historyEvents([
-      update({ sessionUpdate: "agent_message_chunk", messageId: "a2", content: { type: "text", text: "hi" } }),
+      update({ sessionUpdate: "agent_message_chunk", messageId: "a2", content: { type: "text", text: "hi" } })
     ])
     expect(assistantOnly.map((e) => e._tag)).toEqual(["TurnStarted", "Text"])
     expect(assistantOnly[1]).toMatchObject({ _tag: "Text", text: "hi" })
@@ -415,7 +442,7 @@ describe("AntigravityEvents", () => {
       update({ sessionUpdate: "agent_message_chunk" }),
       update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" } }),
       update({ sessionUpdate: "user_message_chunk", messageId: "u1", content: { type: "text", text: "lo" } }),
-      update({ sessionUpdate: "agent_message_chunk", messageId: "a1", content: { type: "text", text: "hi" } }),
+      update({ sessionUpdate: "agent_message_chunk", messageId: "a1", content: { type: "text", text: "hi" } })
     ])
     expect(events.map((e) => e._tag)).toEqual(["TurnStarted", "UserMessage", "Text"])
     expect(events[1]).toMatchObject({ _tag: "UserMessage", messageId: "u1", text: "hello" })

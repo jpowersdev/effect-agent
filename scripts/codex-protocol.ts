@@ -89,12 +89,17 @@ const checks: ReadonlyArray<Check> = [
   { kind: "in", ours: "P.RateLimitWindow", theirs: "G.RateLimitWindow" },
   { kind: "in", ours: "P.CreditsSnapshot", theirs: "G.CreditsSnapshot" },
   { kind: "in", ours: "P.RateLimitSnapshot", theirs: "G.RateLimitSnapshot" },
-  { kind: "out", ours: `P.InitializeParams["clientInfo"]`, theirs: "G.ClientInfo", label: "InitializeParams.clientInfo" },
+  {
+    kind: "out",
+    ours: `P.InitializeParams["clientInfo"]`,
+    theirs: "G.ClientInfo",
+    label: "InitializeParams.clientInfo"
+  },
   {
     kind: "out",
     ours: `NonNullable<P.InitializeParams["capabilities"]>`,
     theirs: "G.InitializeCapabilities",
-    label: "InitializeParams.capabilities",
+    label: "InitializeParams.capabilities"
   },
   { kind: "inUnion", ours: "P.Account", theirs: "G.Account" },
   { kind: "known", ours: "P.SortDirection", theirs: "G.SortDirection" },
@@ -114,7 +119,7 @@ const checks: ReadonlyArray<Check> = [
     kind: "known",
     ours: "(typeof P.ServerRequestMethods)[keyof typeof P.ServerRequestMethods]",
     theirs: `G.ServerRequest["method"]`,
-    label: "ServerRequestMethods",
+    label: "ServerRequestMethods"
   },
   { kind: "out", ours: "P.ApprovalDeclined", theirs: "G.CommandExecutionRequestApprovalResponse" },
   { kind: "out", ours: "P.ApprovalDeclined", theirs: "G.FileChangeRequestApprovalResponse" },
@@ -124,7 +129,12 @@ const checks: ReadonlyArray<Check> = [
   { kind: "out", ours: "P.ElicitationDeclined", theirs: "G.McpServerElicitationRequestResponse" },
   { kind: "known", ours: "keyof P.ClientRequests", theirs: `G.ClientRequest["method"]`, label: "ClientRequests" },
   { kind: "known", ours: "P.HookTrustStatus", theirs: "G.HookTrustStatus" },
-  { kind: "in", ours: "P.HookMetadata", theirs: `Extract<G.HookMetadata, { handlerType: "command" }>`, label: "HookMetadata" },
+  {
+    kind: "in",
+    ours: "P.HookMetadata",
+    theirs: `Extract<G.HookMetadata, { handlerType: "command" }>`,
+    label: "HookMetadata"
+  }
 ]
 
 /** Exports with nothing in codex's protocol to check them against. */
@@ -139,7 +149,8 @@ const local: Readonly<Record<string, string>> = {
   isServerRequest: "JSON-RPC framing",
   isNotification: "JSON-RPC framing",
   isItem: "a type guard over ThreadItem; the ThreadItem tags themselves are checked",
-  KnownNotification: "the notifications of NotificationMethod with their params; the methods and params types are checked",
+  KnownNotification:
+    "the notifications of NotificationMethod with their params; the methods and params types are checked",
   isKnownNotification: "a type guard over KnownNotification",
   METHOD_NOT_FOUND: "JSON-RPC error code",
   INVALID_REQUEST: "JSON-RPC error code (its messages are covered by the steer-stale fixture)",
@@ -147,7 +158,7 @@ const local: Readonly<Record<string, string>> = {
   CodexErrorInfo: "open union; the kinds we name are CodexErrorKind",
   ThreadOverrides: "base of ThreadStartParams and ThreadResumeParams",
   ClientMethod: "keyof ClientRequests",
-  JsonValue: "JSON; checked where it is used (ThreadOverrides.config)",
+  JsonValue: "JSON; checked where it is used (ThreadOverrides.config)"
 }
 
 // ---------------------------------------------------------------------------
@@ -158,14 +169,17 @@ const protocolSource = readFileSync(protocolPath, "utf8")
 const exportsOf = (source: string) => [...source.matchAll(/^export (?:interface|type|const) (\w+)/gm)].map((m) => m[1])
 const clientRequestsBlock = /^export interface ClientRequests \{\n([\s\S]*?)\n\}/m.exec(protocolSource)?.[1] ?? ""
 /** Methods we call, in protocol.ts order. */
-const clientMethods = [...clientRequestsBlock.matchAll(/^ {2}readonly (?:"([^"]+)"|(\w+)): \{/gm)].map((m) => m[1] ?? m[2])
+const clientMethods = [...clientRequestsBlock.matchAll(/^ {2}readonly (?:"([^"]+)"|(\w+)): \{/gm)].map((m) =>
+  m[1] ?? m[2]
+)
 const clientRequestTypes = new Set([...clientRequestsBlock.matchAll(/(?:params|result): (\w+)/g)].map((m) => m[1]))
 
 // ---------------------------------------------------------------------------
 // Generate
 // ---------------------------------------------------------------------------
 
-const run = (file: string, argv: ReadonlyArray<string>) => execFileSync(file, argv, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
+const run = (file: string, argv: ReadonlyArray<string>) =>
+  execFileSync(file, argv, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
 
 const version = run(codex, ["--version"]).trim() // e.g. "codex-cli 0.162.1"
 const out = mkdtempSync(join(tmpdir(), "codex-protocol-"))
@@ -209,11 +223,17 @@ const clientRequestMethods = methodsOf("ClientRequest")
  * Schema leaves out a few (the experimental raw-event notifications, legacy
  * client methods).
  */
-const tsMethodsOf = (union: string): Array<{ readonly method: string; readonly params: string; readonly optional: boolean }> =>
-  [...readFileSync(join(out, "ts", `${union}.ts`), "utf8").matchAll(/\{ "method": "([^"]+)",[^}]*?"?params"?(\?)?: (\w+)/g)].map((m) => ({
+const tsMethodsOf = (
+  union: string
+): Array<{ readonly method: string; readonly params: string; readonly optional: boolean }> =>
+  [
+    ...readFileSync(join(out, "ts", `${union}.ts`), "utf8").matchAll(
+      /\{ "method": "([^"]+)",[^}]*?"?params"?(\?)?: (\w+)/g
+    )
+  ].map((m) => ({
     method: m[1],
     params: m[3],
-    optional: m[2] === "?",
+    optional: m[2] === "?"
   }))
 const responseOf = (m: MethodInfo): string | null => {
   const name = m.params?.replace(/Params$/, "Response")
@@ -242,9 +262,11 @@ const typeText = (s: Schema): string => {
       if (t === "array") return `Array<${typeText(s["items"])}>`
       if (t !== "object") return t
       if (s["properties"] !== undefined) {
-        return `{ ${fieldsOf(s)
-          .map((f) => `${f.name}${f.optional ? "?" : ""}: ${f.type}`)
-          .join("; ")} }`
+        return `{ ${
+          fieldsOf(s)
+            .map((f) => `${f.name}${f.optional ? "?" : ""}: ${f.type}`)
+            .join("; ")
+        } }`
       }
       if (typeof s["additionalProperties"] === "object") return `Record<string, ${typeText(s["additionalProperties"])}>`
       return "object"
@@ -260,7 +282,7 @@ const fieldsOf = (s: Schema) => {
       name,
       optional: !required.has(name),
       type: typeText(s["properties"][name]),
-      doc: oneLine(s["properties"][name]["description"]),
+      doc: oneLine(s["properties"][name]["description"])
     }))
 }
 
@@ -272,7 +294,7 @@ const tagOf = (s: Schema): string | null => {
 const renderFields = (s: Schema, indent: string): Array<string> =>
   fieldsOf(s).flatMap((f) => [
     `${indent}${f.name}${f.optional ? "?" : ""}: ${f.type}`,
-    ...(f.doc !== null ? [`${indent}    // ${f.doc}`] : []),
+    ...(f.doc !== null ? [`${indent}    // ${f.doc}`] : [])
   ])
 
 const renderDef = (name: string): Array<string> => {
@@ -286,12 +308,18 @@ const renderDef = (name: string): Array<string> => {
     for (const alt of alts) {
       const tag = tagOf(alt)
       if (tag !== null) {
-        lines.push(`  [${tag}]`, ...(oneLine(alt["description"]) !== null ? [`    // ${oneLine(alt["description"])}`] : []))
+        lines.push(
+          `  [${tag}]`,
+          ...(oneLine(alt["description"]) !== null ? [`    // ${oneLine(alt["description"])}`] : [])
+        )
         lines.push(...renderFields(alt, "    ").filter((l) => !l.startsWith("    type: ")))
       } else if (Array.isArray(alt["enum"])) {
         for (const v of alt["enum"]) lines.push(`  | ${JSON.stringify(v)}`)
       } else {
-        lines.push(`  | ${typeText(alt)}`, ...(oneLine(alt["description"]) !== null ? [`    // ${oneLine(alt["description"])}`] : []))
+        lines.push(
+          `  | ${typeText(alt)}`,
+          ...(oneLine(alt["description"]) !== null ? [`    // ${oneLine(alt["description"])}`] : [])
+        )
       }
     }
     return lines
@@ -305,7 +333,7 @@ const renderMethods = (union: string): Array<string> => [
   `${union} methods`,
   ...tsMethodsOf(union)
     .map((m) => `  ${m.method}${m.params === "undefined" ? "" : `  (${m.params}${m.optional ? ", optional" : ""})`}`)
-    .toSorted(),
+    .toSorted()
 ]
 
 const theirsNames = (expr: string) => [...expr.matchAll(/\bG\.(\w+)/g)].map((m) => m[1])
@@ -323,7 +351,7 @@ const surface = (): string => {
     [`# ${version}: codex app-server generate-json-schema --experimental, the part protocol.ts depends on.`],
     ["# Written by `node scripts/codex-protocol.ts --update`; don't edit."],
     ...[...methodUnions].map(renderMethods),
-    ...[...names].toSorted().map(renderDef),
+    ...[...names].toSorted().map(renderDef)
   ]
   return blocks.map((b) => b.join("\n")).join("\n\n") + "\n"
 }
@@ -388,7 +416,11 @@ type Known<N extends string, Ours, Theirs> = { [L in Lits<Ours>]: L extends Thei
 
 const quote = (s: string) => JSON.stringify(s)
 const asTs = (expr: string) => expr.replace(/\bG\.(\w+)/g, "G_$1")
-const labelOf = (c: Check) => c.label ?? `${c.ours.replace(/^P\./, "")}${c.theirs !== `G.${c.ours.replace(/^P\./, "")}` && c.kind !== "known" ? ` (as ${theirsNames(c.theirs)[0]})` : ""}`
+const labelOf = (c: Check) =>
+  c.label ??
+    `${c.ours.replace(/^P\./, "")}${
+      c.theirs !== `G.${c.ours.replace(/^P\./, "")}` && c.kind !== "known" ? ` (as ${theirsNames(c.theirs)[0]})` : ""
+    }`
 
 /** Required fields of codex's type (of one `type` variant, for a union), from the JSON Schema. */
 const requiredOf = (name: string, variant?: string): Array<string> => {
@@ -455,7 +487,9 @@ const checkLines = (): Array<string> => {
     const ours = `P.ClientRequests[${quote(method)}]`
     const req = m.params === null ? [] : requiredOf(m.params)
     lines.push(
-      `Params<${quote(`${method} params`)}, ${ours}["params"], Extract<G_ClientRequest, { method: ${quote(method)} }>["params"], ${union(req)}, ${!m.paramsRequired}>`,
+      `Params<${quote(`${method} params`)}, ${ours}["params"], Extract<G_ClientRequest, { method: ${
+        quote(method)
+      } }>["params"], ${union(req)}, ${!m.paramsRequired}>`
     )
     const response = responseOf(m)
     if (response !== null) lines.push(`In<${quote(`${method} result`)}, ${ours}["result"], G_${response}>`)
@@ -477,7 +511,7 @@ const conformance = (): { readonly issues: Array<string>; readonly setupErrors: 
     `import type * as P from ${quote(protocolPath)}`,
     ...imports,
     prelude,
-    ...lines.map((l, i) => `export const Check${i}: { readonly [K in ${l}]: true } = {}`),
+    ...lines.map((l, i) => `export const Check${i}: { readonly [K in ${l}]: true } = {}`)
   ].join("\n")
   writeFileSync(join(out, "check.ts"), file)
   writeFileSync(
@@ -493,10 +527,10 @@ const conformance = (): { readonly issues: Array<string>; readonly setupErrors: 
         allowImportingTsExtensions: true,
         noErrorTruncation: true,
         skipLibCheck: true,
-        types: [],
+        types: []
       },
-      files: ["check.ts"],
-    }),
+      files: ["check.ts"]
+    })
   )
   let output = ""
   try {
@@ -533,7 +567,7 @@ const exported = exportsOf(protocolSource)
 const covered = new Set([
   ...Object.keys(local),
   ...clientRequestTypes,
-  ...checks.flatMap((c) => [...c.ours.matchAll(/\bP\.(\w+)/g)].map((m) => m[1])),
+  ...checks.flatMap((c) => [...c.ours.matchAll(/\bP\.(\w+)/g)].map((m) => m[1]))
 ])
 const uncovered = exported.filter((name) => !covered.has(name))
 

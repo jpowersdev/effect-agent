@@ -57,15 +57,17 @@ const dirs = () => {
 }
 
 const claude = (hooksOff: boolean): Effect.Effect<World, never, Scope.Scope> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const mock = yield* MockMessages.make
     const { root, cwd, home, userFired } = dirs()
     writeFileSync(
       join(home, "settings.json"),
       JSON.stringify({
         ...(hooksOff && { disableAllHooks: true }),
-        hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: `cat > /dev/null; touch ${userFired}` }] }] },
-      }),
+        hooks: {
+          PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: `cat > /dev/null; touch ${userFired}` }] }]
+        }
+      })
     )
     const env = {
       HOME: root,
@@ -73,7 +75,7 @@ const claude = (hooksOff: boolean): Effect.Effect<World, never, Scope.Scope> =>
       ANTHROPIC_API_KEY: "sk-mock",
       ANTHROPIC_BASE_URL: mock.baseUrl,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-      CLAUDE_CODE_OAUTH_TOKEN: undefined,
+      CLAUDE_CODE_OAUTH_TOKEN: undefined
     }
     return {
       root,
@@ -81,55 +83,77 @@ const claude = (hooksOff: boolean): Effect.Effect<World, never, Scope.Scope> =>
       userFired,
       run: (options = {}) => ({ cwd, env, model: "claude-haiku-5-5", ...options }),
       local: ClaudeAgent.layer().pipe(Layer.provide(ClaudeSdk.layer()), Layer.provide(NodeServices.layer)),
-      detached: DetachedAgent.layer({ host, provider: "claude", dir: join(root, "hosts"), onScopeClose: "detach" }).pipe(Layer.provide(NodeServices.layer)),
+      detached: DetachedAgent.layer({ host, provider: "claude", dir: join(root, "hosts"), onScopeClose: "detach" })
+        .pipe(Layer.provide(NodeServices.layer)),
       callShell: (command) => void mock.script.push({ name: "Bash", input: { command, description: "x" } }),
       callWrite: (path) => void mock.script.push({ name: "Write", input: { file_path: path, content: "x" } }),
       writeTool: "Write",
-      lastRequest: () => JSON.stringify(mock.requests.at(-1)),
+      lastRequest: () => JSON.stringify(mock.requests.at(-1))
     }
   })
 
 const codex = (hooksOff: boolean): Effect.Effect<World, never, Scope.Scope> =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const mock = yield* MockResponses.make
     const { root, cwd, home, userFired } = dirs()
     const env = { HOME: root, CODEX_HOME: home }
-    const toml = `${hooksOff ? "[features]\nhooks = false\n\n" : ""}[[hooks.PreToolUse]]\nmatcher = "*"\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = ${JSON.stringify(`cat > /dev/null; touch ${userFired}`)}\n`
+    const toml = `${
+      hooksOff ? "[features]\nhooks = false\n\n" : ""
+    }[[hooks.PreToolUse]]\nmatcher = "*"\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = ${
+      JSON.stringify(`cat > /dev/null; touch ${userFired}`)
+    }\n`
     writeFileSync(join(home, "config.toml"), toml)
     // Trust it the way `/hooks` would, so that only `hooks = false` can stop it.
     const listed = yield* Effect.scoped(
-      Effect.gen(function* () {
-        const conn = yield* (yield* CodexAppServer.CodexAppServer).connect({ cwd, env, args: ["-c", "features.hooks=true"] })
+      Effect.gen(function*() {
+        const conn = yield* (yield* CodexAppServer.CodexAppServer).connect({
+          cwd,
+          env,
+          args: ["-c", "features.hooks=true"]
+        })
         return yield* conn.request("hooks/list", { cwds: [cwd] })
-      }),
+      })
     ).pipe(Effect.provide(CodexAppServer.layer({ args: mock.args }).pipe(Layer.provideMerge(NodeServices.layer))))
     const user = listed.data.flatMap((e) => e.hooks)[0]
-    writeFileSync(join(home, "config.toml"), `${toml}\n[hooks.state.${JSON.stringify(user.key)}]\ntrusted_hash = ${JSON.stringify(user.currentHash)}\n`)
+    writeFileSync(
+      join(home, "config.toml"),
+      `${toml}\n[hooks.state.${JSON.stringify(user.key)}]\ntrusted_hash = ${JSON.stringify(user.currentHash)}\n`
+    )
     const world: World = {
       root,
       cwd,
       userFired,
       run: (options = {}) => ({ cwd, env, model: "gpt-5.5", ...options }),
-      local: CodexAgent.layer().pipe(Layer.provide(CodexAppServer.layer({ args: mock.args })), Layer.provide(NodeServices.layer)),
-      detached: DetachedAgent.layer({ host, provider: "codex", codex: { args: mock.args }, dir: join(root, "hosts"), onScopeClose: "detach" }).pipe(Layer.provide(NodeServices.layer)),
+      local: CodexAgent.layer().pipe(
+        Layer.provide(CodexAppServer.layer({ args: mock.args })),
+        Layer.provide(NodeServices.layer)
+      ),
+      detached: DetachedAgent.layer({
+        host,
+        provider: "codex",
+        codex: { args: mock.args },
+        dir: join(root, "hosts"),
+        onScopeClose: "detach"
+      }).pipe(Layer.provide(NodeServices.layer)),
       callShell: (cmd) => void mock.script.push(MockResponses.functionCall("exec_command", { cmd })),
-      callWrite: (path) => void mock.script.push(MockResponses.applyPatch(`*** Begin Patch\n*** Add File: ${path}\n+x\n*** End Patch\n`)),
+      callWrite: (path) =>
+        void mock.script.push(MockResponses.applyPatch(`*** Begin Patch\n*** Add File: ${path}\n+x\n*** End Patch\n`)),
       writeTool: "apply_patch",
-      lastRequest: () => JSON.stringify(mock.requests.at(-1)),
+      lastRequest: () => JSON.stringify(mock.requests.at(-1))
     }
     return world
   }).pipe(Effect.orDie)
 
 const providers = [
   { name: "claude", world: claude, skip: false },
-  { name: "codex", world: codex, skip: !hasCodex },
+  { name: "codex", world: codex, skip: !hasCodex }
 ] as const
 
 /** The names of the tools in a request to the model, as `World.lastRequest` gives it. */
 const RequestTools = Schema.fromJsonString(Schema.Struct({ tools: Schema.Array(Schema.String) }))
 
 const turn = (options: RunOptions) =>
-  Effect.gen(function* () {
+  Effect.gen(function*() {
     const session = yield* (yield* Agent).open(options)
     yield* session.turn("go")
     yield* session.end
@@ -140,23 +164,26 @@ for (const p of providers) {
     it.live(
       "control: with hooks on, the user's hook runs beside the session's",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const w = yield* p.world(false)
           const marker = join(w.cwd, "ran")
           let ours = 0
           w.callShell(`touch ${marker}`)
-          yield* turn(w.run({ hooks: { beforeTool: () => Effect.sync(() => (ours++, Option.none())) } })).pipe(Effect.scoped, Effect.provide(w.local))
+          yield* turn(w.run({ hooks: { beforeTool: () => Effect.sync(() => (ours++, Option.none())) } })).pipe(
+            Effect.scoped,
+            Effect.provide(w.local)
+          )
           expect(existsSync(marker)).toBe(true)
           expect(ours).toBe(1)
           expect(existsSync(w.userFired)).toBe(true)
         }).pipe(Effect.scoped),
-      timeout,
+      timeout
     )
 
     it.live(
       "with hooks off, the session's hooks run and add context, and the user's doesn't run",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const w = yield* p.world(true)
           const marker = join(w.cwd, "ran")
           const before: Array<string> = []
@@ -166,9 +193,9 @@ for (const p of providers) {
             w.run({
               hooks: {
                 beforeTool: (call) => Effect.sync(() => (before.push(call.name), Option.some("BEFORE_MARK"))),
-                afterTool: (call) => Effect.sync(() => (after.push(call.name), Option.some("AFTER_MARK"))),
-              },
-            }),
+                afterTool: (call) => Effect.sync(() => (after.push(call.name), Option.some("AFTER_MARK")))
+              }
+            })
           ).pipe(Effect.scoped, Effect.provide(w.local))
           expect(existsSync(marker)).toBe(true)
           expect(before).toEqual(["Bash"])
@@ -177,29 +204,31 @@ for (const p of providers) {
           expect(w.lastRequest()).toContain("AFTER_MARK")
           expect(existsSync(w.userFired)).toBe(false)
         }).pipe(Effect.scoped),
-      timeout,
+      timeout
     )
 
     it.live(
       "with hooks off, beforeStop keeps the turn going",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const w = yield* p.world(true)
           let stops = 0
-          yield* turn(w.run({ hooks: { beforeStop: () => Effect.sync(() => (++stops === 1 ? Option.some("STOP_MARK") : Option.none())) } })).pipe(
+          yield* turn(w.run({
+            hooks: { beforeStop: () => Effect.sync(() => (++stops === 1 ? Option.some("STOP_MARK") : Option.none())) }
+          })).pipe(
             Effect.scoped,
-            Effect.provide(w.local),
+            Effect.provide(w.local)
           )
           expect(stops).toBe(2)
           expect(w.lastRequest()).toContain("STOP_MARK")
         }).pipe(Effect.scoped),
-      timeout,
+      timeout
     )
 
     it.live(
       "with hooks off, disable.tools still stops the tool, and others run",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const w = yield* p.world(true)
           const blocked = join(w.cwd, "blocked")
           const other = join(w.cwd, "other")
@@ -210,13 +239,13 @@ for (const p of providers) {
           expect(existsSync(other)).toBe(true)
           expect(existsSync(w.userFired)).toBe(false)
         }).pipe(Effect.scoped),
-      timeout,
+      timeout
     )
 
     it.live(
       "with hooks off, a session with no hooks of its own runs, and the user's doesn't",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const w = yield* p.world(true)
           const marker = join(w.cwd, "ran")
           w.callShell(`touch ${marker}`)
@@ -224,25 +253,29 @@ for (const p of providers) {
           expect(existsSync(marker)).toBe(true)
           expect(existsSync(w.userFired)).toBe(false)
         }).pipe(Effect.scoped),
-      timeout,
+      timeout
     )
 
     it.live(
       "with hooks off, a detached session answers hooks from open and from attach, and the user's doesn't run",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const w = yield* p.world(true)
           const first = join(w.cwd, "first")
           const second = join(w.cwd, "second")
           const fromOpen: Array<string> = []
           const fromAttach: Array<string> = []
-          yield* Effect.gen(function* () {
+          yield* Effect.gen(function*() {
             const hosts = yield* AgentHosts
             w.callShell(`touch ${first}`)
-            const session = yield* hosts.open(w.run({ hooks: { beforeTool: (call) => Effect.sync(() => (fromOpen.push(call.name), Option.none())) } }))
+            const session = yield* hosts.open(
+              w.run({ hooks: { beforeTool: (call) => Effect.sync(() => (fromOpen.push(call.name), Option.none())) } })
+            )
             expect((yield* session.info).capabilities.hooks).toBe(true)
             yield* session.turn("go")
-            const attached = yield* hosts.attach(session.sessionId, { hooks: { beforeTool: (call) => Effect.sync(() => (fromAttach.push(call.name), Option.none())) } })
+            const attached = yield* hosts.attach(session.sessionId, {
+              hooks: { beforeTool: (call) => Effect.sync(() => (fromAttach.push(call.name), Option.none())) }
+            })
             w.callShell(`touch ${second}`)
             yield* attached.turn("again")
             yield* attached.end
@@ -252,20 +285,22 @@ for (const p of providers) {
           expect(fromAttach).toEqual(["Bash"])
           expect(existsSync(w.userFired)).toBe(false)
         }).pipe(Effect.scoped),
-      timeout,
+      timeout
     )
 
     it.live(
       "with hooks off, a detached session with no hooks of its own opens, and a client can answer them later",
       () =>
-        Effect.gen(function* () {
+        Effect.gen(function*() {
           const w = yield* p.world(true)
           const marker = join(w.cwd, "ran")
           const seen: Array<string> = []
-          yield* Effect.gen(function* () {
+          yield* Effect.gen(function*() {
             const hosts = yield* AgentHosts
             const session = yield* hosts.open(w.run())
-            const attached = yield* hosts.attach(session.sessionId, { hooks: { beforeTool: (call) => Effect.sync(() => (seen.push(call.name), Option.none())) } })
+            const attached = yield* hosts.attach(session.sessionId, {
+              hooks: { beforeTool: (call) => Effect.sync(() => (seen.push(call.name), Option.none())) }
+            })
             w.callShell(`touch ${marker}`)
             yield* attached.turn("go")
             yield* attached.end
@@ -274,7 +309,7 @@ for (const p of providers) {
           expect(seen).toEqual(["Bash"])
           expect(existsSync(w.userFired)).toBe(false)
         }).pipe(Effect.scoped),
-      timeout,
+      timeout
     )
   })
 }
@@ -283,7 +318,7 @@ describe("claude", () => {
   it.live(
     "with hooks off, disable.subagents still takes the tools away",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function*() {
         const w = yield* claude(true)
         const marker = join(w.cwd, "ran")
         w.callShell(`touch ${marker}`)
@@ -294,6 +329,6 @@ describe("claude", () => {
         expect(tools).not.toContain("Agent")
         expect(tools).not.toContain("Task")
       }).pipe(Effect.scoped),
-    timeout,
+    timeout
   )
 })

@@ -10,8 +10,8 @@ import { Duration, Effect, Schema, type Scope, type Stream } from "effect"
 import { SecureRandom } from "effect/crypto"
 import type { RunOptions } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
-import { SessionClosed } from "../AgentSession.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
+import { SessionClosed } from "../AgentSession.ts"
 import { MessageId } from "../Message.ts"
 import * as Watchdog from "../Watchdog.ts"
 import * as EventHub from "./eventHub.ts"
@@ -22,10 +22,8 @@ import * as TurnTracker from "./turnTracker.ts"
  *
  * @internal
  */
-export const agentError =
-  (provider: string) =>
-  (message: string, cause?: unknown): AgentError =>
-    AgentError.make({ message, provider, ...(cause !== undefined && { cause }) })
+export const agentError = (provider: string) => (message: string, cause?: unknown): AgentError =>
+  AgentError.make({ message, provider, ...(cause !== undefined && { cause }) })
 
 /**
  * Why `open` refuses these options whatever the provider, or null.
@@ -33,7 +31,9 @@ export const agentError =
  * @internal
  */
 export const optionsProblem = (run: { readonly resume?: unknown; readonly fork?: boolean }): string | null =>
-  run.fork === true && run.resume === undefined ? "fork: there is no session to fork; set resume to the session to copy" : null
+  run.fork === true && run.resume === undefined
+    ? "fork: there is no session to fork; set resume to the session to copy"
+    : null
 
 /**
  * The `cause` of the `AgentError` from an `open` that failed, before starting
@@ -42,7 +42,7 @@ export const optionsProblem = (run: { readonly resume?: unknown; readonly fork?:
  * @internal
  */
 export class HooksNotRun extends Schema.TaggedError<HooksNotRun, { readonly brand: unique symbol }>()("HooksNotRun", {
-  message: Schema.String,
+  message: Schema.String
 }) {}
 
 /** @internal */
@@ -53,10 +53,8 @@ export const isHooksNotRun = Schema.is(HooksNotRun)
  *
  * @internal
  */
-export const sessionClosed =
-  (provider: string) =>
-  (message: string): SessionClosed =>
-    SessionClosed.make({ message, provider })
+export const sessionClosed = (provider: string) => (message: string): SessionClosed =>
+  SessionClosed.make({ message, provider })
 
 /**
  * A fresh client-side `MessageId`.
@@ -78,13 +76,12 @@ export const requestTimeout = Duration.seconds(60)
  * @internal
  */
 export const timed =
-  (provider: string) =>
-  <A, E, R>(what: string, self: Effect.Effect<A, E, R>): Effect.Effect<A, E | AgentError, R> =>
+  (provider: string) => <A, E, R>(what: string, self: Effect.Effect<A, E, R>): Effect.Effect<A, E | AgentError, R> =>
     self.pipe(
       Effect.timeoutOrElse({
         duration: requestTimeout,
-        orElse: () => Effect.fail(agentError(provider)(`${what}: no answer within ${Duration.format(requestTimeout)}`)),
-      }),
+        orElse: () => Effect.fail(agentError(provider)(`${what}: no answer within ${Duration.format(requestTimeout)}`))
+      })
     )
 
 /**
@@ -108,11 +105,13 @@ export interface SessionRuntime {
   readonly ended: () => { readonly error: AgentError | null } | null
   readonly subscribe: Effect.Effect<Stream.Stream<AgentEvent, AgentError>, never, Scope.Scope>
   /** Stop stalled turns (`Watchdog.supervise`), when `RunOptions.watchdog` asks for it. */
-  readonly supervise: (supervisor: Omit<Watchdog.Supervisor, "grace" | "turnEnded">) => Effect.Effect<void, never, Scope.Scope>
+  readonly supervise: (
+    supervisor: Omit<Watchdog.Supervisor, "grace" | "turnEnded">
+  ) => Effect.Effect<void, never, Scope.Scope>
 }
 
 /** @internal */
-export const make = Effect.fnUntraced(function* (options: {
+export const make = Effect.fnUntraced(function*(options: {
   readonly provider: string
   readonly watchdog: RunOptions["watchdog"]
   /** The provider layer's default for `watchdog.grace`. */
@@ -126,7 +125,7 @@ export const make = Effect.fnUntraced(function* (options: {
     Effect.suspend(() => {
       const published = hub.publish(event).pipe(
         // Published first, so a subscriber has the event before a waiter on it resumes.
-        Effect.andThen(Effect.sync(() => turns.observe(event))),
+        Effect.andThen(Effect.sync(() => turns.observe(event)))
       )
       return watchdog === null ? published : Effect.andThen(watchdog.observe(event), published)
     })
@@ -141,10 +140,10 @@ export const make = Effect.fnUntraced(function* (options: {
     watchdog === null
       ? Effect.void
       : Watchdog.supervise(watchdog, {
-          ...supervisor,
-          grace: options.watchdog?.grace ?? options.stallGrace ?? defaultStallGrace,
-          turnEnded: turns.outcome,
-        })
+        ...supervisor,
+        grace: options.watchdog?.grace ?? options.stallGrace ?? defaultStallGrace,
+        turnEnded: turns.outcome
+      })
 
   const runtime: SessionRuntime = {
     turns,
@@ -153,7 +152,7 @@ export const make = Effect.fnUntraced(function* (options: {
     end,
     ended: hub.ended,
     subscribe: hub.subscribe,
-    supervise,
+    supervise
   }
   return runtime
 })

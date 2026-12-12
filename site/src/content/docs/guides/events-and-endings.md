@@ -14,9 +14,9 @@ Subscribe before you send, so the stream has every event of the turn. `summary` 
 one-line description of a tool call, such as the shell command.
 
 ```ts
-const events = yield* session.subscribe
+const events = yield * session.subscribe
 
-yield* events.pipe(
+yield * events.pipe(
   Stream.runForEach((event) => {
     switch (event._tag) {
       case "Text":
@@ -32,7 +32,7 @@ yield* events.pipe(
   Effect.forkScoped
 )
 
-yield* session.send("Run the tests")
+yield * session.send("Run the tests")
 ```
 
 `session.events` is the same stream, but it subscribes when it starts running. Every
@@ -45,10 +45,10 @@ open the session with `stream`, and it also sends the pieces: `TextDelta` for th
 answer, `ThinkingDelta` for the model's reasoning.
 
 ```ts
-const session = yield* agent.open({ cwd, stream: { text: true, thinking: true } })
-const events = yield* session.subscribe
+const session = yield * agent.open({ cwd, stream: { text: true, thinking: true } })
+const events = yield * session.subscribe
 
-yield* events.pipe(
+yield * events.pipe(
   Stream.runForEach((event) => {
     switch (event._tag) {
       case "TextDelta":
@@ -89,7 +89,7 @@ provider's original frame in `raw`.
 ```ts
 const encode = Schema.encodeEffect(Schema.fromJsonString(AgentEvent))
 
-yield* events.pipe(
+yield * events.pipe(
   Stream.mapEffect((event) => encode(event)),
   Stream.runForEach((line) => appendLine("transcript.jsonl", line)),
   Effect.forkScoped
@@ -101,7 +101,7 @@ yield* events.pipe(
 `UsageLimited` says which window ran out and when it resets.
 
 ```ts
-yield* session.turn(task.prompt).pipe(
+yield * session.turn(task.prompt).pipe(
   Effect.catchTag("UsageLimited", (e) =>
     queue.retry(task, {
       after: e.resetsAt
@@ -117,7 +117,7 @@ With a [watchdog](../process-control/#catch-a-stuck-turn), a turn that goes quie
 too long fails with `Stalled`. The session is still open.
 
 ```ts
-yield* session.turn(prompt).pipe(
+yield * session.turn(prompt).pipe(
   Effect.catchTag("Stalled", () => session.turn("You seem stuck. Where are you?"))
 )
 ```
@@ -125,8 +125,11 @@ yield* session.turn(prompt).pipe(
 ## Stop at a budget
 
 ```ts
-yield* session.turn(prompt).pipe(
-  Effect.catchTag("SpendCapReached", (e) => Effect.log(`Stopped at $${e.spentUsd} of $${e.capUsd}`))
+yield * session.turn(prompt).pipe(
+  Effect.catchTag(
+    "SpendCapReached",
+    (e) => Effect.log(`Stopped at $${e.spentUsd} of $${e.capUsd}`)
+  )
 )
 ```
 
@@ -147,18 +150,18 @@ const outcomes = events.pipe(
 
 ## Every ending
 
-| Error | Fields | |
-|---|---|---|
-| `AgentFailed` | `kind` | API error, failed tool loop, max turns |
-| `UsageLimited` | `window`, `resetsAt`, `overageAvailable` | A subscription limit |
-| `Throttled` | `retriesLeft` | The provider stopped retrying |
-| `AuthFailed` | | |
-| `SpendCapReached` | `capUsd`, `spentUsd`, `estimated` | |
-| `ContextExhausted` | | |
-| `ProcessKilled` | `signal`, `exitCode` | The process died mid-turn |
-| `Stalled` | `idleMs`, `inTool` | The watchdog stopped it |
-| `Interrupted` | | `session.interrupt` |
-| `StructuredOutputFailed` | | The session has an `outputSchema`, and the turn ended without an answer in it |
+| Error                    | Fields                                   |                                                                               |
+| ------------------------ | ---------------------------------------- | ----------------------------------------------------------------------------- |
+| `AgentFailed`            | `kind`                                   | API error, failed tool loop, max turns                                        |
+| `UsageLimited`           | `window`, `resetsAt`, `overageAvailable` | A subscription limit                                                          |
+| `Throttled`              | `retriesLeft`                            | The provider stopped retrying                                                 |
+| `AuthFailed`             |                                          |                                                                               |
+| `SpendCapReached`        | `capUsd`, `spentUsd`, `estimated`        |                                                                               |
+| `ContextExhausted`       |                                          |                                                                               |
+| `ProcessKilled`          | `signal`, `exitCode`                     | The process died mid-turn                                                     |
+| `Stalled`                | `idleMs`, `inTool`                       | The watchdog stopped it                                                       |
+| `Interrupted`            |                                          | `session.interrupt`                                                           |
+| `StructuredOutputFailed` |                                          | The session has an `outputSchema`, and the turn ended without an answer in it |
 
 Outside of turns, `open` and `history` fail with `SessionNotFound` for an unknown
 session. Infrastructure failures, such as a process that won't start, are `AgentError`.

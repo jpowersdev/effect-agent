@@ -46,14 +46,14 @@ export const McpServer = Schema.Union([
     type: Schema.Literal("http"),
     url: Schema.String,
     /** Sent with every request, as `{ Authorization: "Bearer ..." }`. */
-    headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+    headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
   }),
   Schema.Struct({
     type: Schema.Literal("stdio"),
     command: Schema.String,
     args: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-    env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  }),
+    env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
+  })
 ])
 /**
  * @since 0.8.0
@@ -88,8 +88,8 @@ export const RunSettings = Schema.Struct({
       /** Subagent tools (Claude `Agent`/`Task`, Codex multi-agent). */
       subagents: Schema.optionalKey(Schema.Boolean),
       /** Provider-native tool names. Removed where the provider can; on Codex, some are refused when called instead. */
-      tools: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-    }),
+      tools: Schema.String.pipe(Schema.Array, Schema.optionalKey)
+    })
   ),
   /**
    * MCP servers and connectors from the machine's own setup. Without this, a
@@ -118,8 +118,8 @@ export const RunSettings = Schema.Struct({
       /** `server/tool` globs a call must match, as `claude_ai_Slack/slack_{read,search}_*`. `[]` loads the servers, but nothing can be called. */
       allow: Schema.Array(Schema.String),
       /** Refused even when allowed, as `*\/*{send,reply,delete,trash}*`. */
-      deny: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-    }),
+      deny: Schema.String.pipe(Schema.Array, Schema.optionalKey)
+    })
   ),
   /**
    * MCP servers for this session alone, by name, as a task's own server with
@@ -176,8 +176,8 @@ export const RunSettings = Schema.Struct({
   stream: Schema.optionalKey(
     Schema.Struct({
       text: Schema.optionalKey(Schema.Boolean),
-      thinking: Schema.optionalKey(Schema.Boolean),
-    }),
+      thinking: Schema.optionalKey(Schema.Boolean)
+    })
   ),
   /**
    * End a running turn `Stalled` after this long with no events. `Heartbeat`
@@ -191,9 +191,9 @@ export const RunSettings = Schema.Struct({
     Schema.Struct({
       idle: DurationInput,
       toolIdle: Schema.optionalKey(DurationInput),
-      grace: Schema.optionalKey(DurationInput),
-    }),
-  ),
+      grace: Schema.optionalKey(DurationInput)
+    })
+  )
 })
 /**
  * @since 0.2.0
@@ -256,7 +256,7 @@ export interface ToolRefusal {
  */
 export const refuseTool = (reason: string): ToolRefusal => ({
   _tag: "ToolRefusal",
-  reason: Str.trim(reason) === "" ? "This tool call was refused." : reason,
+  reason: Str.trim(reason) === "" ? "This tool call was refused." : reason
 })
 
 /**
@@ -294,7 +294,7 @@ export type BeforeToolResult = Option.Option<string> | ToolRefusal
 export interface Hooks {
   readonly beforeTool?: (call: ToolHookInput) => Effect.Effect<BeforeToolResult>
   readonly afterTool?: (
-    call: ToolHookInput & { readonly output: string; readonly isError: boolean },
+    call: ToolHookInput & { readonly output: string; readonly isError: boolean }
   ) => Effect.Effect<Option.Option<string>>
   /** The agent is about to end its turn. Returning text keeps the turn going with that text as context. */
   readonly beforeStop?: () => Effect.Effect<Option.Option<string>>
@@ -331,8 +331,8 @@ export const Capabilities = Schema.Struct({
     askUser: Schema.Boolean,
     subagents: Schema.Boolean,
     /** `any`: every native tool name; `some`: only names the provider can turn off (others fail `open`). See `disable.tools`. */
-    tools: Schema.Literals(["any", "some"]),
-  }),
+    tools: Schema.Literals(["any", "some"])
+  })
 })
 /**
  * @since 0.1.0
@@ -354,7 +354,7 @@ export const AccountStatus = Schema.Struct({
   windows: Schema.Array(LimitWindowStatus),
   /** Subscription or plan name, e.g. `pro` or `max`. */
   plan: Schema.NullOr(Schema.String),
-  checkedAt: Schema.DateTimeUtcFromMillis,
+  checkedAt: Schema.DateTimeUtcFromMillis
 })
 /**
  * @since 0.1.0
@@ -391,7 +391,7 @@ export type AccountStatus = typeof AccountStatus.Type
 export const appliesTo = (window: LimitWindowStatus, model: string): boolean =>
   Option.match(window.model, {
     onNone: () => true,
-    onSome: (family) => pipe(model, Str.toLowerCase, Str.includes(Str.toLowerCase(family))),
+    onSome: (family) => pipe(model, Str.toLowerCase, Str.includes(Str.toLowerCase(family)))
   })
 
 /**
@@ -465,7 +465,7 @@ export class Agent extends Context.Service<
      */
     readonly history: (
       sessionId: SessionId,
-      options: { readonly cwd: string },
+      options: { readonly cwd: string }
     ) => Effect.Effect<ReadonlyArray<AgentEvent>, SessionNotFound | AgentError>
   }
 >()("@jpowersdev/effect-agent/Agent") {}
