@@ -18,8 +18,6 @@
   <a href="https://jpowersdev.github.io/effect-agent/api/core/">API reference</a>
 </p>
 
-> Status: early development (Effect 4). The API may still evolve across minor `0.x` releases.
-
 ```sh
 pnpm add @jpowersdev/effect-agent effect
 pnpm add @effect/platform-node   # or @effect/platform-bun; see Platform
