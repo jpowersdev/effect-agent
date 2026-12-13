@@ -7,11 +7,24 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk"
 import { NodeServices } from "@effect/platform-node"
 import { describe, expect, it } from "@effect/vitest"
-import { ConfigProvider, DateTime, Effect, Layer, Option, Schema } from "effect"
+import {
+  Cause,
+  ConfigProvider,
+  DateTime,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Queue,
+  Schema,
+  Stream
+} from "effect"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { ClaudeAgent, ClaudeReplay, ClaudeSdk } from "../src/claude/index.ts"
-import { AccountStatus, Agent, AgentEvent, refuseTool, SessionId, TurnId } from "../src/index.ts"
+import { AccountStatus, Agent, AgentEvent, Launcher, refuseTool, SessionId, TurnId } from "../src/index.ts"
 import { standIn } from "./support/fixture.ts"
 import { tmpRoot } from "./support/node.ts"
 
@@ -1450,10 +1463,144 @@ describe("ClaudeSdk config dir isolation", () => {
           Effect.flip
         )
         expect(cpHistoryErr._tag).toBe("SessionNotFound")
+        // Empty CLAUDE_CONFIG_DIR falls back to ~/.claude rather than a relative path.
+        const emptyEnvPath = yield* ClaudeSdk.transcriptPath(projectCwd, sid).pipe(
+          Effect.provide(
+            Layer.merge(
+              NodeServices.layer,
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: { CLAUDE_CONFIG_DIR: "" } }))
+            )
+          )
+        )
+        const defaultPath = yield* ClaudeSdk.transcriptPath(projectCwd, sid, null).pipe(
+          Effect.provide(NodeServices.layer)
+        )
+        expect(emptyEnvPath).toBe(defaultPath)
       } finally {
         if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR
         else process.env.CLAUDE_CONFIG_DIR = prev
         rmSync(root, { recursive: true, force: true })
       }
+    }))
+
+  it.live("honors a layer-provided Launcher and releases it immediately when open fails", () =>
+    Effect.gen(function*() {
+      let prepared = 0
+      let released = 0
+      const launcherLayer = Launcher.layer(() =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            prepared++
+            return (cmd: Launcher.Command) => cmd
+          }),
+          () =>
+            Effect.sync(() => {
+              released++
+            })
+        )
+      )
+      const failingSdk = Layer.succeed(
+        ClaudeSdk.ClaudeSdk,
+        ClaudeSdk.ClaudeSdk.of({
+          open: () =>
+            Effect.fail(
+              ClaudeSdk.ClaudeSdkError.make({
+                operation: "open",
+                message: "boom",
+                errorClass: null,
+                signal: null,
+                exitCode: null
+              })
+            ),
+          sessionExists: () => Effect.succeed(false),
+          version: Effect.succeed(null),
+          status: () =>
+            Effect.fail(
+              ClaudeSdk.ClaudeSdkError.make({
+                operation: "status",
+                message: "boom",
+                errorClass: null,
+                signal: null,
+                exitCode: null
+              })
+            ),
+          history: () => Effect.succeed(null)
+        })
+      )
+      const agentLayer = ClaudeAgent.layer().pipe(
+        Layer.provide(launcherLayer),
+        Layer.provide(failingSdk),
+        Layer.provide(NodeServices.layer)
+      )
+      // Open fails inside a still-open outer scope: the Launcher resource must be released immediately.
+      yield* Effect.scoped(
+        Effect.gen(function*() {
+          const err = yield* Effect.flatMap(Agent, (a) => a.open({ cwd: "/tmp" })).pipe(Effect.flip)
+          expect(err._tag).toBe("AgentError")
+          expect(prepared).toBe(1)
+          expect(released).toBe(1)
+        })
+      ).pipe(Effect.provide(agentLayer))
+    }))
+
+  it.effect("interrupt waits for the running turn to settle before returning", () =>
+    Effect.gen(function*() {
+      const frames = yield* Queue.unbounded<ClaudeSdk.Frame, Cause.Done>()
+      const interruptAck = yield* Deferred.make<void>()
+      let sentUuid = ""
+      const mockSdk = Layer.succeed(
+        ClaudeSdk.ClaudeSdk,
+        ClaudeSdk.ClaudeSdk.of({
+          open: () =>
+            Effect.succeed({
+              pid: Option.none(),
+              frames: Stream.fromQueue(frames),
+              send: (msg) =>
+                Effect.sync(() => {
+                  sentUuid = msg.uuid ?? ""
+                  Queue.offerUnsafe(
+                    frames,
+                    frameOf({
+                      type: "system",
+                      subtype: "command_lifecycle",
+                      command_id: sentUuid,
+                      state: "started"
+                    })
+                  )
+                }),
+              interrupt: Deferred.succeed(interruptAck, undefined).pipe(Effect.asVoid),
+              endInput: Effect.sync(() => void Queue.endUnsafe(frames)),
+              close: Effect.sync(() => void Queue.endUnsafe(frames)),
+              kill: Effect.sync(() => void Queue.endUnsafe(frames))
+            }),
+          sessionExists: () => Effect.succeed(false),
+          version: Effect.succeed("2.1.301"),
+          status: () => Effect.die("unused"),
+          history: () => Effect.succeed(null)
+        })
+      )
+      const layer = ClaudeAgent.layer().pipe(Layer.provide(mockSdk), Layer.provide(NodeServices.layer))
+      yield* Effect.scoped(
+        Effect.gen(function*() {
+          const session = yield* (yield* Agent).open({ cwd: "/tmp" })
+          const turning = yield* session.turn("work").pipe(Effect.exit, Effect.forkScoped)
+          yield* Effect.yieldNow
+          const interrupting = yield* session.interrupt.pipe(Effect.forkScoped)
+          yield* Deferred.await(interruptAck)
+          // Interrupt must still be waiting until the turn's result arrives.
+          expect(interrupting.pollUnsafe()).toBeUndefined()
+          yield* Queue.offer(
+            frames,
+            result({
+              subtype: "error_during_execution",
+              is_error: true,
+              errors: ["Request was aborted."]
+            })
+          )
+          yield* Fiber.join(interrupting)
+          const turnExit = yield* Fiber.join(turning)
+          expect(Exit.isFailure(turnExit)).toBe(true)
+        })
+      ).pipe(Effect.provide(layer))
     }))
 })
