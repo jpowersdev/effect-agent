@@ -564,13 +564,20 @@ const withStderr = (error: ClaudeSdkError, stderr: string): ClaudeSdkError =>
     })
 
 /** After the SDK's own close: wait for the process, then clear out its process group. */
-const reap = (spawner: ReturnType<typeof makeSpawner>, wait: Duration.Input, grace: Duration.Input) =>
+const reap = (
+  spawner: ReturnType<typeof makeSpawner>,
+  wait: Duration.Input,
+  grace: Duration.Input,
+  groups?: () => ReadonlyMap<number, ReadonlySet<number>>
+) =>
   spawner.exited.pipe(
     Effect.timeoutOption(wait),
     Effect.andThen(
       Effect.suspend(() => {
         const pid = spawner.pid()
-        return pid === undefined ? Effect.void : ProcessTree.kill(spawner.marker, { pid, grace })
+        return pid === undefined
+          ? Effect.void
+          : ProcessTree.kill(spawner.marker, { pid, grace, ...(groups !== undefined && { groups: groups() }) })
       })
     )
   )
@@ -619,6 +626,7 @@ const openQuery = Effect.fnUntraced(function*(
   const record = (line: RecordLine) => recorder?.record(line)
   const recording = recorder !== null
   const spawner = makeSpawner(launch)
+  const tracker = yield* ProcessTree.track(() => spawner.pid())
   /** `in` frames so far: where a hook call happened, for `hook` lines. */
   let frames = 0
   const input = yield* Queue.unbounded<SDKUserMessage, Cause.Done>()
@@ -651,7 +659,9 @@ const openQuery = Effect.fnUntraced(function*(
         Queue.failCauseUnsafe(output, exit.cause)
       }
       // Either way the frames stop here: whatever still carries the marker is an orphan.
-      return withFs(ProcessTree.kill(spawner.marker, { pid: spawner.pid(), grace: Duration.seconds(2) }))
+      return withFs(
+        ProcessTree.kill(spawner.marker, { pid: spawner.pid(), grace: Duration.seconds(2), groups: tracker.groups() })
+      )
     })
 
   // Spawn the CLI and start its pump in one uninterruptible step, so an
@@ -677,6 +687,12 @@ const openQuery = Effect.fnUntraced(function*(
         Stream.runForEach((frame) =>
           Effect.sync(() => {
             frames++
+            if (
+              frame.type === "assistant" || frame.type === "user" || frame.type === "tool_progress" ||
+              frame.type === "tool_use_summary"
+            ) {
+              tracker.nudge()
+            }
             record({ dir: "in", frame })
             Queue.offerUnsafe(output, frame)
           })
@@ -690,13 +706,16 @@ const openQuery = Effect.fnUntraced(function*(
     // period), give the pump time to observe the exit, then kill whatever is
     // left in the process group (commands the agent started in the background).
     ({ query: opened, pump }) =>
-      Effect.sync(() => {
-        Queue.endUnsafe(input)
-        opened.close()
-      }).pipe(
+      tracker.sample.pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            Queue.endUnsafe(input)
+            opened.close()
+          })
+        ),
         Effect.andThen(Fiber.await(pump).pipe(Effect.timeoutOption(Duration.seconds(10)))),
         Effect.andThen(Fiber.interrupt(pump)),
-        Effect.andThen(withFs(reap(spawner, Duration.seconds(5), Duration.seconds(3)))),
+        Effect.andThen(withFs(reap(spawner, Duration.seconds(5), Duration.seconds(3), tracker.groups))),
         Effect.andThen(recorder?.flush ?? Effect.void)
       )
   )
@@ -739,7 +758,13 @@ const openQuery = Effect.fnUntraced(function*(
     pid: Option.fromNullishOr(spawner.pid()),
     kill: Effect.suspend(() => {
       const pid = spawner.pid()
-      return pid === undefined ? Effect.void : withFs(ProcessTree.killNow(spawner.marker, pid))
+      return pid === undefined
+        ? Effect.void
+        : tracker.sample.pipe(
+          Effect.andThen(
+            Effect.suspend(() => withFs(ProcessTree.killNow(spawner.marker, pid, { groups: tracker.groups() })))
+          )
+        )
     })
   }
   return result
