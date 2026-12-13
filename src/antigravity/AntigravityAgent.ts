@@ -48,6 +48,7 @@ import type { AgentEvent } from "../AgentEvent.ts"
 import { type AgentSession, type SessionClosed, SessionId, SessionNotFound } from "../AgentSession.ts"
 import * as Env from "../internal/env.ts"
 import * as Mcp from "../internal/mcp.ts"
+import { homedir, tmpdir } from "../internal/node.ts"
 import * as Session from "../internal/session.ts"
 import { MessageId, type SteerOutcome } from "../Message.ts"
 import * as Pricing from "../Pricing.ts"
@@ -295,15 +296,25 @@ export const sessionEnv = (
 
 /**
  * Effective `HOME` after applying `overrides` over `host`, preserving explicit
- * removal (`{ HOME: undefined }` yields `undefined` rather than falling back to
- * the host user's home directory).
+ * removal (`{ HOME: undefined }` or `{ HOME: "" }` yields `undefined`), and
+ * falling back to `os.homedir()` when the host environment leaves `HOME` unset
+ * or empty.
  *
  * @internal
  */
 export const resolveHome = (
   host: Readonly<Record<string, string | undefined>>,
   overrides: Readonly<Record<string, string | undefined>>
-): string | undefined => ("HOME" in overrides ? overrides["HOME"] : host["HOME"])
+): string | undefined => {
+  if ("HOME" in overrides) {
+    const value = overrides["HOME"]
+    return value !== undefined && value !== "" ? value : undefined
+  }
+  const hostHome = host["HOME"]
+  if (hostHome !== undefined && hostHome !== "") return hostHome
+  const fallback = homedir()
+  return fallback !== "" ? fallback : undefined
+}
 
 /**
  * Whether an ACP RPC error means the requested session does not exist.
@@ -1642,7 +1653,7 @@ const openSession = Effect.fn("AntigravityAgent.open")(function*(
     () => (life._tag === "Ended" && life.error !== null ? Exit.fail(life.error) : Exit.void)
   ).pipe(
     Effect.tap(() => Deferred.await(scopeClosed)),
-    Effect.tapError(() => Deferred.await(scopeClosed)),
+    Effect.tapError(() => (life._tag === "Ended" ? Deferred.await(scopeClosed) : Effect.void)),
     Effect.withSpan("AntigravityAgent.end")
   )
 
@@ -1664,8 +1675,6 @@ const openSession = Effect.fn("AntigravityAgent.open")(function*(
 // ---------------------------------------------------------------------------
 // status and history: short-lived `agy acp` processes
 // ---------------------------------------------------------------------------
-
-const neutralCwd = () => Env.host()["TMPDIR"] ?? "/tmp"
 
 const tierFromInit = (init: P.InitializeResponse): string | null => {
   const meta = init["_meta"]
@@ -1691,7 +1700,7 @@ export const readStatus = (
     Effect.gen(function*() {
       const mergedEnv = sessionEnv(Env.host(), layerEnv, env)
       const conn = yield* server.connect({
-        cwd: neutralCwd(),
+        cwd: tmpdir(),
         env: mergedEnv,
         ...(disableTelemetry === true ? { args: ["--disable-telemetry"] } : {})
       })
@@ -1832,7 +1841,7 @@ export const make = (options: AntigravityAgentOptions = {}) =>
               Effect.provideService(FileSystem.FileSystem, fs),
               Effect.provideService(Path.Path, paths),
               Scope.provide(scope),
-              Effect.onError(() => Scope.close(scope, Exit.void))
+              Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause)))
             )
           )
         ),

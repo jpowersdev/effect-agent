@@ -10,6 +10,7 @@ import type { AccountStatus, RunSettings } from "../Agent.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import * as Json from "../internal/json.ts"
 import * as Mcp from "../internal/mcp.ts"
+import { oneLine } from "../internal/text.ts"
 import { MessageId } from "../Message.ts"
 import {
   AgentFailed,
@@ -246,10 +247,12 @@ export const toolCallOf = (u: P.ToolCallUpdateBase, knownServers?: ReadonlySet<s
       typeof u.locations[0].path === "string"
     ? u.locations[0].path
     : null
-  const summary = (typeof u.title === "string" && Str.trim(u.title) !== "" ? Str.trim(u.title) : null) ??
+  const rawSummary = (typeof u.title === "string" && Str.trim(u.title) !== "" ? Str.trim(u.title) : null) ??
     summaryFromInput(u.rawInput) ??
     firstLocation ??
     name
+  const cleaned = oneLine(rawSummary)
+  const summary = cleaned !== "" ? cleaned : oneLine(name)
   return { name, summary, input: rawInput }
 }
 
