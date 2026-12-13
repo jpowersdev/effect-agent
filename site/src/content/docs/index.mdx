@@ -2,6 +2,7 @@
 title: effect-agent
 description: Effect-native control of Claude Code, Codex, and Antigravity.
 template: splash
+editUrl: false
 hero:
   tagline: Effect-native control of Claude Code, Codex, and Antigravity
   image:
@@ -14,8 +15,6 @@ hero:
       link: api/core/
       variant: minimal
 ---
-
-import { Card, CardGrid, LinkButton } from "@astrojs/starlight/components"
 
 ```ts
 const program = Effect.gen(function*() {
@@ -45,53 +44,3 @@ const program = Effect.gen(function*() {
   })
 )
 ```
-
-<CardGrid>
-  <Card title="Claude Code, Codex, and Antigravity" icon="puzzle">
-    All three sit behind one `Agent` service. Switching providers is a layer change.
-
-    ```ts
-    const AgentLive = ClaudeAgent.layer().pipe(
-      Layer.provide(ClaudeSdk.layer()),
-      Layer.provide(NodeServices.layer)
-    )
-    // or CodexAgent.layer() + CodexAppServer.layer()
-    // or AntigravityAgent.layer() + AntigravityAcp.layer()
-    ```
-
-    <LinkButton href="guides/providers/" variant="minimal" icon="right-arrow">Learn more</LinkButton>
-  </Card>
-  <Card title="Steering" icon="right-caret">
-    `steer` sends into the running turn. `interrupt` stops the turn and keeps the session.
-
-    ```ts
-    yield* session.send("Add a --json flag")
-    yield* session.steer("Call it --format")
-    yield* session.interrupt
-    ```
-
-    <LinkButton href="guides/sessions/#add-to-a-turn-while-it-runs" variant="minimal" icon="right-arrow">Learn more</LinkButton>
-  </Card>
-  <Card title="Typed endings" icon="warning">
-    A failed turn is a tagged error you can match on, and a value you can store.
-
-    ```ts
-    session.turn(prompt).pipe(
-      Effect.catchTag("Stalled", () => session.turn("Still there?"))
-    )
-    ```
-
-    <LinkButton href="guides/events-and-endings/" variant="minimal" icon="right-arrow">Learn more</LinkButton>
-  </Card>
-  <Card title="Reattach" icon="random">
-    Sessions can run in their own process. After a restart, attach by id and catch up.
-
-    ```ts
-    // After a restart
-    const session = yield* hosts.attach(id)
-    yield* session.awaitMessage(messageId)
-    ```
-
-    <LinkButton href="guides/reattach/#pick-it-up-again" variant="minimal" icon="right-arrow">Learn more</LinkButton>
-  </Card>
-</CardGrid>

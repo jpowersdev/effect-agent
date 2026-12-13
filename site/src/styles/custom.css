@@ -2,3 +2,26 @@
 :root {
   --sl-content-width: 52rem;
 }
+
+/* Balanced splash homepage spacing across laptop and desktop monitors */
+[data-has-hero] .content-panel {
+  padding-block: clamp(1rem, 3vh, 2.5rem) clamp(2rem, 5vh, 4rem);
+}
+
+[data-has-hero] .content-panel + .content-panel {
+  border-top: none;
+  padding-top: 0;
+}
+
+[data-has-hero] .hero {
+  padding-block: clamp(1.25rem, 3.5vh, 2.75rem) clamp(1.75rem, 4vh, 3rem);
+  gap: 2.5rem;
+}
+
+[data-has-hero] .hero > img {
+  width: clamp(9.5rem, 16vw, 13.5rem);
+}
+
+[data-has-hero] footer {
+  display: none;
+}
