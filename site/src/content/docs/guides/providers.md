@@ -83,10 +83,10 @@ The providers don't support the same options. Ask `capabilities` instead of chec
 provider's name.
 
 ```ts
-const capabilities = yield * agent.capabilities
+const capabilities = yield* agent.capabilities
 // { provider: "antigravity", version: "1.5.29", steer: true, cost: "estimated", ... }
 
-const session = yield * agent.open(
+const session = yield* agent.open(
   capabilities.spendCap !== "none" ? { cwd, spendCapUsd: 5 } : { cwd }
 )
 ```

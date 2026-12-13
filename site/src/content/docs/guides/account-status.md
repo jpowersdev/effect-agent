@@ -11,11 +11,11 @@ a session.
 ## Check before starting work
 
 ```ts
-const status = yield * agent.status()
+const status = yield* agent.status()
 
 if (!status.usable) {
   // "unauthenticated", "usage_limited" or "spend_limited"
-  return yield * Effect.log(`Skipping: ${status.reason}`)
+  return yield* Effect.log(`Skipping: ${status.reason}`)
 }
 ```
 
@@ -49,17 +49,17 @@ if (isUsableFor(status, "claude-fable-5-1")) {
 Pass the environment that points the CLI at it.
 
 ```ts
-yield * agent.status({
+yield* agent.status({
   env: {
     CLAUDE_CONFIG_DIR: "/home/me/.claude-work"
   }
 })
-yield * agent.status({
+yield* agent.status({
   env: {
     CODEX_HOME: "/home/me/.codex-work"
   }
 })
-yield * agent.status({
+yield* agent.status({
   env: {
     GEMINI_API_KEY: process.env.WORK_GEMINI_API_KEY
   }

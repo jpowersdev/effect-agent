@@ -3,11 +3,9 @@ title: "Getting started"
 description: "Install effect-agent and run a first turn."
 ---
 
-:::caution
-Early development, on Effect 4.1. The API will change.
-:::
-
 ## Install
+
+Requires Effect 4 (`effect@^4.1.0`, tested on `4.2.1`) and Node 24+ or Bun.
 
 ```sh
 pnpm add @jpowersdev/effect-agent effect

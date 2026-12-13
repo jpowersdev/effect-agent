@@ -18,8 +18,6 @@
   <a href="https://jpowersdev.github.io/effect-agent/api/core/">API reference</a>
 </p>
 
-> Status: early development (Effect 4). The API may still evolve across minor `0.x` releases.
-
 ```sh
 pnpm add @jpowersdev/effect-agent effect
 pnpm add @effect/platform-node   # or @effect/platform-bun; see Platform
@@ -328,21 +326,23 @@ Each host serves one session over effect/rpc on a unix socket in `dir` (default 
 
 When the host exits, the socket and manifest go, but the events file is kept for `retainEvents` (default 24 hours, counted from when the host exited). `SessionHosts.eventLog(sessionId, fromSeq?)` reads it whether or not the host is still running: from a live host it follows live events until the session ends; otherwise it reads the file to its end. Either way it ends as a live subscription would. When the session ends, the host writes a last line recording how (`{"ended":null}`, or the encoded `AgentError`), so `eventLog` completes after a clean end and fails with the session's error otherwise. A file without that line belongs to a host that was SIGKILLed mid-session. It is known to be incomplete (it stops where the host did), and reading it completes at its end. `eventLog` fails with `SessionNotFound` if there's neither a host nor a file. Expired files are pruned by `list`, `attach`, `eventLog` and host startup.
 
+<!-- dprint-ignore -->
 ```ts
 // after the runner restarts, even if the session ended meanwhile
-yield * (yield * DetachedAgent.SessionHosts).eventLog(sessionId, lastPersistedSeq + 1).pipe(Stream.runForEach(persist))
+yield* (yield* DetachedAgent.SessionHosts).eventLog(sessionId, lastPersistedSeq + 1).pipe(Stream.runForEach(persist))
 ```
 
 **Hooks.** `SessionOptions.hooks` work on detached sessions (`capabilities.hooks` says whether the provider has them). The functions stay in your process. Every detached session registers all three hook kinds, whether or not `open` passed any, and the host forwards each call (Schema-encoded input) to an attached client that has that hook, then adds that client's answer. So any client can supply any hook at any time, through `open` or `attach`:
 
+<!-- dprint-ignore -->
 ```ts
-const session = yield *
-  (yield * DetachedAgent.SessionHosts).open({ cwd, hooks: { beforeTool } }, { hookTimeout: "2 seconds" })
+const session = yield* (yield* DetachedAgent.SessionHosts).open(
+  { cwd, hooks: { beforeTool } },
+  { hookTimeout: "2 seconds" }
+)
 // after a restart, answer them again:
-const session = yield * (yield * DetachedAgent.SessionHosts).attach(sessionId, {
-  hooks: {
-    beforeTool
-  }
+const session = yield* (yield* DetachedAgent.SessionHosts).attach(sessionId, {
+  hooks: { beforeTool }
 })
 ```
 
