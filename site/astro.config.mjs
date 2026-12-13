@@ -8,7 +8,7 @@ export default defineConfig({
     starlight({
       title: "effect-agent",
       description:
-        "Effect-native control of Claude Code and Codex: live sessions, steering, typed endings, reattach.",
+        "Effect-native control of Claude Code, Codex, and Antigravity: live sessions, steering, typed endings, reattach.",
       logo: { src: "./src/assets/logo.svg" },
       favicon: "/favicon.svg",
       // What a link to the site shows when it's shared
@@ -16,7 +16,10 @@ export default defineConfig({
         { tag: "meta", attrs: { property: "og:image", content: "https://jpowersdev.github.io/effect-agent/social-preview.png" } },
         { tag: "meta", attrs: { property: "og:image:width", content: "1280" } },
         { tag: "meta", attrs: { property: "og:image:height", content: "640" } },
-        { tag: "meta", attrs: { property: "og:image:alt", content: "effect-agent: Effect-native control of Claude Code and Codex" } },
+        {
+          tag: "meta",
+          attrs: { property: "og:image:alt", content: "effect-agent: Effect-native control of Claude Code, Codex, and Antigravity" },
+        },
         { tag: "meta", attrs: { name: "twitter:image", content: "https://jpowersdev.github.io/effect-agent/social-preview.png" } },
       ],
       customCss: ["./src/styles/custom.css"],
