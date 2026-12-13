@@ -293,7 +293,9 @@ export const transcriptPath = (
     const fs = yield* FileSystem.FileSystem
     const paths = yield* Path.Path
     const fromEnv = configDir === undefined ? yield* configDirFromEnv : undefined
-    const root = (configDir === null ? undefined : configDir) ?? fromEnv ?? paths.join(homedir(), ".claude")
+    const explicit = configDir !== null && configDir !== undefined && configDir !== "" ? configDir : undefined
+    const envDir = fromEnv !== undefined && fromEnv !== "" ? fromEnv : undefined
+    const root = explicit ?? envDir ?? paths.join(homedir(), ".claude")
     const canonicalCwd = yield* fs.realPath(cwd).pipe(Effect.orElseSucceed(() => paths.resolve(cwd)))
     return paths.join(Str.normalize("NFC")(root), "projects", encodeProjectDir(canonicalCwd), `${sessionId}.jsonl`)
   })
@@ -720,7 +722,25 @@ const openQuery = Effect.fnUntraced(function*(
       )
   )
 
-  yield* Effect.tryPromise({ try: () => query.initializationResult(), catch: toSdkError("initialize") })
+  yield* Effect.tryPromise({ try: () => query.initializationResult(), catch: toSdkError("initialize") }).pipe(
+    Effect.timeoutOrElse({
+      duration: Duration.seconds(30),
+      orElse: () => {
+        const stderr = spawner.stderr()
+        return Effect.fail(
+          ClaudeSdkError.make({
+            operation: "initialize",
+            message: `Claude Code did not initialize within 30s${
+              stderr !== "" ? `. stderr: ${Str.slice(-1000)(stderr)}` : ""
+            }`,
+            errorClass: "initialize_timeout",
+            signal: null,
+            exitCode: null
+          })
+        )
+      }
+    })
+  )
 
   const result: ClaudeQuery = {
     frames: Stream.fromQueue(output),
@@ -770,25 +790,47 @@ const openQuery = Effect.fnUntraced(function*(
   return result
 })
 
-/** An input stream that never yields: the CLI starts and initializes, but no turn runs. */
-const idleInput = (): AsyncIterable<SDKUserMessage> => ({
-  [Symbol.asyncIterator]: () => ({ next: () => Effect.runPromise(Effect.never) })
-})
-
 const statusQuery = (options: Options, launch: Launch) =>
   Effect.scoped(
     Effect.gen(function*() {
       const spawner = makeSpawner(launch)
+      // An input stream that never yields, ended cleanly when the scope closes (no leaked fiber).
+      const input = yield* Queue.unbounded<SDKUserMessage, Cause.Done>()
       // Nothing to save, so don't wait out the SDK's grace: close, then clear the group.
       const query = yield* Effect.acquireRelease(
         Effect.try({
-          try: () => sdkQuery({ prompt: idleInput(), options: { ...options, spawnClaudeCodeProcess: spawner.spawn } }),
+          try: () =>
+            sdkQuery({
+              prompt: Stream.toAsyncIterable(Stream.fromQueue(input)),
+              options: { ...options, spawnClaudeCodeProcess: spawner.spawn }
+            }),
           catch: toSdkError("status")
         }),
         (q) =>
-          Effect.sync(() => q.close()).pipe(Effect.andThen(reap(spawner, Duration.seconds(1), Duration.seconds(1))))
+          Effect.sync(() => {
+            Queue.endUnsafe(input)
+            q.close()
+          }).pipe(Effect.andThen(reap(spawner, Duration.seconds(1), Duration.seconds(1))))
       )
-      yield* Effect.tryPromise({ try: () => query.initializationResult(), catch: toSdkError("initialize") })
+      yield* Effect.tryPromise({ try: () => query.initializationResult(), catch: toSdkError("initialize") }).pipe(
+        Effect.timeoutOrElse({
+          duration: Duration.seconds(30),
+          orElse: () => {
+            const stderr = spawner.stderr()
+            return Effect.fail(
+              ClaudeSdkError.make({
+                operation: "initialize",
+                message: `Claude Code did not initialize within 30s${
+                  stderr !== "" ? `. stderr: ${Str.slice(-1000)(stderr)}` : ""
+                }`,
+                errorClass: "initialize_timeout",
+                signal: null,
+                exitCode: null
+              })
+            )
+          }
+        })
+      )
       const account = yield* Effect.tryPromise({ try: () => query.accountInfo(), catch: toSdkError("accountInfo") })
       const usage = yield* Effect.tryPromise({
         try: () => query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
@@ -811,14 +853,17 @@ const isHostDefaultTranscript = (
   { sessionId, cwd, transcript }: SessionLookup,
   fs: FileSystem.FileSystem,
   paths: Path.Path
-): Effect.Effect<boolean> =>
+): Effect.Effect<boolean> => {
   // Compare against the actual process environment directory the Claude SDK reads,
   // not Effect's ConfigProvider (which may override CLAUDE_CONFIG_DIR independently).
-  transcriptPath(cwd, sessionId, Env.host()["CLAUDE_CONFIG_DIR"] ?? null).pipe(
-    Effect.provideService(FileSystem.FileSystem, fs),
-    Effect.provideService(Path.Path, paths),
-    Effect.map((hostDefault) => paths.resolve(transcript) === paths.resolve(hostDefault))
-  )
+  const hostConfigDir = Env.host()["CLAUDE_CONFIG_DIR"]
+  return transcriptPath(cwd, sessionId, hostConfigDir !== undefined && hostConfigDir !== "" ? hostConfigDir : null)
+    .pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, paths),
+      Effect.map((hostDefault) => paths.resolve(transcript) === paths.resolve(hostDefault))
+    )
+}
 
 const readHistory = (lookup: SessionLookup, fs: FileSystem.FileSystem, paths: Path.Path) =>
   Effect.gen(function*() {
@@ -873,6 +918,12 @@ export const layer = (options: LayerOptions = {}): Layer.Layer<ClaudeSdk, never,
         )
         : null
       const record = (line: RecordLine) => recorder?.record(line)
+      const version = yield* Effect.cached(
+        bundledVersion.pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, paths)
+        )
+      )
       return ClaudeSdk.of({
         open: (sdkOptions, launch = noLaunch) => openQuery(sdkOptions, launch, recorder, fs),
         sessionExists: (lookup) =>
@@ -883,10 +934,7 @@ export const layer = (options: LayerOptions = {}): Layer.Layer<ClaudeSdk, never,
             if (info !== undefined) return true
             return yield* fs.exists(lookup.transcript).pipe(Effect.orElseSucceed(() => false))
           }),
-        version: bundledVersion.pipe(
-          Effect.provideService(FileSystem.FileSystem, fs),
-          Effect.provideService(Path.Path, paths)
-        ),
+        version,
         status: (sdkOptions, launch = noLaunch) =>
           statusQuery(sdkOptions, launch).pipe(
             Effect.provideService(FileSystem.FileSystem, fs),

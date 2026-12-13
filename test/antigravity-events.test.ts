@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { DateTime, Option } from "effect"
 import { usableFor } from "../src/Agent.ts"
-import { AntigravityRpcError } from "../src/antigravity/AntigravityAcp.ts"
+import { AntigravityRpcError, redactForRecording } from "../src/antigravity/AntigravityAcp.ts"
 import * as Events from "../src/antigravity/AntigravityEvents.ts"
 import type * as P from "../src/antigravity/protocol.ts"
 import { TurnId } from "../src/Turn.ts"
@@ -447,5 +447,40 @@ describe("AntigravityEvents", () => {
     expect(events.map((e) => e._tag)).toEqual(["TurnStarted", "UserMessage", "Text"])
     expect(events[1]).toMatchObject({ _tag: "UserMessage", messageId: "u1", text: "hello" })
     expect(events[2]).toMatchObject({ _tag: "Text", text: "hi" })
+  })
+
+  it("normalizes ToolCall.summary to one clean line", () => {
+    const info = Events.toolCallOf({
+      toolCallId: "c-multi",
+      title: "\u001b[36mRun tests\u001b[0m\nwith extra details",
+      rawInput: { command: "pnpm test" }
+    })
+    expect(info.summary).toBe("Run tests")
+  })
+
+  it("redactForRecording masks ACP mcpServers headers and env values without mutating input", () => {
+    const original: P.Message = {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "session/new",
+      params: {
+        cwd: "/w",
+        mcpServers: [
+          {
+            type: "http",
+            name: "remote",
+            url: "https://example.com",
+            headers: [{ name: "Authorization", value: "Bearer topsecret" }]
+          },
+          { name: "local", command: "node", args: [], env: [{ name: "TOKEN", value: "secret-env" }] }
+        ]
+      }
+    }
+    const redacted = redactForRecording(original)
+    expect(JSON.stringify(redacted)).not.toContain("Bearer topsecret")
+    expect(JSON.stringify(redacted)).not.toContain("secret-env")
+    expect(JSON.stringify(redacted)).toContain("[REDACTED]")
+    expect(JSON.stringify(original)).toContain("Bearer topsecret")
+    expect(JSON.stringify(original)).toContain("secret-env")
   })
 })

@@ -73,6 +73,7 @@ const codex = (spec: ProviderSpec) =>
       })
     return CodexAgent.layer({
       ...(options.config !== undefined && { config: options.config }),
+      ...(options.env !== undefined && { env: options.env }),
       ...(options.stallGrace !== undefined && { stallGrace: toDuration(options.stallGrace) }),
       ...(options.sandbox !== undefined && { sandbox: options.sandbox })
     }).pipe(Layer.provide(server))

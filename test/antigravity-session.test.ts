@@ -128,10 +128,13 @@ describe("AntigravityAgent", () => {
     expect(env["LAYER_VAR"]).toBe("1")
     expect(env["RUN_VAR"]).toBe("2")
 
-    // resolveHome preserves explicit removal (`{ HOME: undefined }`) vs absent override
+    // resolveHome preserves explicit removal (`{ HOME: undefined }` / `{ HOME: "" }`) and falls back to homedir() when host HOME is unset or empty
     expect(AntigravityAgent.resolveHome({ HOME: "/Users/alice" }, {})).toBe("/Users/alice")
     expect(AntigravityAgent.resolveHome({ HOME: "/Users/alice" }, { HOME: "/tmp/custom" })).toBe("/tmp/custom")
     expect(AntigravityAgent.resolveHome({ HOME: "/Users/alice" }, { HOME: undefined })).toBeUndefined()
+    expect(AntigravityAgent.resolveHome({ HOME: "/Users/alice" }, { HOME: "" })).toBeUndefined()
+    expect(AntigravityAgent.resolveHome({}, {})).toBeTruthy()
+    expect(AntigravityAgent.resolveHome({ HOME: "" }, {})).toBeTruthy()
   })
 
   it.live("does not import host HOME config when RunOptions.env explicitly unsets HOME", () =>

@@ -53,7 +53,7 @@ export interface AgentSession {
   readonly turn: (input: Input) => Effect.Effect<TurnSucceeded, TurnFailure | SessionError>
   /** Deliver into the running turn at its next tool boundary; starts a new turn if none is running. */
   readonly steer: (input: Input) => Effect.Effect<SteerOutcome, SessionError>
-  /** Stop the running turn (it ends `Interrupted`); the session stays usable. */
+  /** Stop the running turn and wait for it to settle (it ends `Interrupted`); the session stays usable. */
   readonly interrupt: Effect.Effect<void, SessionError>
   /**
    * No more input: let queued work finish, then end the session. On a

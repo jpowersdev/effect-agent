@@ -10,6 +10,7 @@ import { Array as Arr, DateTime, Option, Order, pipe, Record, String as Str } fr
 import type { AccountStatus, RunSettings } from "../Agent.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import * as Json from "../internal/json.ts"
+import { oneLine } from "../internal/text.ts"
 import { MessageId } from "../Message.ts"
 import {
   AgentFailed,
@@ -300,7 +301,7 @@ export const classifyOutcome = (turn: P.Turn, ctx: OutcomeContext): TurnOutcome 
   if (is("unauthorized")) return AuthFailed.make({ message })
   if (is("contextWindowExceeded")) return ContextExhausted.make({ message })
   if (is("sessionBudgetExceeded")) {
-    return SpendCapReached.make({ message, capUsd: ctx.capUsd ?? 0, spentUsd: null, estimated: false })
+    return SpendCapReached.make({ message, capUsd: ctx.capUsd, spentUsd: null, estimated: false })
   }
   if (kind !== null && providerSpendLimitKinds.has(kind)) {
     return SpendCapReached.make({ message, capUsd: null, spentUsd: null, estimated: false })
@@ -336,28 +337,36 @@ export const toolCallOf = (item: P.ThreadItem): ToolCallInfo | null => {
   if (P.isItem(item, "commandExecution")) {
     const actions = item.commandActions ?? []
     // `command` is wrapped in the login shell (`zsh -lc '...'`); the parsed actions are what the model wrote.
-    const summary = actions.length > 0 ? pipe(actions, Arr.map((a) => a.command), Arr.join(" | ")) : item.command
-    return { name: "shell", summary, input: { command: item.command, cwd: item.cwd } }
+    const rawSummary = actions.length > 0 ? pipe(actions, Arr.map((a) => a.command), Arr.join(" | ")) : item.command
+    return { name: "shell", summary: oneLine(rawSummary), input: { command: item.command, cwd: item.cwd } }
   }
   if (P.isItem(item, "fileChange")) {
     return {
       name: "apply_patch",
-      summary: pipe(item.changes ?? [], Arr.map((c) => c.path), Arr.join(", ")),
+      summary: oneLine(pipe(item.changes ?? [], Arr.map((c) => c.path), Arr.join(", "))),
       input: { changes: item.changes }
     }
   }
   if (P.isItem(item, "mcpToolCall")) {
-    return { name: `mcp__${item.server}__${item.tool}`, summary: `${item.server}.${item.tool}`, input: item.arguments }
+    return {
+      name: `mcp__${item.server}__${item.tool}`,
+      summary: oneLine(`${item.server}.${item.tool}`),
+      input: item.arguments
+    }
   }
   if (P.isItem(item, "dynamicToolCall")) {
     const name = item.namespace != null && item.namespace !== "" ? `${item.namespace}.${item.tool}` : item.tool
-    return { name, summary: name, input: item.arguments }
+    return { name, summary: oneLine(name), input: item.arguments }
   }
   if (P.isItem(item, "webSearch")) {
-    return { name: "web_search", summary: item.query ?? "", input: { query: item.query, action: item.action } }
+    return { name: "web_search", summary: oneLine(item.query ?? ""), input: { query: item.query, action: item.action } }
   }
   if (P.isItem(item, "collabAgentToolCall")) {
-    return { name: `collab.${item.tool}`, summary: item.prompt ?? item.tool, input: { prompt: item.prompt } }
+    return {
+      name: `collab.${item.tool}`,
+      summary: oneLine(item.prompt ?? item.tool),
+      input: { prompt: item.prompt }
+    }
   }
   return null
 }

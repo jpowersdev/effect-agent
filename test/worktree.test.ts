@@ -4,7 +4,7 @@
  */
 import { NodeServices } from "@effect/platform-node"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Option } from "effect"
+import { ConfigProvider, Effect, Layer, Option } from "effect"
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -320,6 +320,44 @@ describe("Worktree", () => {
         expect(pruned).toEqual([])
         const listed = yield* Worktree.list({ repository, root })
         expect(find(listed, locked.path)).toMatchObject({ isLocked: true, isMissing: true })
+      })
+    ))
+
+  it.live("defaultRoot rejects empty HOME and falls back to USERPROFILE", () =>
+    Effect.gen(function*() {
+      const fallback = yield* Worktree.defaultRoot.pipe(
+        Effect.provide(
+          Layer.merge(
+            NodeServices.layer,
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { HOME: "", USERPROFILE: "/win/home" } }))
+          )
+        )
+      )
+      expect(fallback).toBe("/win/home/.effect-agent/worktrees")
+
+      const missing = yield* Worktree.defaultRoot.pipe(
+        Effect.provide(
+          Layer.merge(
+            NodeServices.layer,
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { HOME: "", USERPROFILE: "  " } }))
+          )
+        ),
+        Effect.flip
+      )
+      expect(missing._tag).toBe("WorktreeError")
+    }))
+
+  it.live("list handles an orphan worktree with no commits yet", () =>
+    withRepository(({ dir, repository, root }) =>
+      Effect.gen(function*() {
+        const orphan = join(dir, "orphan-wt")
+        git(repository, "worktree", "add", "--orphan", "-b", "orphan", orphan)
+        const listed = yield* Worktree.list({ repository, root })
+        expect(find(listed, orphan)).toMatchObject({
+          branch: Option.some("orphan"),
+          lastCommitAt: Option.none(),
+          uncommittedChanges: 0
+        })
       })
     ))
 })

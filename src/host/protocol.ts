@@ -202,7 +202,11 @@ export class HostRpcs extends RpcGroup.make(
       deliveryId: Schema.optionalKey(Schema.String)
     }
   }),
-  /** Internal, tests only (`HostSpec.testInvokeHook`): run a hook through the bridge as the agent would. */
+  /**
+   * Internal, tests only (`HostSpec.testInvokeHook`): run a hook through the bridge as the agent would.
+   *
+   * @internal
+   */
   Rpc.make("TestInvokeHook", {
     payload: { requestId: Schema.String, hook: HookName, call: Schema.NullOr(HookCall) },
     success: Schema.Union([

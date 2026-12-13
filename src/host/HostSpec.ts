@@ -81,6 +81,7 @@ const ModelPrice = Schema.Struct({
  */
 export const CodexOptionsSpec = Schema.Struct({
   config: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
+  env: Schema.optionalKey(EnvSpec),
   stallGrace: Schema.optionalKey(DurationSpec),
   sandbox: Schema.optionalKey(CodexSandbox),
   codexPath: Schema.optionalKey(Schema.String),
@@ -201,9 +202,15 @@ export const HostSpec = Schema.Struct({
   /**
    * Internal, tests only: drop every client connection right before replying
    * to the first call of each of these RPCs (after the host has acted on it).
+   *
+   * @internal
    */
   testDropBeforeReply: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-  /** Internal, tests only: serve the `TestInvokeHook` RPC. */
+  /**
+   * Internal, tests only: serve the `TestInvokeHook` RPC.
+   *
+   * @internal
+   */
   testInvokeHook: Schema.optionalKey(Schema.Boolean),
   /** End an idle session no client has been attached to for this long. Default 30 minutes. */
   orphanTimeout: Schema.optionalKey(DurationSpec),
@@ -250,6 +257,21 @@ export const ensureDir = (dir: string): Effect.Effect<void, PlatformError.Platfo
     const info = yield* fs.stat(dir)
     if ((info.mode & 0o077) !== 0) yield* fs.chmod(dir, 0o700)
   })
+
+/**
+ * Why `sessionId` cannot safely name a file in a host directory, or null.
+ *
+ * @internal
+ */
+export const sessionIdProblem = (sessionId: string): string | null => {
+  if (sessionId === "" || sessionId === "." || sessionId === "..") {
+    return "sessionId must be a non-empty file-safe identifier"
+  }
+  if (Str.includes("/")(sessionId) || Str.includes("\\")(sessionId) || Str.includes("\0")(sessionId)) {
+    return "sessionId must not contain path separators or NUL bytes"
+  }
+  return null
+}
 
 /**
  * The session's unix socket in `dir`.

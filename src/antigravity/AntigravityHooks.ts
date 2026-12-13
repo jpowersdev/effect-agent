@@ -344,7 +344,7 @@ export const hookEntry = (
 // Unix socket relay
 // ---------------------------------------------------------------------------
 
-const shortSocketDir = (
+const shortSocketPath = (
   fs: FileSystem.FileSystem,
   paths: Path.Path
 ): Effect.Effect<string, AgentError, Scope.Scope> =>
@@ -397,7 +397,7 @@ export const serveMcpRelay = (
     const paths = yield* Path.Path
     const context = yield* Effect.context()
     const run = Effect.runForkWith(Context.omit(Tracer.ParentSpan)(context))
-    const path = yield* shortSocketDir(fs, paths)
+    const path = yield* shortSocketPath(fs, paths)
     return yield* Effect.acquireRelease(
       Effect.callback<
         { readonly path: string; readonly stop: () => void; readonly running: Set<Fiber.Fiber<void>> },

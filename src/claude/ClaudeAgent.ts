@@ -54,6 +54,7 @@ import {
   DateTime,
   type Duration,
   Effect,
+  Exit,
   Fiber,
   FileSystem,
   Layer,
@@ -62,6 +63,7 @@ import {
   pipe,
   Predicate,
   Record,
+  Scope,
   Stream,
   String as Str,
   Tracer
@@ -85,6 +87,7 @@ import * as Json from "../internal/json.ts"
 import * as Mcp from "../internal/mcp.ts"
 import { tmpdir } from "../internal/node.ts"
 import * as Session from "../internal/session.ts"
+import { oneLine } from "../internal/text.ts"
 import * as Launcher from "../Launcher.ts"
 import { type Input, MessageId } from "../Message.ts"
 import {
@@ -546,11 +549,12 @@ export const location = (
   config: ClaudeAgentOptions = {}
 ): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path> => {
   const env = { ...config.env, ...run.env }
-  // Without an override, `transcriptPath` reads the variable itself; explicit `undefined` clears it (`null`).
+  // Without an override, `transcriptPath` reads the variable itself; explicit `undefined` or `""` clears it (`null`).
+  const override = env.CLAUDE_CONFIG_DIR
   return ClaudeSdk.transcriptPath(
     run.cwd,
     sessionId,
-    "CLAUDE_CONFIG_DIR" in env ? (env.CLAUDE_CONFIG_DIR ?? null) : undefined
+    "CLAUDE_CONFIG_DIR" in env ? (override !== undefined && override !== "" ? override : null) : undefined
   )
 }
 
@@ -568,11 +572,6 @@ export const sessionNotFound = (text: string, sessionId: SessionId): SessionNotF
 // Frame -> events
 // ---------------------------------------------------------------------------
 
-const firstLine = (text: string, max = 200): string => {
-  const line = pipe(text, Str.trim, Str.split("\n"))[0] ?? ""
-  return line.length > max ? `${Str.slice(0, max - 1)(line)}…` : line
-}
-
 /**
  * One line for a tool call: the command, path, pattern or URL it acts on.
  *
@@ -581,7 +580,12 @@ const firstLine = (text: string, max = 200): string => {
 export const toolSummary = (name: string, input: unknown): string => {
   const i = record(input)
   const pick = (...keys: ReadonlyArray<string>) => {
-    for (const k of keys) if (typeof i[k] === "string" && i[k] !== "") return firstLine(i[k])
+    for (const k of keys) {
+      if (typeof i[k] === "string" && i[k] !== "") {
+        const line = oneLine(i[k])
+        if (line !== "") return line
+      }
+    }
     return undefined
   }
   const summary = (() => {
@@ -610,7 +614,7 @@ export const toolSummary = (name: string, input: unknown): string => {
         return undefined
     }
   })()
-  return summary ?? name
+  return summary ?? oneLine(name)
 }
 
 /**
@@ -1357,7 +1361,8 @@ type Ending =
 const openSession = Effect.fn("ClaudeAgent.open")(function*(
   sdk: ClaudeSdk.ClaudeSdk["Service"],
   config: ClaudeAgentOptions,
-  run: RunOptions
+  run: RunOptions,
+  prepareWrap: (context: Launcher.LaunchContext) => Effect.Effect<Launcher.Wrap, AgentError, Scope.Scope>
 ) {
   const forked = run.resume !== undefined && run.fork === true
   // A fork is a new session: the id the CLI is told to give the copy.
@@ -1379,7 +1384,7 @@ const openSession = Effect.fn("ClaudeAgent.open")(function*(
     }
   }
 
-  const wrap = yield* Launcher.prepare({ provider, cwd: run.cwd })
+  const wrap = yield* prepareWrap({ provider, cwd: run.cwd })
   // Hooks run on the SDK's promises, but in this session's context (logger, tracer, services);
   // not as children of this `open` span, which is long over by the time a hook runs.
   const context = yield* Effect.context()
@@ -1533,8 +1538,18 @@ const openSession = Effect.fn("ClaudeAgent.open")(function*(
   })
 
   const interrupt = ensureOpen.pipe(
-    Effect.andThen(Effect.sync(() => (state = markInterrupt(state)))),
-    Effect.andThen(query.interrupt.pipe(Effect.mapError(fromSdkError))),
+    Effect.andThen(
+      Effect.sync(() => {
+        const turnId = state.turn?.turnId ?? null
+        state = markInterrupt(state)
+        return turnId
+      })
+    ),
+    Effect.flatMap((turnId) =>
+      timed("interrupt", query.interrupt.pipe(Effect.mapError(fromSdkError))).pipe(
+        Effect.andThen(turnId !== null ? turns.outcome(turnId).pipe(Effect.ignore) : Effect.void)
+      )
+    ),
     Effect.withSpan("ClaudeAgent.interrupt")
   )
 
@@ -1824,6 +1839,8 @@ export const layer = (
       const sdk = yield* ClaudeSdk.ClaudeSdk
       const fs = yield* FileSystem.FileSystem
       const paths = yield* Path.Path
+      const launcher = yield* Effect.serviceOption(Launcher.Launcher)
+      const prepareWrap = Launcher.prepareWithFallback(launcher)
       /** Run with the layer's file services, so sessions need none of their own. */
       const files = Context.make(FileSystem.FileSystem, fs).pipe(Context.add(Path.Path, paths))
       const withFiles = Effect.provideContext(files)
@@ -1832,11 +1849,21 @@ export const layer = (
         capabilities: (options.pathToClaudeCodeExecutable !== undefined ? Effect.succeed(null) : sdk.version).pipe(
           Effect.map(capabilities)
         ),
-        open: (run) => withFiles(openSession(sdk, options, run)),
+        open: (run) =>
+          // What a failed open acquired (e.g. a Launcher scope) goes with it, not when the caller's scope closes.
+          Effect.scope.pipe(
+            Effect.flatMap(Scope.fork),
+            Effect.flatMap((scope) =>
+              withFiles(openSession(sdk, options, run, prepareWrap)).pipe(
+                Scope.provide(scope),
+                Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause)))
+              )
+            )
+          ),
         status: Effect.fn("ClaudeAgent.status")(
           function*(statusOptions = {}) {
             const cwd = tmpdir()
-            const wrap = yield* Launcher.prepare({ provider, cwd })
+            const wrap = yield* prepareWrap({ provider, cwd })
             const config = { ...options, env: { ...options.env, ...statusOptions.env } }
             const snapshot = yield* timed(
               "status",

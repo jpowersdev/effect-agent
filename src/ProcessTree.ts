@@ -97,6 +97,8 @@ export interface ProcessRow {
   readonly pgid: number
 }
 
+const psTimeout = Duration.seconds(5)
+
 const runPs = (args: ReadonlyArray<string>): Effect.Effect<string> =>
   Effect.callback<string>((resume) => {
     let settled = false
@@ -129,7 +131,7 @@ const runPs = (args: ReadonlyArray<string>): Effect.Effect<string> =>
         }
       }
     })
-  })
+  }).pipe(Effect.timeoutOrElse({ duration: psTimeout, orElse: () => Effect.succeed("") }))
 
 /**
  * Parse `ps -A -o pid=,ppid=,pgid=` output into a pid-indexed table.

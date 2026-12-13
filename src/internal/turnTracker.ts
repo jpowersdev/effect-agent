@@ -79,8 +79,35 @@ export const make = (options: {
   const forget = (id: string) => {
     forgotten.add(id)
   }
-  const messageWaiters = new Map<string, Deferred.Deferred<TurnId, AgentError | SessionClosed>>()
-  const turnWaiters = new Map<string, Deferred.Deferred<TurnOutcome, AgentError | SessionClosed>>()
+  interface WaiterEntry<A> {
+    readonly deferred: Deferred.Deferred<A, AgentError | SessionClosed>
+    waiters: number
+  }
+  const messageWaiters = new Map<string, WaiterEntry<TurnId>>()
+  const turnWaiters = new Map<string, WaiterEntry<TurnOutcome>>()
+
+  const awaitEntry = <A>(
+    map: Map<string, WaiterEntry<A>>,
+    id: string
+  ): Effect.Effect<A, AgentError | SessionClosed> =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.suspend(() => {
+        let entry = map.get(id)
+        if (entry === undefined) {
+          entry = { deferred: Deferred.makeUnsafe<A, AgentError | SessionClosed>(), waiters: 0 }
+          map.set(id, entry)
+        }
+        entry.waiters++
+        return restore(Deferred.await(entry.deferred)).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              entry.waiters--
+              if (entry.waiters === 0 && map.get(id) === entry) map.delete(id)
+            })
+          )
+        )
+      })
+    )
 
   const droppedError = (messageId: string, reason: string) =>
     error(`message ${messageId} was ${reason} before it reached a turn`)
@@ -92,9 +119,9 @@ export const make = (options: {
 
   const settleMessage = (messageId: string, exit: Exit.Exit<TurnId, AgentError | SessionClosed>) => {
     unlanded.delete(messageId)
-    const waiter = messageWaiters.get(messageId)
+    const entry = messageWaiters.get(messageId)
     messageWaiters.delete(messageId)
-    if (waiter !== undefined) Deferred.doneUnsafe(waiter, exit)
+    if (entry !== undefined) Deferred.doneUnsafe(entry.deferred, exit)
   }
 
   const observe = (event: AgentEvent) => {
@@ -118,9 +145,9 @@ export const make = (options: {
       case "TurnEnded": {
         if (running === event.turnId) running = null
         remember(outcomes, event.turnId as string, event.outcome, limit, forget)
-        const waiter = turnWaiters.get(event.turnId)
+        const entry = turnWaiters.get(event.turnId)
         turnWaiters.delete(event.turnId)
-        if (waiter !== undefined) Deferred.doneUnsafe(waiter, Exit.succeed(event.outcome))
+        if (entry !== undefined) Deferred.doneUnsafe(entry.deferred, Exit.succeed(event.outcome))
         break
       }
     }
@@ -132,12 +159,7 @@ export const make = (options: {
       if (known !== undefined) return Effect.succeed(known)
       if (forgotten.has(turnId)) return Effect.fail(tooOld("turn", turnId))
       if (ended !== null) return Effect.fail(ended.error ?? neverEnded(turnId))
-      let waiter = turnWaiters.get(turnId)
-      if (waiter === undefined) {
-        waiter = Deferred.makeUnsafe<TurnOutcome, AgentError | SessionClosed>()
-        turnWaiters.set(turnId, waiter)
-      }
-      return Deferred.await(waiter)
+      return awaitEntry(turnWaiters, turnId)
     })
 
   const landing = (messageId: string): Effect.Effect<TurnId, AgentError | SessionClosed> =>
@@ -151,22 +173,19 @@ export const make = (options: {
       if (!unlanded.has(messageId)) {
         return Effect.fail(error(`message ${messageId} was not sent through this ${options.owner ?? "session"}`))
       }
-      let waiter = messageWaiters.get(messageId)
-      if (waiter === undefined) {
-        waiter = Deferred.makeUnsafe<TurnId, AgentError | SessionClosed>()
-        messageWaiters.set(messageId, waiter)
-      }
-      return Deferred.await(waiter)
+      return awaitEntry(messageWaiters, messageId)
     })
 
   const end = (reason: AgentError | SessionClosed | null) => {
     if (ended !== null) return
     ended = { error: reason }
     running = null
-    for (const [turnId, waiter] of turnWaiters) Deferred.doneUnsafe(waiter, Exit.fail(reason ?? neverEnded(turnId)))
+    for (const [turnId, entry] of turnWaiters) {
+      Deferred.doneUnsafe(entry.deferred, Exit.fail(reason ?? neverEnded(turnId)))
+    }
     turnWaiters.clear()
-    for (const [messageId, waiter] of messageWaiters) {
-      Deferred.doneUnsafe(waiter, Exit.fail(reason ?? neverLanded(messageId)))
+    for (const [messageId, entry] of messageWaiters) {
+      Deferred.doneUnsafe(entry.deferred, Exit.fail(reason ?? neverLanded(messageId)))
     }
     messageWaiters.clear()
   }
@@ -191,9 +210,9 @@ export const make = (options: {
         running = null
         const interrupted = Interrupted.make({ message: "the previous host ended before this turn finished" })
         remember(outcomes, unfinished as string, interrupted, limit, forget)
-        const waiter = turnWaiters.get(unfinished)
+        const entry = turnWaiters.get(unfinished)
         turnWaiters.delete(unfinished)
-        if (waiter !== undefined) Deferred.doneUnsafe(waiter, Exit.succeed(interrupted))
+        if (entry !== undefined) Deferred.doneUnsafe(entry.deferred, Exit.succeed(interrupted))
       }
     },
     busy: () => running !== null || unlanded.size > 0,

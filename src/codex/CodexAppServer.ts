@@ -38,6 +38,7 @@ import {
   pipe,
   Predicate,
   Queue,
+  Record as Rec,
   Schema,
   Scope,
   Stream
@@ -372,6 +373,54 @@ const signalOf = (error: unknown): string | null => {
   return /signal:? '?(SIG[A-Z0-9]+)/.exec(text)?.[1] ?? null
 }
 
+const REDACTED = "[REDACTED]"
+
+/**
+ * Clone an outbound JSON-RPC message for recording, redacting MCP server
+ * headers and environment variables so credentials are never persisted.
+ *
+ * @internal
+ */
+export const redactForRecording = (msg: P.Message): P.Message => {
+  if (!Predicate.isObject(msg.params)) return msg
+  const params = msg.params as Record<string, unknown>
+  const config = params["config"]
+  if (!Predicate.isObject(config)) return msg
+  const servers = (config as Record<string, unknown>)["mcp_servers"]
+  if (!Predicate.isObject(servers)) return msg
+  let changed = false
+  const redactedServers: Record<string, unknown> = {}
+  for (const [name, server] of Rec.toEntries(servers)) {
+    if (!Predicate.isObject(server)) {
+      redactedServers[name] = server
+      continue
+    }
+    const s = server as Record<string, unknown>
+    let next: Record<string, unknown> | null = null
+    for (const field of ["http_headers", "env"] as const) {
+      const map = s[field]
+      if (Predicate.isObject(map)) {
+        const masked: Record<string, string> = {}
+        for (const k of Rec.keys(map)) masked[k] = REDACTED
+        next = { ...(next ?? s), [field]: masked }
+        changed = true
+      }
+    }
+    redactedServers[name] = next ?? server
+  }
+  if (!changed) return msg
+  return {
+    ...msg,
+    params: {
+      ...params,
+      config: {
+        ...(config as Record<string, unknown>),
+        mcp_servers: redactedServers
+      }
+    }
+  }
+}
+
 /**
  * Spawns `codex app-server` through `ChildProcessSpawner`, one process per connection.
  *
@@ -396,8 +445,9 @@ export const make = (options: Options = {}) =>
 
     const version = yield* Effect.cached(
       spawner.string(ChildProcess.make(codexPath, ["--version"], { stderr: "ignore" })).pipe(
+        Effect.timeoutOption(Duration.seconds(10)),
         Effect.mapBoth({
-          onSuccess: (out) => /(\d+\.\d+\.\d+\S*)/.exec(out)?.[1] ?? null,
+          onSuccess: (out) => (Option.isSome(out) ? /(\d+\.\d+\.\d+\S*)/.exec(out.value)?.[1] ?? null : null),
           onFailure: (cause) => agentError(`could not run ${codexPath} --version`, cause)
         })
       )
@@ -472,7 +522,7 @@ export const make = (options: Options = {}) =>
 
         const write = (msg: P.Message) =>
           Effect.suspend(() => {
-            record("out", msg)
+            record("out", redactForRecording(msg))
             return Effect.asVoid(Queue.offer(stdinQueue, Json.stringify(msg) + "\n"))
           })
         const core = yield* makeRpcCore(write)
@@ -491,26 +541,31 @@ export const make = (options: Options = {}) =>
           Effect.forkScoped
         )
 
+        let closing = false
+        let exited = false
+        let exitRecorded = false
+
         const onServerRequest = connectOptions.onServerRequest ?? defaultServerRequestHandler
         // Always answer: app-server waits on a server request until it gets one.
         const answer = (req: P.ServerRequest) =>
-          Effect.suspend(() => onServerRequest(req)).pipe(
-            Effect.matchCauseEffect({
-              onFailure: (cause) => {
-                const error = Cause.findErrorOption(cause)
-                return write({
-                  id: req.id,
-                  error: Option.isSome(error)
-                    ? { code: error.value.code, message: error.value.message }
-                    : { code: INTERNAL_ERROR, message: `effect-agent failed to handle ${req.method}` }
-                })
-              },
-              onSuccess: (result) => write({ id: req.id, result })
-            })
-          )
+          Effect.suspend(() => {
+            if (closing || exited) return Effect.void
+            return Effect.suspend(() => onServerRequest(req)).pipe(
+              Effect.matchCauseEffect({
+                onFailure: (cause) => {
+                  const error = Cause.findErrorOption(cause)
+                  return write({
+                    id: req.id,
+                    error: Option.isSome(error)
+                      ? { code: error.value.code, message: error.value.message }
+                      : { code: INTERNAL_ERROR, message: `effect-agent failed to handle ${req.method}` }
+                  })
+                },
+                onSuccess: (result) => write({ id: req.id, result })
+              })
+            )
+          })
 
-        let closing = false
-        let exitRecorded = false
         const recordExit = (info: ProcessExit): Effect.Effect<void> =>
           Effect.suspend(() => {
             if (closing || exitRecorded) return Effect.void
@@ -525,21 +580,61 @@ export const make = (options: Options = {}) =>
             Option.match(decodeMessage(line), {
               // Not JSON-RPC (a blank line, a log line): nothing to route.
               onNone: () => Effect.void,
-              onSome: (msg) => {
-                if ("method" in msg && (msg.method === "item/started" || msg.method === "item/completed")) {
-                  tracker.nudge()
-                }
-                record("in", msg)
-                return core.dispatch(msg).pipe(
-                  Effect.flatMap(
-                    Option.match({ onNone: () => Effect.void, onSome: (req) => Effect.forkScoped(answer(req)) })
-                  ),
-                  Effect.asVoid
-                )
-              }
+              onSome: (msg) =>
+                Effect.suspend(() => {
+                  if (closing || exited) return Effect.void
+                  if ("method" in msg && (msg.method === "item/started" || msg.method === "item/completed")) {
+                    tracker.nudge()
+                  }
+                  record("in", msg)
+                  return core.dispatch(msg).pipe(
+                    Effect.flatMap(
+                      Option.match({
+                        onNone: () => Effect.void,
+                        onSome: (req) => (closing || exited ? Effect.void : Effect.forkScoped(answer(req)))
+                      })
+                    ),
+                    Effect.asVoid
+                  )
+                })
             })
           ),
-          Effect.catchCause((cause) => Effect.logError("codex app-server reader failed", cause)),
+          Effect.forkScoped
+        )
+
+        yield* Fiber.await(reader).pipe(
+          Effect.flatMap((readerExit) => {
+            if (closing) return Effect.void
+            const failed = Exit.isFailure(readerExit)
+            const reason = failed
+              ? `codex app-server stdout reader failed: ${Cause.pretty(readerExit.cause)}`
+              : "codex app-server stdout closed"
+            const log = failed ? Effect.logError("codex app-server reader failed", readerExit.cause) : Effect.void
+            // Give a normally exiting process a short window to report its real exit code before killing it.
+            const grace = failed ? Duration.zero : Duration.millis(250)
+            return log.pipe(
+              Effect.andThen(Deferred.await(core.exitSignal).pipe(Effect.timeoutOption(grace))),
+              Effect.flatMap((settledExit) => {
+                if (Option.isSome(settledExit) || closing) return Effect.void
+                return Effect.gen(function*() {
+                  yield* core.failPending(reason)
+                  yield* tracker.sample
+                  yield* Effect.ignore(handle.kill({ killSignal: "SIGTERM", forceKillAfter: Duration.seconds(2) }))
+                  yield* withFs(
+                    ProcessTree.kill(marker, { pid: handle.pid, grace: Duration.seconds(2), groups: tracker.groups() })
+                  )
+                  const settled = yield* Deferred.await(core.exitSignal).pipe(Effect.timeoutOption(Duration.seconds(2)))
+                  if (Option.isNone(settled)) {
+                    const fallback: ProcessExit = { exitCode: null, signal: "SIGTERM" }
+                    exited = true
+                    yield* recordExit(fallback)
+                    yield* core.endIncoming
+                    yield* Deferred.succeed(core.exitSignal, fallback)
+                  }
+                })
+              })
+            )
+          }),
           Effect.forkScoped
         )
 
@@ -551,6 +646,7 @@ export const make = (options: Options = {}) =>
               ? { exitCode: exit.value, signal: null }
               : { exitCode: null, signal: exit.cause.pipe(Cause.squash, signalOf) }
             const ended = Effect.gen(function*() {
+              exited = true
               yield* recordExit(info)
               yield* core.failPending(
                 `codex app-server exited (${info.signal ?? `code ${info.exitCode}`})${
@@ -572,9 +668,16 @@ export const make = (options: Options = {}) =>
           Effect.forkScoped
         )
 
+        // Registered after the scoped fibers so LIFO scope finalization marks `closing`
+        // before interrupting `reader`, and unconditionally settles pending requests,
+        // `incoming`, and `exit` even if teardown interrupts the exit watcher early.
         yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
+          Effect.gen(function*() {
             closing = true
+            exited = true
+            yield* core.failPending("connection closed")
+            yield* core.endIncoming
+            yield* Deferred.succeed(core.exitSignal, { exitCode: null, signal: "SIGTERM" })
           })
         )
 

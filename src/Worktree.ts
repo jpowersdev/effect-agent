@@ -176,9 +176,23 @@ export type Worktree = typeof Worktree.Type
  */
 export const defaultRoot: Effect.Effect<string, WorktreeError, Path.Path> = Effect.gen(function*() {
   const path = yield* Path.Path
-  const home = yield* Config.String("HOME").pipe(Config.orElse(() => Config.String("USERPROFILE")))
-  return path.join(home, ".effect-agent", "worktrees")
-}).pipe(Effect.mapError(() => WorktreeError.make({ message: "No home folder is set, so pass a root for worktrees" })))
+  const homeEnv = yield* Config.option(Config.String("HOME"))
+  const userProfile = yield* Config.option(Config.String("USERPROFILE"))
+  const home = homeEnv.pipe(
+    Option.filter((v) => Str.trim(v) !== ""),
+    Option.orElse(() => Option.filter(userProfile, (v) => Str.trim(v) !== ""))
+  )
+  if (Option.isNone(home)) {
+    return yield* WorktreeError.make({ message: "No home folder is set, so pass a root for worktrees" })
+  }
+  return path.join(home.value, ".effect-agent", "worktrees")
+}).pipe(
+  Effect.mapError((e) =>
+    e._tag === "WorktreeError"
+      ? e
+      : WorktreeError.make({ message: "No home folder is set, so pass a root for worktrees" })
+  )
+)
 
 interface GitResult {
   readonly code: number
@@ -443,8 +457,9 @@ const inspect = (
       : context.base !== null && context.detectSquash && (yield* isSquashed(listed.path, context.base))
       ? "squashed"
       : "no"
-    const committedAt = yield* git(listed.path, ["log", "-1", "--format=%ct"])
-    const committed = Number(committedAt)
+    const logResult = yield* run(listed.path, ["log", "-1", "--format=%ct"])
+    const committedAt = logResult.code === 0 ? Str.trim(logResult.stdout) : ""
+    const committed = committedAt !== "" ? Number(committedAt) : Number.NaN
     const reasons = wouldLose({ uncommittedChanges, upstream, unpushedCommits, merged })
     return {
       ...about,
@@ -554,12 +569,17 @@ export const remove = (options: {
   readonly root?: string | undefined
 }): Effect.Effect<void, WorktreeError | WorkWouldBeLost | NotAWorktree, Services> =>
   Effect.gen(function*() {
-    const all = yield* list(options)
+    const { stdout } = yield* Effect.filterOrFail(
+      run(options.repository, ["worktree", "list", "--porcelain", "-z"]),
+      ({ code }) => code === 0,
+      ({ stderr }) => WorktreeError.make({ message: Str.trim(stderr), command: "worktree list" })
+    )
+    const listed = Arr.filter(parseList(stdout), ({ isBare }) => !isBare)
     const target = yield* real(options.path)
     const resolved = yield* Effect.forEach(
-      all,
+      listed,
       (worktree) => Effect.map(real(worktree.path), (path) => ({ worktree, path })),
-      { concurrency: 1 }
+      { concurrency: 8 }
     )
     const found = Option.getOrUndefined(Arr.findFirst(resolved, ({ path }) => path === target))?.worktree
     if (found === undefined) {
@@ -568,16 +588,24 @@ export const remove = (options: {
         message: `${options.path} is not a worktree of this repository`
       })
     }
-    if (found.isMain) {
+    const main = yield* mainCheckout(options.repository)
+    if ((yield* real(found.path)) === (yield* real(main))) {
       return yield* NotAWorktree.make({
         path: options.path,
         message: `${options.path} is the repository's own checkout`
       })
     }
-    if (found.wouldLose.length > 0 && options.force !== true) {
-      return yield* WorkWouldBeLost.make({ path: found.path, reasons: found.wouldLose })
+    if (options.force !== true) {
+      const inspected = yield* inspect(found, {
+        main,
+        root: options.root ?? (yield* defaultRoot),
+        base: options.base ?? (yield* defaultBase(main)),
+        detectSquash: true
+      })
+      if (inspected.wouldLose.length > 0) {
+        return yield* WorkWouldBeLost.make({ path: inspected.path, reasons: inspected.wouldLose })
+      }
     }
-    const main = yield* mainCheckout(options.repository)
     yield* git(main, ["worktree", "remove", ...(options.force === true ? ["--force"] : []), found.path])
     return undefined
   })
@@ -594,7 +622,7 @@ export const prune = (options: {
 }): Effect.Effect<
   ReadonlyArray<string>,
   WorktreeError,
-  ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
+  ChildProcessSpawner.ChildProcessSpawner
 > =>
   Effect.gen(function*() {
     const beforeOut = yield* git(options.repository, ["worktree", "list", "--porcelain", "-z"])

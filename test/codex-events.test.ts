@@ -92,6 +92,14 @@ describe("classifyOutcome", () => {
       capUsd: 5,
       spentUsd: null
     })
+    expect(
+      CodexEvents.classifyOutcome(turn("failed", err("sessionBudgetExceeded")), ctx({ capUsd: null }))
+    ).toMatchObject({
+      _tag: "SpendCapReached",
+      estimated: false,
+      capUsd: null,
+      spentUsd: null
+    })
     for (
       const limitKind of [
         "apiKeySpendLimitExceeded",
@@ -977,5 +985,42 @@ describe("CodexAgent.step", () => {
       events: []
     })
     expect(CodexAgent.completeTurn({ cap: null }, state, { ...input, seq: state.run!.seq }).events).toHaveLength(1)
+  })
+
+  it("normalizes ToolCall.summary to one clean line", () => {
+    const info = CodexEvents.toolCallOf({
+      type: "commandExecution",
+      id: "e1",
+      command: "\u001b[32mecho first\u001b[0m\necho second",
+      cwd: "/w",
+      processId: null,
+      status: "inProgress",
+      commandActions: [],
+      aggregatedOutput: null,
+      exitCode: null,
+      durationMs: null
+    })
+    expect(info?.summary).toBe("echo first")
+  })
+
+  it("redactForRecording masks MCP http_headers and env without mutating the outbound message", () => {
+    const original: P.Message = {
+      id: 1,
+      method: "thread/start",
+      params: {
+        config: {
+          mcp_servers: {
+            remote: { url: "https://example.com", http_headers: { Authorization: "Bearer secret" } },
+            local: { command: "node", env: { API_TOKEN: "tok-123" } }
+          }
+        }
+      }
+    }
+    const redacted = CodexAppServer.redactForRecording(original)
+    expect(JSON.stringify(redacted)).not.toContain("Bearer secret")
+    expect(JSON.stringify(redacted)).not.toContain("tok-123")
+    expect(JSON.stringify(redacted)).toContain("[REDACTED]")
+    expect(JSON.stringify(original)).toContain("Bearer secret")
+    expect(JSON.stringify(original)).toContain("tok-123")
   })
 })

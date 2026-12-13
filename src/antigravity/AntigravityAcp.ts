@@ -518,6 +518,55 @@ const signalOf = (error: unknown): string | null => {
   return /signal:? '?(SIG[A-Z0-9]+)/.exec(text)?.[1] ?? null
 }
 
+const REDACTED = "[REDACTED]"
+
+/**
+ * Clone an outbound ACP message for recording, redacting MCP server header
+ * and environment values so credentials are never persisted.
+ *
+ * @internal
+ */
+export const redactForRecording = (msg: P.Message): P.Message => {
+  if (!Predicate.isObject(msg.params)) return msg
+  const params = msg.params as Record<string, unknown>
+  const servers = params["mcpServers"]
+  if (!Arr.isArray(servers)) return msg
+  let changed = false
+  const redactPairs = (list: unknown): unknown => {
+    if (!Arr.isArray(list)) return list
+    let localChanged = false
+    const mapped = Arr.map(list, (item) => {
+      if (Predicate.isObject(item) && "value" in item) {
+        localChanged = true
+        return { ...(item as Record<string, unknown>), value: REDACTED }
+      }
+      return item
+    })
+    if (localChanged) changed = true
+    return localChanged ? mapped : list
+  }
+  const redactedServers = Arr.map(servers, (server) => {
+    if (!Predicate.isObject(server)) return server
+    const s = server as Record<string, unknown>
+    const headers = "headers" in s ? redactPairs(s["headers"]) : undefined
+    const env = "env" in s ? redactPairs(s["env"]) : undefined
+    if (headers === s["headers"] && env === s["env"]) return server
+    return {
+      ...s,
+      ...(headers !== undefined && { headers }),
+      ...(env !== undefined && { env })
+    }
+  })
+  if (!changed) return msg
+  return {
+    ...msg,
+    params: {
+      ...params,
+      mcpServers: redactedServers
+    }
+  }
+}
+
 /**
  * Spawns `agy acp` through `ChildProcessSpawner`, one process per connection.
  *
@@ -539,8 +588,9 @@ export const make = (options: Options = {}) =>
 
     const version = yield* Effect.cached(
       spawner.string(ChildProcess.make(agyPath, ["--version"], { stderr: "ignore" })).pipe(
+        Effect.timeoutOption(Duration.seconds(10)),
         Effect.mapBoth({
-          onSuccess: (out) => /(\d+\.\d+\.\d+\S*)/.exec(out)?.[1] ?? null,
+          onSuccess: (out) => (Option.isSome(out) ? /(\d+\.\d+\.\d+\S*)/.exec(out.value)?.[1] ?? null : null),
           onFailure: (cause) => agentError(`could not run ${agyPath} --version`, cause)
         })
       )
@@ -622,7 +672,7 @@ export const make = (options: Options = {}) =>
 
         const write = (msg: P.Message) =>
           Effect.suspend(() => {
-            record("out", msg)
+            record("out", redactForRecording(msg))
             return Effect.asVoid(Queue.offer(stdinQueue, `${Json.stringify(msg)}\n`))
           })
         const core = yield* makeRpcCore(write, connectOptions.onIncoming)
