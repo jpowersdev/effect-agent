@@ -50,6 +50,7 @@ import type { AgentEvent } from "../AgentEvent.ts"
 import { type AgentSession, type SessionClosed, SessionId, SessionNotFound } from "../AgentSession.ts"
 import * as Env from "../internal/env.ts"
 import * as Mcp from "../internal/mcp.ts"
+import { tmpdir } from "../internal/node.ts"
 import * as Session from "../internal/session.ts"
 import { MessageId, type SteerOutcome } from "../Message.ts"
 import * as Pricing from "../Pricing.ts"
@@ -84,6 +85,8 @@ export interface CodexAgentOptions {
    * `open` fails if a session needs hooks and this would stop them (`features.hooks = false`, or any `hooks` key).
    */
   readonly config?: Readonly<Record<string, P.JsonValue>>
+  /** Environment variables for every session, status, and history call (`RunOptions.env` overrides). */
+  readonly env?: Readonly<Record<string, string | undefined>>
   /** Default for `RunOptions.watchdog.grace` (10 seconds when neither is set). */
   readonly stallGrace?: Duration.Input
   /** Codex's sandbox for the commands the agent runs; none (`danger-full-access`) when omitted. See `CodexSandbox`. */
@@ -993,7 +996,8 @@ const connectWithHooks = (
   connect: (args: ReadonlyArray<string>) => Effect.Effect<Connection, AgentError, Scope.Scope>,
   cwd: string,
   plan: Hooks.Plan,
-  cache: TrustCache
+  cache: TrustCache,
+  codexHome: string
 ) =>
   Effect.gen(function*() {
     const problemOn = (conn: Connection) =>
@@ -1003,7 +1007,7 @@ const connectWithHooks = (
           Effect.map((listed) => Hooks.notRunnable(plan, listed)),
           Effect.tapError(() => conn.close)
         )
-    const key = Arr.join(plan.flags, "\0")
+    const key = Arr.join([codexHome, ...plan.flags], "\0")
     const known = cache.get(key)
     if (known !== undefined) {
       const conn = yield* connect([...plan.flags, ...known])
@@ -1068,11 +1072,14 @@ const openSession = Effect.fn("CodexAgent.open")(function*(
       options.mcp !== undefined ? Mcp.policy(options.mcp) : undefined
     )
     : null
-  const env = { ...sessionEnv(Env.host(), options.env), ...(socket !== null && { [Hooks.socketVariable]: socket }) }
+  const hostEnv = Env.host()
+  const baseEnv = sessionEnv(hostEnv, { ...agentOptions.env, ...options.env })
+  const codexHome = "CODEX_HOME" in baseEnv ? (baseEnv["CODEX_HOME"] ?? "") : (hostEnv["CODEX_HOME"] ?? "")
+  const env = { ...baseEnv, ...(socket !== null && { [Hooks.socketVariable]: socket }) }
   const connect = (args: ReadonlyArray<string>) =>
     server.connect({ cwd: options.cwd, env, ...(args.length > 0 && { args }) })
   const conn: Connection = hookPlan !== null
-    ? yield* connectWithHooks(connect, options.cwd, hookPlan, trustCache)
+    ? yield* connectWithHooks(connect, options.cwd, hookPlan, trustCache, codexHome)
     : yield* connect([])
   const version = parseUserAgentVersion(conn.initialize.userAgent)
   // A failed open must not leave app-server running until the caller's scope closes.
@@ -1767,9 +1774,6 @@ const openSession = Effect.fn("CodexAgent.open")(function*(
 // status and history: short-lived app-servers
 // ---------------------------------------------------------------------------
 
-/** Where to run app-server when there's no session cwd: a neutral directory, not the caller's project. */
-const neutralCwd = () => Env.host()["TMPDIR"] ?? "/tmp"
-
 /**
  * `Agent.status`: `account/read` and `account/rateLimits/read` on a short-lived app-server.
  *
@@ -1781,7 +1785,7 @@ export const readStatus = (
 ): Effect.Effect<AccountStatus, AgentError> =>
   Effect.scoped(
     Effect.gen(function*() {
-      const conn = yield* server.connect({ cwd: neutralCwd(), env: sessionEnv(Env.host(), env) })
+      const conn = yield* server.connect({ cwd: tmpdir(), env: sessionEnv(Env.host(), env) })
       const account = yield* timed("account/read", conn.request("account/read", {})).pipe(
         Effect.mapError(toAgentError("account/read failed"))
       )
@@ -1789,7 +1793,10 @@ export const readStatus = (
       const limits = account.account === null
         ? null
         : yield* timed("account/rateLimits/read", conn.request("account/rateLimits/read", undefined)).pipe(
-          Effect.catchTag("CodexRpcError", () => Effect.succeed(null))
+          Effect.catchTag("CodexRpcError", (e) =>
+            e.code === P.INVALID_REQUEST
+              ? Effect.succeed(null)
+              : Effect.fail(agentError(`account/rateLimits/read failed: ${e.message}`, e)))
         )
       const now = yield* Clock.currentTimeMillis
       yield* conn.close
@@ -1806,13 +1813,16 @@ export const readStatus = (
 export const readHistory = (
   server: CodexAppServer["Service"],
   sessionId: SessionId,
-  options: { readonly cwd: string }
+  options: { readonly cwd: string },
+  env?: Readonly<Record<string, string | undefined>>
 ): Effect.Effect<ReadonlyArray<AgentEvent>, SessionNotFound | AgentError> =>
   Effect.scoped(
     Effect.gen(function*() {
-      const conn = yield* server.connect({ cwd: options.cwd, env: sessionEnv(Env.host()) })
+      const conn = yield* server.connect({ cwd: options.cwd, env: sessionEnv(Env.host(), env) })
       const turns: Array<P.Turn> = []
+      const seenCursors = new Set<string>()
       let cursor: string | null = null
+      let exhausted = true
       for (let page = 0; page < 10_000; page++) {
         const result: P.ThreadTurnsListResponse = yield* timed(
           "thread/turns/list",
@@ -1832,9 +1842,17 @@ export const readHistory = (
             ))
         )
         turns.push(...result.data)
-        if (result.nextCursor === null || result.nextCursor === cursor) break
+        if (result.nextCursor === null) {
+          exhausted = false
+          break
+        }
+        if (seenCursors.has(result.nextCursor)) {
+          return yield* agentError(`thread/turns/list failed: pagination repeated cursor ${result.nextCursor}`)
+        }
+        seenCursors.add(result.nextCursor)
         cursor = result.nextCursor
       }
+      if (exhausted) return yield* agentError("thread/turns/list failed: pagination exceeded 10000 pages")
       yield* conn.close
       return Events.historyEvents(turns)
     })
@@ -1886,12 +1904,12 @@ export const make = (options: CodexAgentOptions = {}) =>
               Effect.provideService(FileSystem.FileSystem, fs),
               Effect.provideService(Path.Path, paths),
               Scope.provide(scope),
-              Effect.onError(() => Scope.close(scope, Exit.void))
+              Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause)))
             )
           )
         ),
-      status: (statusOptions = {}) => readStatus(server, statusOptions.env),
-      history: (sessionId, historyOptions) => readHistory(server, sessionId, historyOptions)
+      status: (statusOptions = {}) => readStatus(server, { ...options.env, ...statusOptions.env }),
+      history: (sessionId, historyOptions) => readHistory(server, sessionId, historyOptions, options.env)
     })
   })
 

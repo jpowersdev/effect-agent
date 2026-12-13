@@ -13,7 +13,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path"
 import { CodexAgent, CodexAppServer, CodexReplay } from "../src/codex/index.ts"
 import type * as P from "../src/codex/protocol.ts"
-import { Agent, type AgentEvent, type AgentSession, type RunOptions, SessionClosed } from "../src/index.ts"
+import { Agent, type AgentEvent, type AgentSession, type RunOptions, SessionClosed, SessionId } from "../src/index.ts"
 import { record, string } from "./support/fixture.ts"
 import { tmpRoot } from "./support/node.ts"
 
@@ -129,6 +129,7 @@ const scripted = (options: { readonly holdStop?: boolean; readonly holdCleanup?:
         Effect.asVoid
       )
     return {
+      connection,
       next,
       idle,
       notify,
@@ -806,4 +807,84 @@ describe("CodexAgent session lifecycle", () => {
         rmSync(dir, { recursive: true, force: true })
       }
     }))
+
+  it.effect("readHistory fails on repeated pagination cursors instead of returning partial history", () =>
+    Effect.gen(function*() {
+      const server = yield* scripted()
+      const reading = yield* Effect.flatMap(
+        Agent,
+        (a) => a.history(SessionId.make(threadId), { cwd: "/w" })
+      ).pipe(Effect.provide(server.layer), Effect.flip, Effect.forkScoped)
+      const page1 = yield* server.next("thread/turns/list")
+      yield* page1.reply({ data: [protocolTurn("t-1", "completed")], nextCursor: "c-1" })
+      const page2 = yield* server.next("thread/turns/list")
+      yield* page2.reply({ data: [protocolTurn("t-2", "completed")], nextCursor: "c-1" })
+      const err = yield* Fiber.join(reading)
+      expect(err._tag).toBe("AgentError")
+      expect(err.message).toMatch(/repeated cursor c-1/)
+    }).pipe(Effect.scoped))
+
+  it.effect("CodexAgentOptions.env flows to status and history, and readStatus surfaces non--32600 rate-limit errors", () =>
+    Effect.gen(function*() {
+      const seenEnvs: Array<Readonly<Record<string, string | undefined>> | undefined> = []
+      const server = yield* scripted()
+      const customLayer = CodexAgent.layer({ env: { CODEX_HOME: "/custom/home", SHARED: "layer" } }).pipe(
+        Layer.provide(
+          Layer.succeed(
+            CodexAppServer.CodexAppServer,
+            CodexAppServer.CodexAppServer.of({
+              connect: (opts) => {
+                seenEnvs.push(opts.env)
+                return Effect.succeed({
+                  pid: null,
+                  initialize: { userAgent: "effect_agent/0.162.1 (test)" },
+                  request: (method, params) => {
+                    if (method === "account/rateLimits/read") {
+                      return Effect.fail(
+                        CodexAppServer.CodexRpcError.make({
+                          method: "account/rateLimits/read",
+                          code: -32603,
+                          message: "internal server error"
+                        })
+                      )
+                    }
+                    return server.connection.request(method, params)
+                  },
+                  incoming: Stream.empty,
+                  exit: Effect.never,
+                  exited: Effect.succeedNone,
+                  close: Effect.void,
+                  kill: Effect.void
+                })
+              },
+              version: Effect.succeed("0.162.1")
+            })
+          )
+        ),
+        Layer.provide(NodeServices.layer)
+      )
+      const hist = yield* Effect.flatMap(Agent, (a) => a.history(SessionId.make(threadId), { cwd: "/w" })).pipe(
+        Effect.provide(customLayer),
+        Effect.forkScoped
+      )
+      const listReq = yield* server.next("thread/turns/list")
+      yield* listReq.reply({ data: [], nextCursor: null })
+      yield* Fiber.join(hist)
+
+      const stat = yield* Effect.flatMap(Agent, (a) => a.status({ env: { SHARED: "call" } })).pipe(
+        Effect.provide(customLayer),
+        Effect.flip,
+        Effect.forkScoped
+      )
+      const accountReq = yield* server.next("account/read")
+      yield* accountReq.reply({
+        account: { type: "chatgpt", email: "a@b.c", planType: "pro" },
+        requiresOpenaiAuth: false
+      })
+      const statusErr = yield* Fiber.join(stat)
+      expect(statusErr._tag).toBe("AgentError")
+      expect(statusErr.message).toMatch(/account\/rateLimits\/read failed/)
+      expect(seenEnvs[0]).toMatchObject({ CODEX_HOME: "/custom/home", SHARED: "layer" })
+      expect(seenEnvs[1]).toMatchObject({ CODEX_HOME: "/custom/home", SHARED: "call" })
+    }).pipe(Effect.scoped))
 })
