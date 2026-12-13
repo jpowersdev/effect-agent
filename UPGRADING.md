@@ -1,6 +1,6 @@
-# Upgrading Claude Code and Codex
+# Upgrading Claude Code, Codex, and Antigravity
 
-effect-agent drives two CLIs, and each release can change something we depend on: protocol methods and fields, message shapes, error classification, steering semantics. This is the routine for taking a new release of either one. It ends with a branch where the pins, `src/codex/protocol.ts`, the fixtures and the tests all agree with the new CLI.
+effect-agent drives three CLIs (Claude Code, Codex, and Antigravity), and each release can change something we depend on: protocol methods and fields, message shapes, error classification, steering semantics. This is the routine for taking a new release. It ends with a branch where the pins, protocol types, fixtures, and tests all agree with the new CLI.
 
 ## What is pinned where
 
@@ -8,6 +8,7 @@ effect-agent drives two CLIs, and each release can change something we depend on
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Claude Code | the exact `@anthropic-ai/claude-agent-sdk` version in `package.json`. The SDK bundles its own Claude Code binary (`claudeCodeVersion` in the SDK's `package.json`), so a globally installed `claude` doesn't matter. | `test/fixtures/claude/*.jsonl` (`claude_code_version` in `init` frames)                                                              |
 | Codex       | nothing: users bring their own `codex`. The pin is the release that `protocol.ts`, the surface snapshot and the fixtures were made from.                                                                             | `src/codex/protocol.ts` header, `test/fixtures/codex/protocol-surface.txt` (first line), `test/fixtures/codex/*.jsonl` (`userAgent`) |
+| Antigravity | nothing: users bring their own `agy`. Verified against `agy acp` (ACP v1) and `agy usage --json` (v1.5.22+).                                                                                                         | `src/antigravity/protocol.ts`, `scripts/live-antigravity.ts`, `test/fixtures/antigravity/*.jsonl`                                    |
 
 ## The tools
 

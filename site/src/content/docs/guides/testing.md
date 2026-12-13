@@ -45,7 +45,7 @@ it.effect("replies on the issue", () =>
   }).pipe(Effect.provide(Replay)))
 ```
 
-For Codex, use `CodexReplay.layer(recordingText)`; for Antigravity, use
+For Codex, use `CodexReplay.layer(recordingText)` or `CodexReplay.layerFile(path)`; for Antigravity, use
 `AntigravityReplay.layer(recordingText)` or `AntigravityReplay.layerFile(path)`. The
 program has to make the calls it made while recording. If it doesn't, the replay fails
 with `replay_diverged`.
