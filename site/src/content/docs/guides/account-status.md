@@ -59,4 +59,9 @@ yield * agent.status({
     CODEX_HOME: "/home/me/.codex-work"
   }
 })
+yield * agent.status({
+  env: {
+    GEMINI_API_KEY: process.env.WORK_GEMINI_API_KEY
+  }
+})
 ```

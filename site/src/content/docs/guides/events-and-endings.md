@@ -5,7 +5,7 @@ sidebar:
   order: 3
 ---
 
-Both providers emit the same events, and a turn ends either with its result or with one
+All providers emit the same events, and a turn ends either with its result or with one
 of a fixed set of errors.
 
 ## Show progress
