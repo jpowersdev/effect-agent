@@ -81,10 +81,27 @@ jobs:
         env:
           EFFECT_AGENT_TEST_HOST: bun
 
+  macos:
+    name: Process tree and hosts on macOS
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm test test/process-tree.test.ts test/host.test.ts
+        env:
+          TMPDIR: /tmp
+
   passed:
     name: CI passed
     if: always()
-    needs: [changes, node, bun]
+    needs: [changes, node, bun, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
