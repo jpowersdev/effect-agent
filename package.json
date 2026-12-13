@@ -1,6 +1,6 @@
 {
   "name": "@jpowersdev/effect-agent",
-  "version": "0.12.3",
+  "version": "0.13.0",
   "description": "Effect-native control of coding-agent CLIs (Claude Code, Codex, Antigravity): live sessions, steering, typed endings.",
   "type": "module",
   "license": "MIT",
