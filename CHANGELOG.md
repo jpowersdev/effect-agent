@@ -1,5 +1,41 @@
 # @jpowersdev/effect-agent
 
+## 0.12.1
+
+### Patch Changes
+
+- [#36](https://github.com/jpowersdev/effect-agent/pull/36) [`7c05188`](https://github.com/jpowersdev/effect-agent/commit/7c05188023e8c6a5869f4d239023d8eecfa75d00) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Bump `@anthropic-ai/claude-agent-sdk` from `0.3.312` to `0.3.346` (Claude Code `2.1.346`).
+
+- [#36](https://github.com/jpowersdev/effect-agent/pull/36) [`fd43bd1`](https://github.com/jpowersdev/effect-agent/commit/fd43bd16b2eec87de225f90cd40c3d2ac010a483) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Update Codex protocol conformance to `codex-cli 0.177.4` and classify its new error kinds (`apiKeySpendLimitExceeded`, `projectSpendLimitExceeded`, and `organizationSpendLimitExceeded` as `SpendCapReached` with `capUsd: null`; `policyCapacityUnavailable` as `Throttled`).
+
+- [#34](https://github.com/jpowersdev/effect-agent/pull/34) [`e73f8a3`](https://github.com/jpowersdev/effect-agent/commit/e73f8a38071b8e1f3e9926c6e234c37b5b0f5732) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Keep custom `CLAUDE_CONFIG_DIR` authoritative in `ClaudeAgent.history` and `sessionExists` without falling back to host SDK lookups, and extract `usage.output_tokens_details.thinking_tokens` into `reasoningTokens`.
+
+- [#34](https://github.com/jpowersdev/effect-agent/pull/34) [`122fe71`](https://github.com/jpowersdev/effect-agent/commit/122fe718ce05b7d0abd7664df4736e4477116bcf) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Prevent `ClaudeReplay.endInput` from replaying unsubmitted recorded turns, and record callback indices on hook lines so replay dispatches each `PreToolUse` callback once.
+
+- [#34](https://github.com/jpowersdev/effect-agent/pull/34) [`995b6e3`](https://github.com/jpowersdev/effect-agent/commit/995b6e3f78c938e2e0adec5dcc26c28a42ff3f86) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Fall back to a short `/tmp` directory (`0o700`) in `CodexHooks.serve` when `TMPDIR` exceeds the Unix domain socket path limit.
+
+- [#34](https://github.com/jpowersdev/effect-agent/pull/34) [`ba64a34`](https://github.com/jpowersdev/effect-agent/commit/ba64a34bb73e57cd8fc56a95ea24c04addaed135) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Fix Codex session lifecycle and accounting bugs:
+  
+  - Emit `MessageDropped` when queued messages are discarded at `spendCapUsd` or on failed/invalid `turn/start`.
+  - Guard malformed `turn/started`, `turn/completed`, and `turn/start` payloads instead of crashing the session actor.
+  - Close per-session child scopes (hook relay, actor, recording claim) when `end()` completes.
+  - Record unexpected `exit` frames after draining stdout in `CodexAppServer`.
+
+- [#34](https://github.com/jpowersdev/effect-agent/pull/34) [`ab4513d`](https://github.com/jpowersdev/effect-agent/commit/ab4513d2682ca4cdf37957e14005e09f13c8767a) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Attach an optional per-delivery token (`deliveryId`) to `HookRequest` and `HookResponse`, and rotate `HookBridge`'s active hook ID on reassignment to a different client so stale hook answers are ignored for both current and older clients.
+
+- [#34](https://github.com/jpowersdev/effect-agent/pull/34) [`db746b3`](https://github.com/jpowersdev/effect-agent/commit/db746b373faac24dc438802b3b32ea2c82978f1c) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Harden detached host recovery and deduplication:
+  
+  - Persist recovered `TurnEnded(Interrupted)` entries when resuming an event log after a host crash so `awaitTurn` and `awaitMessage` settle across subsequent resumes.
+  - Make `TurnTracker.expect` idempotent when `MessageLanded` arrives before `log.sent`.
+  - Keep in-flight request IDs out of `makeOnce` cache eviction.
+  - Resolve relative host `dir` paths once in `DetachedAgent.layer`.
+
+- [#34](https://github.com/jpowersdev/effect-agent/pull/34) [`d3887dc`](https://github.com/jpowersdev/effect-agent/commit/d3887dc3c7439af74fa679b9da7e9f40ca6313e5) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Serialize detached session ownership across host startup and client-side stale-file cleanup so concurrent resumes or `listHosts`/`attach` cannot race on event logs or unlink a replacement host's socket.
+
+- [#34](https://github.com/jpowersdev/effect-agent/pull/34) [`df8a140`](https://github.com/jpowersdev/effect-agent/commit/df8a140e581121105fe1a192583685b3ce76d96a) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Escalate `ProcessTree.kill` `SIGKILL` only to PIDs confirmed by a fresh `/proc` marker scan (plus the process group) rather than unioning previously-seen PIDs that may have been recycled.
+
+- [#34](https://github.com/jpowersdev/effect-agent/pull/34) [`e43aaf1`](https://github.com/jpowersdev/effect-agent/commit/e43aaf1763c3b856dacc5ea8cc7406e70f5d5d7f) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Resolve `Worktree` default base from the main checkout as a branch name or concrete commit SHA (never literal `HEAD`) so detached commits aren't treated as merged when `origin/HEAD` is absent, and diff `git worktree list` before/after `Worktree.prune` so locked offline worktrees aren't reported as pruned.
+
 ## 0.12.0
 
 ### Minor Changes
