@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://www.npmjs.com/package/@jpowersdev/effect-agent"><img src="https://img.shields.io/npm/v/@jpowersdev/effect-agent" alt="npm"></a>
   <a href="https://github.com/jpowersdev/effect-agent/actions/workflows/ci.yml"><img src="https://github.com/jpowersdev/effect-agent/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 </p>
 
@@ -17,7 +18,7 @@
   <a href="https://jpowersdev.github.io/effect-agent/api/core/">API reference</a>
 </p>
 
-> Status: early development (Effect 4.1). The API will change.
+> Status: early development (Effect 4). The API may still evolve across minor `0.x` releases.
 
 ```sh
 pnpm add @jpowersdev/effect-agent effect
@@ -103,7 +104,7 @@ Where Codex differs:
 
 ## Platform
 
-The library imports no platform package; `effect` is a peer dependency. Where Effect has a platform service, the library takes it from context: files through `FileSystem`, paths through `Path`, the Codex app-server and git through `ChildProcessSpawner`, and a session host's spec and readiness line through `Stdio`. So every provider layer needs your platform's services: provide `NodeServices.layer` from `@effect/platform-node`, or `BunServices.layer` from `@effect/platform-bun`. A few things Effect has no service for use Node's built-in modules, which Bun implements: the process the Claude SDK spawns, a host started detached from its parent, the host's synchronous event log, and the Codex hook relay's socket. They are all in `src/internal/node.ts`. Unix sockets otherwise go through `@effect/platform-node-shared`. The test suite runs hosts on both runtimes.
+The library imports no platform package; `effect` is a peer dependency. Where Effect has a platform service, the library takes it from context: files through `FileSystem`, paths through `Path`, the Codex app-server, Antigravity (`agy acp`), and git through `ChildProcessSpawner`, and a session host's spec and readiness line through `Stdio`. So every provider layer needs your platform's services: provide `NodeServices.layer` from `@effect/platform-node`, or `BunServices.layer` from `@effect/platform-bun`. A few things Effect has no service for use Node's built-in modules, which Bun implements: the process the Claude SDK spawns, a host started detached from its parent, the host's synchronous event log, and the Codex/Antigravity hook relay sockets. They are all in `src/internal/node.ts`. Unix sockets otherwise go through `@effect/platform-node-shared`. The test suite runs hosts on both runtimes.
 
 ## Sessions
 
@@ -373,11 +374,11 @@ ClaudeAgent.layer().pipe(
   Layer.provide(NodeServices.layer)
 )
 CodexAgent.layer().pipe(
-  Layer.provide(CodexReplay.layer(recordingText)),
+  Layer.provide(CodexReplay.layerFile("session.jsonl")), // or CodexReplay.layer(recordingText)
   Layer.provide(NodeServices.layer)
 )
 AntigravityAgent.layer().pipe(
-  Layer.provide(AntigravityReplay.layer(recordingText)),
+  Layer.provide(AntigravityReplay.layerFile("session.jsonl")), // or AntigravityReplay.layer(recordingText)
   Layer.provide(NodeServices.layer)
 )
 ```
