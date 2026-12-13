@@ -240,37 +240,46 @@ describe.skipIf(process.platform !== "darwin")("ProcessTree.kill (macOS)", () =>
         const marker = ProcessTree.newMarker()
         const dir = mkdtempSync(join(tmpdir(), "ea-pt-mac-"))
         const pidFile = join(dir, "sleep.pid")
+        const shCmd = `(sleep 300 & echo $! > ${JSON.stringify(pidFile)}); sleep 0.5`
         // Fake agent CLI (detached) that spawns a setsid shell running `(sleep 300 &)` whose shell exits.
         const agentScript = `
-        const { spawn } = require("node:child_process")
-        const sh = spawn("/bin/sh", ["-c", "(sleep 300 & echo $! > ${
-          JSON.stringify(pidFile)
-        }); sleep 0.3"], { detached: true, stdio: "ignore" })
-        sh.unref()
-        setTimeout(() => process.send?.("ready"), 100)
-        setInterval(() => {}, 1000)
-      `
+          const { spawn } = require("node:child_process")
+          const { existsSync, readFileSync } = require("node:fs")
+          const pidFile = ${JSON.stringify(pidFile)}
+          const sh = spawn("/bin/sh", ["-c", ${JSON.stringify(shCmd)}], { detached: true, stdio: "ignore" })
+          sh.unref()
+          const poll = setInterval(() => {
+            if (existsSync(pidFile) && readFileSync(pidFile, "utf8").trim() !== "") {
+              clearInterval(poll)
+              process.send?.("ready")
+            }
+          }, 20)
+          setInterval(() => {}, 1000)
+        `
         const agent = spawn(process.execPath, ["-e", agentScript], {
           env: { ...process.env, [ProcessTree.markerVariable]: marker },
           stdio: ["ignore", "ignore", "ignore", "ipc"],
           detached: true
         })
         const agentPid = agent.pid!
-        const tracker = yield* ProcessTree.track(() => agentPid, { interval: "100 millis" })
-        yield* Effect.callback<void>((resume) => {
-          agent.once("message", () => resume(Effect.void))
+        const ready = new Promise<void>((resolve, reject) => {
+          agent.once("message", () => resolve())
+          agent.once("exit", (code, sig) => reject(new Error(`fake agent exited early (${sig ?? code})`)))
         })
+        const tracker = yield* ProcessTree.track(() => agentPid, { interval: "100 millis" })
+        yield* Effect.promise(() => ready)
         yield* tracker.sample
         const sleepPid = Number(readFileSync(pidFile, "utf8").trim())
         expect(Number.isInteger(sleepPid) && sleepPid > 0).toBe(true)
         // Wait for the wrapper shell to exit so `sleep` is reparented to launchd (ppid 1).
-        yield* Effect.sleep("450 millis")
+        yield* Effect.sleep("700 millis")
         expect(ProcessTree.isAlive(sleepPid)).toBe(true)
 
         yield* ProcessTree.kill(marker, { pid: agentPid, grace: "3 seconds", groups: tracker.groups() })
         expect(ProcessTree.isAlive(agentPid)).toBe(false)
         expect(ProcessTree.isAlive(sleepPid)).toBe(false)
-      }).pipe(Effect.scoped)
+      }).pipe(Effect.scoped),
+    15_000
   )
 
   liveNode("sweeps a reparented `setsid` node process carrying the marker via `ps -E`", () =>
