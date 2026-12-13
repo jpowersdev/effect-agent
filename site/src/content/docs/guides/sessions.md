@@ -13,11 +13,11 @@ it was opened in closes, so you can keep giving it work.
 `turn` sends a message and waits for the turn it starts to end.
 
 ```ts
-const agent = yield * Agent
-const session = yield * agent.open({ cwd: "/path/to/repo" })
+const agent = yield* Agent
+const session = yield* agent.open({ cwd: "/path/to/repo" })
 
-const result = yield * session.turn("Fix the failing test")
-yield * Effect.log(result.finalText)
+const result = yield* session.turn("Fix the failing test")
+yield* Effect.log(result.finalText)
 ```
 
 If the turn fails, `turn` fails with a typed error. See
@@ -29,10 +29,10 @@ If the turn fails, `turn` fails with a typed error. See
 turn ends first, the message starts a new one.
 
 ```ts
-yield * session.send("Upgrade the project to Effect 4")
+yield* session.send("Upgrade the project to Effect 4")
 
 // Later, when the user adds something
-const steered = yield * session.steer("Leave the docs folder alone")
+const steered = yield* session.steer("Leave the docs folder alone")
 // { _tag: "Landed", turnId, messageId } or { _tag: "StartedNewTurn", ... }
 ```
 
@@ -42,8 +42,8 @@ const steered = yield * session.steer("Leave the docs folder alone")
 for it to end.
 
 ```ts
-yield * session.send("Fix the lint errors")
-yield * session.send("Then update the changelog") // runs after the first turn
+yield* session.send("Fix the lint errors")
+yield* session.send("Then update the changelog") // runs after the first turn
 ```
 
 ## Stop a turn
@@ -51,8 +51,8 @@ yield * session.send("Then update the changelog") // runs after the first turn
 `interrupt` ends the running turn with `Interrupted`. The session stays open.
 
 ```ts
-yield * session.interrupt
-yield * session.send("Try a smaller change instead")
+yield* session.interrupt
+yield* session.send("Try a smaller change instead")
 ```
 
 ## Finish
@@ -61,7 +61,7 @@ Closing the scope stops the agent right away, along with every process it starte
 `end` lets queued messages run first.
 
 ```ts
-yield * session.end // finish the queue, then exit
+yield* session.end // finish the queue, then exit
 ```
 
 ## Give it standing instructions
@@ -85,7 +85,7 @@ that succeeds has the answer, parsed, as `structured`, and `finalText` is the sa
 answer as JSON text.
 
 ```ts
-const session = yield * agent.open({
+const session = yield* agent.open({
   cwd,
   outputSchema: {
     type: "object",
@@ -97,8 +97,8 @@ const session = yield * agent.open({
     additionalProperties: false
   }
 })
-const { structured } = yield * session.turn("Triage the alert in alert.json.")
-const triage = yield * Schema.decodeUnknownEffect(Triage)(structured)
+const { structured } = yield* session.turn("Triage the alert in alert.json.")
+const triage = yield* Schema.decodeUnknownEffect(Triage)(structured)
 ```
 
 The provider holds the model to the schema, and `structured` is whatever JSON came back:
@@ -199,10 +199,9 @@ passes its environment to every command it runs. Set it in `env` to keep it.
 milliseconds and an `undefined` env value as `null`, so the result is plain JSON.
 
 ```ts
-const json = yield *
-  Schema.encodeEffect(Schema.fromJsonString(SessionSettings))(
-    toSessionSettings(options)
-  )
+const json = yield* Schema.encodeEffect(Schema.fromJsonString(SessionSettings))(
+  toSessionSettings(options)
+)
 ```
 
 ## Keep it going until the tests pass
@@ -263,10 +262,10 @@ Pass the session id to `resume`. It fails with `SessionNotFound` if the provider
 record of it.
 
 ```ts
-yield * store.save(session.sessionId)
+yield* store.save(session.sessionId)
 
 // Later, in another process
-const session = yield * agent.open({ cwd, resume: yield * store.load })
+const session = yield* agent.open({ cwd, resume: yield* store.load })
 ```
 
 ## Fork an earlier session
@@ -276,8 +275,8 @@ session it copied is not written to, so you can resume it later, fork it again, 
 it several times at once. `session.sessionId` and `SessionStarted` report the new id.
 
 ```ts
-const base = yield * store.load
-const attempt = yield * agent.open({ cwd, resume: base, fork: true })
+const base = yield* store.load
+const attempt = yield* agent.open({ cwd, resume: base, fork: true })
 // attempt.sessionId !== base
 ```
 
@@ -291,7 +290,7 @@ you asked to fork. `capabilities.fork` says whether a provider can.
 It doesn't start an agent.
 
 ```ts
-const past = yield * agent.history(sessionId, {
+const past = yield* agent.history(sessionId, {
   cwd
 })
 const prompts = past.filter((event) => event._tag === "UserMessage")

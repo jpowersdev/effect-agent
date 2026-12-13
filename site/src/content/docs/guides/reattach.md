@@ -51,10 +51,10 @@ const Detached = DetachedAgent.layer({
 Store the session id, and the message id from `send`, before you exit.
 
 ```ts
-const session = yield * agent.open({ cwd })
-const messageId = yield * session.send("Fix the failing test")
+const session = yield* agent.open({ cwd })
+const messageId = yield* session.send("Fix the failing test")
 
-yield * store.save({
+yield* store.save({
   sessionId: session.sessionId,
   messageId
 })
@@ -67,17 +67,17 @@ sequence number, then follows live ones. `awaitMessage` answers even if the turn
 while nobody was attached.
 
 ```ts
-const hosts = yield * DetachedAgent.SessionHosts
-const { sessionId, messageId, lastSeq } = yield * store.load
+const hosts = yield* DetachedAgent.SessionHosts
+const { sessionId, messageId, lastSeq } = yield* store.load
 
-const session = yield * hosts.attach(sessionId) // SessionNotFound if no host has it
+const session = yield* hosts.attach(sessionId) // SessionNotFound if no host has it
 
-yield * session.eventsFrom(lastSeq + 1).pipe(
+yield* session.eventsFrom(lastSeq + 1).pipe(
   Stream.runForEach(({ seq, event }) => store.saveEvent(seq, event)),
   Effect.forkScoped
 )
 
-const result = yield * session.awaitMessage(messageId)
+const result = yield* session.awaitMessage(messageId)
 ```
 
 ## Catch up on a session that already ended
@@ -86,7 +86,7 @@ The host is gone once its session ends, but its events file stays for `retainEve
 (24 hours by default). `hosts.events` reads it, or the live host if there still is one.
 
 ```ts
-yield * hosts.eventLog(sessionId, lastSeq + 1).pipe(
+yield* hosts.eventLog(sessionId, lastSeq + 1).pipe(
   Stream.runForEach(({ seq, event }) => store.saveEvent(seq, event))
 )
 ```
@@ -100,11 +100,11 @@ a failure. For a host that was SIGKILLed, it completes where the file stops.
 the host to exit.
 
 ```ts
-for (const host of yield * hosts.list) {
-  yield * Effect.log(host.sessionId, host.cwd, host.startedAt)
+for (const host of yield* hosts.list) {
+  yield* Effect.log(host.sessionId, host.cwd, host.startedAt)
 }
 
-yield * Effect.scoped(Effect.flatMap(hosts.attach(sessionId), (s) => s.stop))
+yield* Effect.scoped(Effect.flatMap(hosts.attach(sessionId), (s) => s.stop))
 ```
 
 A host also exits on its own when no client has been attached to an idle session for
@@ -116,10 +116,10 @@ Hooks stay in your process; the host forwards each call to a client. After a res
 attach with them again.
 
 ```ts
-const session = yield * hosts.open({ cwd, hooks: { beforeTool } })
+const session = yield* hosts.open({ cwd, hooks: { beforeTool } })
 
 // After a restart
-const session = yield * hosts.attach(sessionId, {
+const session = yield* hosts.attach(sessionId, {
   hooks: {
     beforeTool
   }
@@ -139,7 +139,7 @@ Hosts outlive the process that started them, but its supervisor may still stop t
 The `Launcher` wraps the host command, so it can move hosts somewhere else.
 
 ```ts
-const systemd = yield * SystemdLauncher.make({
+const systemd = yield* SystemdLauncher.make({
   stopOnEnd: false
 })
 
