@@ -92,8 +92,23 @@ describe("classifyOutcome", () => {
       capUsd: 5,
       spentUsd: null
     })
+    for (
+      const limitKind of [
+        "apiKeySpendLimitExceeded",
+        "projectSpendLimitExceeded",
+        "organizationSpendLimitExceeded"
+      ] as const
+    ) {
+      expect(failedWith(limitKind)).toMatchObject({
+        _tag: "SpendCapReached",
+        estimated: false,
+        capUsd: null,
+        spentUsd: null
+      })
+    }
     expect(failedWith("rateLimitExceeded")).toMatchObject({ _tag: "Throttled", retriesLeft: 0 })
     expect(failedWith("serverOverloaded")._tag).toBe("Throttled")
+    expect(failedWith("policyCapacityUnavailable")._tag).toBe("Throttled")
     expect(failedWith({ responseStreamDisconnected: { httpStatusCode: 502 } })._tag).toBe("Throttled")
     expect(failedWith("cyberPolicy")).toMatchObject({ _tag: "AgentFailed", kind: "cyberPolicy", message: "boom" })
     expect(failedWith({ httpConnectionFailed: { httpStatusCode: null } })).toMatchObject({

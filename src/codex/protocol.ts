@@ -2,7 +2,7 @@
  * Minimal hand-written subset of the `codex app-server` JSON-RPC protocol:
  * only the methods, notifications and fields effect-agent uses.
  *
- * Derived from codex-cli 0.162.1 via
+ * Derived from codex-cli 0.177.4 via
  * `codex app-server generate-ts --experimental` (the `v2/` types). Shapes
  * the server sends are typed loosely (optional/unknown where we don't
  * depend on a field) so newer servers keep working.
@@ -96,8 +96,12 @@ export type CodexErrorKind =
   | "contextWindowExceeded"
   | "sessionBudgetExceeded"
   | "usageLimitExceeded"
+  | "apiKeySpendLimitExceeded"
+  | "projectSpendLimitExceeded"
+  | "organizationSpendLimitExceeded"
   | "rateLimitExceeded"
   | "serverOverloaded"
+  | "policyCapacityUnavailable"
   | "unauthorized"
   | "internalServerError"
   | "badRequest"

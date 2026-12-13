@@ -63,29 +63,29 @@
     "docs:build": "pnpm docgen && pnpm --filter ./site build"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.312",
+    "@anthropic-ai/claude-agent-sdk": "0.3.346",
     "@effect/platform-node-shared": "^4.1.0"
   },
   "devDependencies": {
-    "@babel/cli": "^8.0.6",
-    "@babel/core": "^8.0.9",
+    "@babel/cli": "^8.1.7",
+    "@babel/core": "^8.1.7",
     "@changesets/changelog-github": "1.0.1",
-    "@changesets/cli": "3.0.3",
-    "@effect/docgen": "4.1.0",
-    "@effect/platform-bun": "4.1.0",
-    "@effect/platform-node": "4.1.0",
-    "@effect/tsgo": "0.76.0",
-    "@effect/vitest": "4.1.0",
-    "@types/node": "^26.6.6",
+    "@changesets/cli": "3.2.0",
+    "@effect/docgen": "4.2.1",
+    "@effect/platform-bun": "4.2.1",
+    "@effect/platform-node": "4.2.1",
+    "@effect/tsgo": "0.76.2",
+    "@effect/vitest": "4.2.1",
+    "@types/node": "^26.6.12",
     "babel-plugin-annotate-pure-calls": "^0.5.0",
     "dprint": "0.66.3",
-    "effect": "4.1.0",
-    "oxlint": "1.96.0",
+    "effect": "4.2.1",
+    "oxlint": "1.97.0",
     "oxlint-tsgolint": "7.0.2009",
     "tsrs": "7.1.0-rc.3",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "peerDependencies": {
     "effect": "^4.1.0"
