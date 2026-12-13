@@ -1,0 +1,14 @@
+{
+  "tsconfig": "tsconfig.json",
+  "include": [
+    "src/index.ts",
+    "src/antigravity/index.ts",
+    "src/claude/index.ts",
+    "src/codex/index.ts",
+    "src/host/index.ts"
+  ],
+  "exclude": [
+    "src/internal/**"
+  ],
+  "output": ".data/jsdocs.json"
+}

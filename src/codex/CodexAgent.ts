@@ -48,6 +48,12 @@ import { type AccountStatus, Agent, type Capabilities, type Effort, type Session
 import { AgentError } from "../AgentError.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import { type AgentSession, type SessionClosed, SessionId, SessionNotFound } from "../AgentSession.ts"
+import * as Events from "../internal/codex/events.ts"
+import * as Hooks from "../internal/codex/hooks.ts"
+import * as Prices from "../internal/codex/prices.ts"
+import * as PricingRef from "../internal/codex/pricingRef.ts"
+import * as P from "../internal/codex/protocol.ts"
+import * as SandboxSchema from "../internal/codex/sandboxSchema.ts"
 import * as Env from "../internal/env.ts"
 import * as Mcp from "../internal/mcp.ts"
 import { tmpdir } from "../internal/node.ts"
@@ -64,12 +70,6 @@ import {
   parseUserAgentVersion,
   type ProcessExit
 } from "./CodexAppServer.ts"
-import * as Events from "./CodexEvents.ts"
-import * as Hooks from "./CodexHooks.ts"
-import * as Prices from "./CodexPrices.ts"
-import * as PricingRef from "./CodexPricingRef.ts"
-import * as SandboxSchema from "./CodexSandboxSchema.ts"
-import * as P from "./protocol.ts"
 
 /**
  * The `Capabilities.provider` name.

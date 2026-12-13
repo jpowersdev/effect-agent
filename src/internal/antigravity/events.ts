@@ -6,12 +6,10 @@
  * @since 0.12.0
  */
 import { Array as Arr, DateTime, Number as Num, Option, pipe, Predicate, String as Str } from "effect"
-import type { AccountStatus, SessionSettings } from "../Agent.ts"
-import type { AgentEvent } from "../AgentEvent.ts"
-import * as Json from "../internal/json.ts"
-import * as Mcp from "../internal/mcp.ts"
-import { oneLine } from "../internal/text.ts"
-import { MessageId } from "../Message.ts"
+import type { AccountStatus, SessionSettings } from "../../Agent.ts"
+import type { AgentEvent } from "../../AgentEvent.ts"
+import type { AntigravityRpcError, ProcessExit } from "../../antigravity/AntigravityAcp.ts"
+import { MessageId } from "../../Message.ts"
 import {
   AgentFailed,
   AuthFailed,
@@ -24,10 +22,12 @@ import {
   TurnId,
   type TurnOutcome,
   UsageLimited
-} from "../Turn.ts"
-import type { TokenUsage } from "../Usage.ts"
-import type { LimitWindowKind, LimitWindowStatus } from "../UsageLimit.ts"
-import type { AntigravityRpcError, ProcessExit } from "./AntigravityAcp.ts"
+} from "../../Turn.ts"
+import type { TokenUsage } from "../../Usage.ts"
+import type { LimitWindowKind, LimitWindowStatus } from "../../UsageLimit.ts"
+import * as Json from "../json.ts"
+import * as Mcp from "../mcp.ts"
+import { oneLine } from "../text.ts"
 import * as P from "./protocol.ts"
 
 // ---------------------------------------------------------------------------

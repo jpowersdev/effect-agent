@@ -1,5 +1,5 @@
 /**
- * Refreshes `src/codex/CodexPrices.ts`, the table `CodexPricing` defaults to,
+ * Refreshes `src/internal/codex/prices.ts`, the table `CodexPricing` defaults to,
  * from OpenAI's pricing page:
  *
  *   node scripts/codex-pricing.ts           # rewrite the file if a price changed
@@ -21,7 +21,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 import type { ModelPrice, PriceTable } from "../src/Pricing.ts"
 
 const source = "https://developers.openai.com/api/docs/pricing"
-const target = new URL("../src/codex/CodexPrices.ts", import.meta.url)
+const target = new URL("../src/internal/codex/prices.ts", import.meta.url)
 const check = process.argv.includes("--check")
 
 class PageChanged extends Schema.TaggedError<PageChanged, { readonly brand: unique symbol }>()("PageChanged", {
@@ -245,11 +245,11 @@ const main = Effect.gen(function*() {
   if (same) {
     // Nothing to write.
   } else if (check) {
-    console.error(`src/codex/CodexPrices.ts is out of date: run node scripts/codex-pricing.ts`)
+    console.error(`src/internal/codex/prices.ts is out of date: run node scripts/codex-pricing.ts`)
     process.exitCode = 1
   } else {
     writeFileSync(target, render(today, sorted))
-    console.log(`wrote src/codex/CodexPrices.ts (asOf ${today})`)
+    console.log(`wrote src/internal/codex/prices.ts (asOf ${today})`)
   }
 })
 

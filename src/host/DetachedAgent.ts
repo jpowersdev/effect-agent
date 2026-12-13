@@ -88,16 +88,23 @@ import {
   SessionId,
   SessionNotFound
 } from "../AgentSession.ts"
-import { AntigravityPricing } from "../antigravity/AntigravityPricingRef.ts"
-import { CodexPricing } from "../codex/CodexPricingRef.ts"
+import { AntigravityPricing } from "../internal/antigravity/pricingRef.ts"
+import { CodexPricing } from "../internal/codex/pricingRef.ts"
+import * as EventFile from "../internal/host/eventFile.ts"
+import {
+  acquireSessionLock,
+  defaults as hostDefaults,
+  isLive,
+  pruneEvents,
+  readManifest
+} from "../internal/host/files.ts"
+import { providerLayer } from "../internal/host/providers.ts"
 import { closeSync, openSync, spawn } from "../internal/node.ts"
 import { HooksNotRun, isHooksNotRun, optionsProblem } from "../internal/session.ts"
 import * as Launcher from "../Launcher.ts"
 import type { MessageId } from "../Message.ts"
 import * as ProcessTree from "../ProcessTree.ts"
 import type { TurnFailure, TurnId, TurnSucceeded } from "../Turn.ts"
-import * as EventFile from "./EventFile.ts"
-import { acquireSessionLock, defaults as hostDefaults, isLive, pruneEvents, readManifest } from "./files.ts"
 import {
   defaultDir,
   ensureDir,
@@ -119,7 +126,6 @@ import {
   HostRpcs,
   type SeqEvent
 } from "./protocol.ts"
-import { providerLayer } from "./providers.ts"
 
 const isAgentError = Schema.is(AgentError)
 const isClientError = Schema.is(RpcClientError.RpcClientError)

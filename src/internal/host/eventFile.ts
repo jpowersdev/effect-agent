@@ -15,18 +15,9 @@
  * is not part of the log.
  */
 import { Clock, DateTime, Effect, Exit, FileSystem, Option, Path, Schema, Stream, String as Str } from "effect"
-import { AgentError } from "../AgentError.ts"
-import {
-  closeSync,
-  fchmodSync,
-  fstatSync,
-  ftruncateSync,
-  futimesSync,
-  openSync,
-  readSync,
-  writeSync
-} from "../internal/node.ts"
-import { SeqEvent } from "./protocol.ts"
+import { AgentError } from "../../AgentError.ts"
+import { SeqEvent } from "../../host/protocol.ts"
+import { closeSync, fchmodSync, fstatSync, ftruncateSync, futimesSync, openSync, readSync, writeSync } from "../node.ts"
 
 export const suffix = ".events.jsonl"
 

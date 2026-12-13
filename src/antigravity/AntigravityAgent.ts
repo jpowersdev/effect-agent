@@ -46,6 +46,11 @@ import { type AccountStatus, Agent, type Capabilities, type Effort, type Session
 import { AgentError } from "../AgentError.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import { type AgentSession, type SessionClosed, SessionId, SessionNotFound } from "../AgentSession.ts"
+import * as Events from "../internal/antigravity/events.ts"
+import * as Hooks from "../internal/antigravity/hooks.ts"
+import * as Prices from "../internal/antigravity/prices.ts"
+import * as PricingRef from "../internal/antigravity/pricingRef.ts"
+import * as P from "../internal/antigravity/protocol.ts"
 import * as Env from "../internal/env.ts"
 import * as Mcp from "../internal/mcp.ts"
 import { homedir, tmpdir } from "../internal/node.ts"
@@ -63,11 +68,6 @@ import {
   pickPermissionOption,
   type ProcessExit
 } from "./AntigravityAcp.ts"
-import * as Events from "./AntigravityEvents.ts"
-import * as Hooks from "./AntigravityHooks.ts"
-import * as Prices from "./AntigravityPrices.ts"
-import * as PricingRef from "./AntigravityPricingRef.ts"
-import * as P from "./protocol.ts"
 
 /**
  * The `Capabilities.provider` name.

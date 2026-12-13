@@ -39,27 +39,10 @@ import {
 } from "effect"
 import { RpcSerialization, RpcServer } from "effect/rpc"
 import { SocketServer } from "effect/socket"
-import { Agent, type BeforeToolResult, type Hooks, isToolRefusal, type SessionOptions } from "../Agent.ts"
-import { AgentError } from "../AgentError.ts"
-import type { AgentEvent } from "../AgentEvent.ts"
-import { type AgentSession, type SessionClosed, SessionNotFound } from "../AgentSession.ts"
-import { AntigravityPricing } from "../antigravity/AntigravityPricingRef.ts"
-import { CodexPricing } from "../codex/CodexPricingRef.ts"
-import { maxSocketPathBytes, rmSync } from "../internal/node.ts"
-import * as Session from "../internal/session.ts"
-import * as TurnTracker from "../internal/turnTracker.ts"
-import { Interrupted, type TurnFailure, type TurnOutcome, type TurnSucceeded } from "../Turn.ts"
-import * as EventFile from "./EventFile.ts"
-import {
-  acquireSessionLock,
-  defaults,
-  isLive,
-  ManifestJson,
-  pruneEvents,
-  readManifest,
-  readManifestSync
-} from "./files.ts"
-import * as HookBridge from "./HookBridge.ts"
+import { Agent, type BeforeToolResult, type Hooks, isToolRefusal, type SessionOptions } from "../../Agent.ts"
+import { AgentError } from "../../AgentError.ts"
+import type { AgentEvent } from "../../AgentEvent.ts"
+import { type AgentSession, type SessionClosed, SessionNotFound } from "../../AgentSession.ts"
 import {
   eventsPath,
   type HostSpec,
@@ -69,8 +52,25 @@ import {
   sessionIdProblem,
   socketPath,
   toDuration
-} from "./HostSpec.ts"
-import { EventsTrimmed, HostRpcs, type SeqEvent } from "./protocol.ts"
+} from "../../host/HostSpec.ts"
+import { EventsTrimmed, HostRpcs, type SeqEvent } from "../../host/protocol.ts"
+import { Interrupted, type TurnFailure, type TurnOutcome, type TurnSucceeded } from "../../Turn.ts"
+import { AntigravityPricing } from "../antigravity/pricingRef.ts"
+import { CodexPricing } from "../codex/pricingRef.ts"
+import { maxSocketPathBytes, rmSync } from "../node.ts"
+import * as Session from "../session.ts"
+import * as TurnTracker from "../turnTracker.ts"
+import * as EventFile from "./eventFile.ts"
+import {
+  acquireSessionLock,
+  defaults,
+  isLive,
+  ManifestJson,
+  pruneEvents,
+  readManifest,
+  readManifestSync
+} from "./files.ts"
+import * as HookBridge from "./hookBridge.ts"
 import { providerLayer } from "./providers.ts"
 
 export { acquireSessionLock, defaults, isLive, pruneEvents, readManifest }

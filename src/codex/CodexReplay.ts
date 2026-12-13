@@ -32,6 +32,7 @@ import {
   String as Str
 } from "effect"
 import { AgentError } from "../AgentError.ts"
+import * as P from "../internal/codex/protocol.ts"
 import {
   CodexAppServer,
   type Connection,
@@ -40,7 +41,6 @@ import {
   parseUserAgentVersion,
   type ProcessExit
 } from "./CodexAppServer.ts"
-import * as P from "./protocol.ts"
 
 /**
  * One line of a recording.

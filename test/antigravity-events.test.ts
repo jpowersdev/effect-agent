@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
 import { DateTime, Option } from "effect"
 import { AntigravityRpcError, redactForRecording } from "../src/antigravity/AntigravityAcp.ts"
-import * as Events from "../src/antigravity/AntigravityEvents.ts"
-import type * as P from "../src/antigravity/protocol.ts"
+import * as Events from "../src/internal/antigravity/events.ts"
+import type * as P from "../src/internal/antigravity/protocol.ts"
 import { TurnId } from "../src/Turn.ts"
 import { isUsableFor } from "../src/UsageLimit.ts"
 

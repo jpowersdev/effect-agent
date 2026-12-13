@@ -57,11 +57,11 @@ import {
   String as Str,
   Tracer
 } from "effect"
-import { type Hooks, isToolRefusal } from "../Agent.ts"
-import { AgentError } from "../AgentError.ts"
-import * as Json from "../internal/json.ts"
-import * as Mcp from "../internal/mcp.ts"
-import { createServer, maxSocketPathBytes, type Socket, tmpdir } from "../internal/node.ts"
+import { type Hooks, isToolRefusal } from "../../Agent.ts"
+import { AgentError } from "../../AgentError.ts"
+import * as Json from "../json.ts"
+import * as Mcp from "../mcp.ts"
+import { createServer, maxSocketPathBytes, type Socket, tmpdir } from "../node.ts"
 import * as P from "./protocol.ts"
 
 /**

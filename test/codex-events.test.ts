@@ -3,9 +3,9 @@ import { DateTime, Option, Schema } from "effect"
 import * as ClaudeAgent from "../src/claude/ClaudeAgent.ts"
 import * as CodexAgent from "../src/codex/CodexAgent.ts"
 import * as CodexAppServer from "../src/codex/CodexAppServer.ts"
-import * as CodexEvents from "../src/codex/CodexEvents.ts"
-import type * as P from "../src/codex/protocol.ts"
 import { AccountStatus, AgentEvent, MessageId, ProcessKilled, SessionId, TurnId } from "../src/index.ts"
+import * as CodexEvents from "../src/internal/codex/events.ts"
+import type * as P from "../src/internal/codex/protocol.ts"
 import { record } from "./support/fixture.ts"
 
 const turn = (status: P.TurnStatus, error: P.TurnError | null = null): P.Turn => ({

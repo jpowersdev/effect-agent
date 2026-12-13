@@ -44,10 +44,13 @@
   },
   "packageManager": "pnpm@12.9.0",
   "scripts": {
+    "check": "pnpm typecheck",
     "typecheck": "tsrs -p tsconfig.json --noEmit",
-    "lint": "effect-tsgo oxlint --deny-warnings src test scripts examples && dprint check && dprint check --config site/dprint.json",
+    "lint": "effect-tsgo oxlint --deny-warnings src test scripts examples && dprint check && dprint check --config site/dprint.json && elk sync --check",
     "lint:fix": "effect-tsgo oxlint --fix src test scripts examples && dprint fmt && dprint fmt --config site/dprint.json",
     "format": "dprint fmt && dprint fmt --config site/dprint.json",
+    "circular": "elk circular",
+    "jsdocs": "elk jsdocs",
     "test": "vitest run",
     "live:antigravity": "node scripts/live-antigravity.ts",
     "live:claude": "node scripts/live-claude.ts",
@@ -76,6 +79,7 @@
     "@effect/platform-node": "4.2.1",
     "@effect/tsgo": "0.76.2",
     "@effect/vitest": "4.2.1",
+    "@jpowersdev/effect-library-kit": "0.1.2",
     "@types/node": "^26.6.12",
     "babel-plugin-annotate-pure-calls": "^0.5.0",
     "dprint": "0.66.3",
@@ -92,5 +96,11 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "effect-library-kit": {
+    "manage": [
+      "skills",
+      "agents"
+    ]
   }
 }

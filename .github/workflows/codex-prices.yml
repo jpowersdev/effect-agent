@@ -1,6 +1,6 @@
 name: Codex prices
 
-# Refreshes src/codex/CodexPrices.ts (what CodexAgent.CodexPricing defaults to)
+# Refreshes src/internal/codex/prices.ts (what CodexAgent.CodexPricing defaults to)
 # from OpenAI's pricing page. When a price changed, it opens (or updates) a PR
 # with a patch changeset, so the new table ships in the next release. A run
 # that finds nothing new does nothing; one that can't read the page fails, so
@@ -39,11 +39,11 @@ jobs:
           # A token of yours, so CI runs on the PR; pushes with the default token don't trigger it.
           GH_TOKEN: ${{ secrets.CHANGESET_GITHUB_TOKEN || github.token }}
         run: |
-          if git diff --quiet -- src/codex/CodexPrices.ts; then
+          if git diff --quiet -- src/internal/codex/prices.ts; then
             echo "No price changed."
             exit 0
           fi
-          as_of=$(sed -n 's/^export const asOf = "\(.*\)"$/\1/p' src/codex/CodexPrices.ts)
+          as_of=$(sed -n 's/^export const asOf = "\(.*\)"$/\1/p' src/internal/codex/prices.ts)
           cat > .changeset/codex-prices.md <<EOF
           ---
           "@jpowersdev/effect-agent": patch
@@ -54,10 +54,10 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "$BRANCH"
-          git add src/codex/CodexPrices.ts .changeset/codex-prices.md
+          git add src/internal/codex/prices.ts .changeset/codex-prices.md
           git commit -m "Update Codex prices (${as_of})"
           git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$BRANCH"
           if [ -z "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
             gh pr create --head "$BRANCH" --base main --title "Update Codex prices (${as_of})" \
-              --body "From $(sed -n 's/^export const source = "\(.*\)"$/\1/p' src/codex/CodexPrices.ts), by \`node scripts/codex-pricing.ts\`. Check the diff against the page before merging."
+              --body "From $(sed -n 's/^export const source = "\(.*\)"$/\1/p' src/internal/codex/prices.ts), by \`node scripts/codex-pricing.ts\`. Check the diff against the page before merging."
           fi

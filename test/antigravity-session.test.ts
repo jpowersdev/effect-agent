@@ -6,10 +6,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { join } from "node:path"
 import * as AntigravityAcp from "../src/antigravity/AntigravityAcp.ts"
 import * as AntigravityAgent from "../src/antigravity/AntigravityAgent.ts"
-import * as Hooks from "../src/antigravity/AntigravityHooks.ts"
 import { AntigravityReplay } from "../src/antigravity/index.ts"
 import { DetachedAgent } from "../src/host/index.ts"
 import { Agent, AgentError, type AgentEvent, type AgentSession, SessionId } from "../src/index.ts"
+import * as Hooks from "../src/internal/antigravity/hooks.ts"
 import { host } from "./support/hostCommand.ts"
 import { tmpRoot } from "./support/node.ts"
 

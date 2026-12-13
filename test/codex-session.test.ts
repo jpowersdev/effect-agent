@@ -13,7 +13,6 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path"
 import * as CodexAppServer from "../src/codex/CodexAppServer.ts"
 import { CodexAgent, CodexReplay } from "../src/codex/index.ts"
-import type * as P from "../src/codex/protocol.ts"
 import {
   Agent,
   type AgentEvent,
@@ -22,6 +21,7 @@ import {
   SessionId,
   type SessionOptions
 } from "../src/index.ts"
+import type * as P from "../src/internal/codex/protocol.ts"
 import { record, string } from "./support/fixture.ts"
 import { tmpRoot } from "./support/node.ts"
 
