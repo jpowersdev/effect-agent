@@ -1,5 +1,13 @@
 # @jpowersdev/effect-agent
 
+## 0.12.2
+
+### Patch Changes
+
+- [#25](https://github.com/jpowersdev/effect-agent/pull/25) [`d5333ed`](https://github.com/jpowersdev/effect-agent/commit/d5333eda108cc1aedd89dd5c9e8409ea98b1c4a4) Thanks [@jpowersdev](https://github.com/jpowersdev)! - `ClaudeAgentOptions.backgroundTasks: false` turns off Claude Code's background tasks (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`): Bash has no `run_in_background` and subagents can't be backgrounded, so a wait such as CI checks blocks in the turn. Use it when each turn is a whole job, where the turn would otherwise end before the background work finishes and the agent would never hear back. The default is unchanged. `HostSpec` takes it too.
+
+- [#37](https://github.com/jpowersdev/effect-agent/pull/37) [`43fbfa8`](https://github.com/jpowersdev/effect-agent/commit/43fbfa84a02e48e7ba1a7fd83e443d074817e70b) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Sweep leftover background processes on macOS too (`[#24](https://github.com/jpowersdev/effect-agent/issues/24)`): track descendant command process groups while sessions run (with PGID-reuse safety checks before signalling) and combine that with a `ps -E` sweep for processes carrying `EFFECT_AGENT_PROCESS`.
+
 ## 0.12.1
 
 ### Patch Changes
