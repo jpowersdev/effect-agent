@@ -1,5 +1,44 @@
 # @jpowersdev/effect-agent
 
+## 0.12.3
+
+### Patch Changes
+
+- [#41](https://github.com/jpowersdev/effect-agent/pull/41) [`3bfe1a6`](https://github.com/jpowersdev/effect-agent/commit/3bfe1a61d9eed6e0bddb493e2f9045788944376c) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Harden Antigravity lifecycle, environment fallbacks, recordings, and summaries:
+  
+  - Fix a potential deadlock in `AntigravityAgent` `end` when called while the session is already failing.
+  - Bound the `AntigravityAcp` `--version` probe to 10s and redact MCP server header and environment values in transport recordings.
+  - Fall back to `os.homedir()` when `HOME` is unset or empty (preserving explicit `HOME` removal overrides), use `os.tmpdir()` for status probes, and normalize `ToolCall.summary` to a single line.
+
+- [#41](https://github.com/jpowersdev/effect-agent/pull/41) [`deeab8a`](https://github.com/jpowersdev/effect-agent/commit/deeab8a42fe2bc3fb197ef6fe5890389c9cf3199) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Harden Claude session lifecycle and parity with other providers:
+  
+  - Replace the leaked `Effect.never` fiber in `ClaudeSdk` status queries with a scope-closed queue stream and bound `initializationResult()` to 30s.
+  - Cache the bundled CLI version probe in `ClaudeSdk.layer` and treat empty `CLAUDE_CONFIG_DIR` values as unset.
+  - Honor layer-provided `Launcher` in `ClaudeAgent.layer` and fork a child scope per `open` so failed opens release resources immediately.
+  - Bound `ClaudeAgent.interrupt` and wait for the running turn to settle before returning (matching Codex and Antigravity).
+
+- [#41](https://github.com/jpowersdev/effect-agent/pull/41) [`347cb4f`](https://github.com/jpowersdev/effect-agent/commit/347cb4fc96dc947ee0639b540f73167b9805862f) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Harden Codex transport, pagination, status, recordings, and layer env:
+  
+  - Settle pending requests, incoming streams, and exit signals cleanly when the stdout reader fails or the connection scope closes in `CodexAppServer`, and bound the `--version` probe to 10s.
+  - Redact MCP server `http_headers` and `env` values when writing `CodexAppServer` recordings.
+  - Fail `CodexAgent.history` on pagination cursor cycles or exceeding 10,000 pages instead of returning partial history, and only swallow `-32600` errors on `account/rateLimits/read`.
+  - Key the Codex hook trust cache by `CODEX_HOME`, use `os.tmpdir()` for status queries, preserve `null` `capUsd` on `sessionBudgetExceeded`, normalize `ToolCall.summary` to a single line, and add `CodexAgentOptions.env`.
+
+- [#41](https://github.com/jpowersdev/effect-agent/pull/41) [`3338f2d`](https://github.com/jpowersdev/effect-agent/commit/3338f2df423959f77469568ea089ef339e469fae) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Harden shared runtime, worktree, and recording boundaries:
+  
+  - Bound `/bin/ps` probes in `ProcessTree` with a 5s timeout so finalizers cannot hang on stalled process tables.
+  - Handle empty `HOME`/`USERPROFILE` and unborn/orphan branches cleanly in `Worktree`, avoid full worktree scans during `Worktree.remove`, and remove the unused `FileSystem` requirement from `Worktree.prune`.
+  - Reject non-positive `watchdog.idle`/`watchdog.toolIdle` and negative `watchdog.grace` durations at `open`.
+  - Clean up `TurnTracker` waiter entries when awaiting fibers are interrupted.
+  - Create transport recording files with `0o600` permissions and normalize `ToolCall.summary` values to a single clean line.
+
+- [#41](https://github.com/jpowersdev/effect-agent/pull/41) [`f4cd8ed`](https://github.com/jpowersdev/effect-agent/commit/f4cd8edd9733dc304b589044eeaebc5eac539b49) Thanks [@jpowersdev](https://github.com/jpowersdev)! - Harden detached session hosts and decouple client/server layering:
+  
+  - Validate `SessionId` path safety before reading, locking, creating, or deleting host files.
+  - Acquire the exclusive session lock before opening a resumed session in `Host` and report `capabilities.refuseTool` accurately when hooks cannot run.
+  - Stop spawned hosts on interruption or failure during `DetachedAgent.open`, fork child scopes for `open`/`attach`, interrupt reconnect fibers on `detach`, and preserve post-dial `AgentError`s in `attach`.
+  - Extract host manifest/lock file helpers into an internal module so `DetachedAgent` no longer imports the `Host` RPC server, and support `CodexOptionsSpec.env`.
+
 ## 0.12.2
 
 ### Patch Changes
