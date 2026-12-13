@@ -36,9 +36,15 @@ export const make = Effect.fnUntraced(function*(
 ) {
   const fs = yield* FileSystem.FileSystem
   const paths = yield* Path.Path
-  const append = options.append ?? ((file: string, data: string) => fs.writeFileString(file, data, { flag: "a" }))
+  const append = options.append ??
+    ((file: string, data: string) => fs.writeFileString(file, data, { flag: "a", mode: 0o600 }))
   yield* fs.makeDirectory(paths.dirname(path), { recursive: true })
-  if (options.truncate) yield* fs.writeFileString(path, "")
+  if (options.truncate) {
+    yield* fs.writeFileString(path, "", { mode: 0o600 })
+    yield* fs.chmod(path, 0o600).pipe(Effect.ignore)
+  } else if (options.append === undefined) {
+    yield* fs.chmod(path, 0o600).pipe(Effect.ignore)
+  }
   let buffer: Array<string> = []
   // One write at a time, so concurrent flushes can't reorder lines. A write,
   // once its lines are taken from the buffer, finishes before the next one

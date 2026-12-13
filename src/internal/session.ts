@@ -6,7 +6,7 @@
  *
  * @internal
  */
-import { Duration, Effect, Schema, type Scope, type Stream } from "effect"
+import { Duration, Effect, Option, Schema, type Scope, type Stream } from "effect"
 import { SecureRandom } from "effect/crypto"
 import type { RunOptions } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
@@ -25,15 +25,48 @@ import * as TurnTracker from "./turnTracker.ts"
 export const agentError = (provider: string) => (message: string, cause?: unknown): AgentError =>
   AgentError.make({ message, provider, ...(cause !== undefined && { cause }) })
 
+const durationMillis = (input: Duration.Input): number | null => {
+  const parsed = Duration.fromInput(input)
+  if (Option.isNone(parsed)) return null
+  const ms = Duration.toMillis(parsed.value)
+  return Number.isFinite(ms) ? ms : null
+}
+
 /**
  * Why `open` refuses these options whatever the provider, or null.
  *
  * @internal
  */
-export const optionsProblem = (run: { readonly resume?: unknown; readonly fork?: boolean }): string | null =>
-  run.fork === true && run.resume === undefined
-    ? "fork: there is no session to fork; set resume to the session to copy"
-    : null
+export const optionsProblem = (
+  run: {
+    readonly resume?: unknown
+    readonly fork?: boolean
+    readonly watchdog?: RunOptions["watchdog"]
+  }
+): string | null => {
+  if (run.fork === true && run.resume === undefined) {
+    return "fork: there is no session to fork; set resume to the session to copy"
+  }
+  if (run.watchdog !== undefined) {
+    const idleMs = durationMillis(run.watchdog.idle)
+    if (idleMs === null || idleMs <= 0) {
+      return "watchdog.idle must be a positive finite duration"
+    }
+    if (run.watchdog.toolIdle !== undefined) {
+      const toolIdleMs = durationMillis(run.watchdog.toolIdle)
+      if (toolIdleMs === null || toolIdleMs <= 0) {
+        return "watchdog.toolIdle must be a positive finite duration"
+      }
+    }
+    if (run.watchdog.grace !== undefined) {
+      const graceMs = durationMillis(run.watchdog.grace)
+      if (graceMs === null || graceMs < 0) {
+        return "watchdog.grace must be a non-negative finite duration"
+      }
+    }
+  }
+  return null
+}
 
 /**
  * The `cause` of the `AgentError` from an `open` that failed, before starting

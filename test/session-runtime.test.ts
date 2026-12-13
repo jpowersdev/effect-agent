@@ -3,12 +3,13 @@
  */
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Exit, Fiber, Stream } from "effect"
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { AgentError, type AgentEvent, MessageId, SessionId, TurnId } from "../src/index.ts"
 import * as EventHub from "../src/internal/eventHub.ts"
 import * as Recorder from "../src/internal/recorder.ts"
+import * as Session from "../src/internal/session.ts"
 import * as TurnTracker from "../src/internal/turnTracker.ts"
 import { liveNode } from "./support/node.ts"
 
@@ -125,6 +126,36 @@ describe("TurnTracker", () => {
       const old = yield* turns.outcome("t0").pipe(Effect.flip, Effect.timeoutOption("1 second"))
       expect(old._tag === "Some" && old.value.message).toMatch(/settled too long ago/)
     }))
+
+  it.effect("interrupting one concurrent waiter preserves the other, and interrupting the last cleans up", () =>
+    Effect.gen(function*() {
+      const turns = TurnTracker.make({ provider: "test" })
+      const first = yield* turns.outcome("t-1").pipe(Effect.forkChild)
+      const second = yield* turns.outcome("t-1").pipe(Effect.forkChild)
+      yield* Effect.yieldNow
+      yield* Fiber.interrupt(first)
+      turns.observe(ended)
+      expect((yield* Fiber.join(second))._tag).toBe("Succeeded")
+
+      // Interrupting the sole waiter on an unknown turn does not interfere with later settlement.
+      const sole = yield* turns.outcome("t-ghost").pipe(Effect.forkChild)
+      yield* Effect.yieldNow
+      yield* Fiber.interrupt(sole)
+      const later = yield* turns.outcome("t-ghost").pipe(Effect.forkChild)
+      yield* Effect.yieldNow
+      turns.observe({ ...ended, turnId: TurnId.make("t-ghost") })
+      expect((yield* Fiber.join(later))._tag).toBe("Succeeded")
+    }))
+})
+
+describe("Session.optionsProblem", () => {
+  it("rejects non-positive watchdog idle/toolIdle and negative grace", () => {
+    expect(Session.optionsProblem({ watchdog: { idle: 0 } })).toMatch(/watchdog\.idle/)
+    expect(Session.optionsProblem({ watchdog: { idle: "-1 seconds" } })).toMatch(/watchdog\.idle/)
+    expect(Session.optionsProblem({ watchdog: { idle: "5 seconds", toolIdle: 0 } })).toMatch(/watchdog\.toolIdle/)
+    expect(Session.optionsProblem({ watchdog: { idle: "5 seconds", grace: "-1 millis" } })).toMatch(/watchdog\.grace/)
+    expect(Session.optionsProblem({ watchdog: { idle: "5 seconds", toolIdle: "10 seconds", grace: 0 } })).toBeNull()
+  })
 })
 
 describe("Recorder", () => {
@@ -168,6 +199,7 @@ describe("Recorder", () => {
       )
       const lines = readFileSync(path, "utf8").trim().split("\n").map((l) => JSON.parse(l).i)
       expect(lines).toEqual(Array.from({ length: 101 }, (_, i) => i))
+      if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600)
       // Truncated by the next recorder; appended to without `truncate`.
       writeFileSync(path, "{\"i\":-1}\n")
       yield* Recorder.make(path, { truncate: false }).pipe(Effect.map((r) => r.record({ i: 0 })), Effect.scoped)
