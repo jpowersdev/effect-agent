@@ -19,11 +19,11 @@ import {
   writeFileSync
 } from "node:fs"
 import { join } from "node:path"
-import { Agent, refuseTool, type RunOptions } from "../src/Agent.ts"
+import { Agent, refuseTool, type SessionOptions } from "../src/Agent.ts"
 import type { AgentSession } from "../src/AgentSession.ts"
 import { CodexAgent, CodexAppServer } from "../src/codex/index.ts"
 import type * as P from "../src/codex/protocol.ts"
-import { AgentHosts, DetachedAgent } from "../src/host/index.ts"
+import { DetachedAgent } from "../src/host/index.ts"
 import { host } from "./support/hostCommand.ts"
 import * as Mock from "./support/mockResponses.ts"
 import { tmpRoot } from "./support/node.ts"
@@ -36,7 +36,7 @@ interface Sandbox {
   readonly cwd: string
   readonly home: string
   readonly marker: string
-  readonly run: (options?: Partial<RunOptions>) => RunOptions
+  readonly run: (options?: Partial<SessionOptions>) => SessionOptions
 }
 
 const roots: Array<string> = []
@@ -535,7 +535,7 @@ describe.skipIf(!hasCodex)("hooks on a real app-server", () => {
           Effect.provide(CodexAppServer.layer({ args: mock.args }).pipe(Layer.provideMerge(NodeServices.layer))),
           Effect.orDie
         )
-        const plainTurn = (options: Partial<RunOptions> = {}) =>
+        const plainTurn = (options: Partial<SessionOptions> = {}) =>
           withAgent(
             mock,
             Effect.gen(function*() {
@@ -726,7 +726,7 @@ describe.skipIf(!hasCodex)("hooks on a detached session", () => {
         const box = sandbox()
         mock.script.push(execCommand(`echo x > ${box.marker}`))
         yield* Effect.gen(function*() {
-          const hosts = yield* AgentHosts
+          const hosts = yield* DetachedAgent.SessionHosts
           const hooks = { beforeTool: () => Effect.succeedNone }
           for (
             const needs of [{ hooks }, { disable: { tools: ["apply_patch"] } }, { disable: { askUser: true } }, {
@@ -766,7 +766,7 @@ describe.skipIf(!hasCodex)("hooks on a detached session", () => {
         const codexPath = codexWithPolicy(box)
         mock.script.push(execCommand(`echo x > ${box.marker}`))
         yield* Effect.gen(function*() {
-          const hosts = yield* AgentHosts
+          const hosts = yield* DetachedAgent.SessionHosts
           const hooks = { beforeTool: () => Effect.succeedNone }
           // The host retries these without the hooks a client might want, and their own `disable` fails that too.
           for (
@@ -1071,7 +1071,7 @@ const turnIn = (session: AgentSession) =>
     return text
   })
 
-const opened = (options: Partial<RunOptions>, box: Sandbox) =>
+const opened = (options: Partial<SessionOptions>, box: Sandbox) =>
   Effect.gen(function*() {
     return yield* (yield* Agent).open(box.run({ model: "asks", ...options }))
   })

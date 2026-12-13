@@ -1,5 +1,5 @@
 /**
- * `RunOptions.fork` on the real `claude` and `codex`, against local stand-ins
+ * `SessionOptions.fork` on the real `claude` and `codex`, against local stand-ins
  * for the model: free and offline, with throwaway config. A fork goes on with
  * a copy of the session under a new id, and the session it copied is not
  * written to. Skipped for Codex where there is no `codex`; Claude's CLI comes
@@ -11,7 +11,7 @@ import { Effect, Fiber, Layer, Option, type Scope, Stream } from "effect"
 import { spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
-import { Agent, type RunOptions } from "../src/Agent.ts"
+import { Agent, type SessionOptions } from "../src/Agent.ts"
 import { ClaudeAgent, ClaudeSdk } from "../src/claude/index.ts"
 import { CodexAgent, CodexAppServer } from "../src/codex/index.ts"
 import { DetachedAgent } from "../src/host/index.ts"
@@ -31,7 +31,7 @@ afterAll(() => {
 })
 
 interface World {
-  readonly run: (options?: Partial<RunOptions>) => RunOptions
+  readonly run: (options?: Partial<SessionOptions>) => SessionOptions
   readonly layer: Layer.Layer<Agent>
   /** The same provider in a session host. */
   readonly detached: Layer.Layer<Agent>
@@ -100,7 +100,7 @@ const providers = [
 ] as const
 
 /** One turn on a session opened with `options`: its id, where it is stored, and its `SessionStarted`. */
-const turn = (options: RunOptions) =>
+const turn = (options: SessionOptions) =>
   Effect.gen(function*() {
     const session = yield* (yield* Agent).open(options)
     const events = yield* session.subscribe
@@ -110,7 +110,7 @@ const turn = (options: RunOptions) =>
     const all = yield* Fiber.join(collected)
     const started = all.find((event) => event._tag === "SessionStarted")
     if (started === undefined) return yield* Effect.die("no SessionStarted")
-    return { sessionId: session.sessionId, location: Option.getOrUndefined(session.location), started }
+    return { sessionId: session.sessionId, location: Option.getOrUndefined(session.transcriptPath), started }
   }).pipe(Effect.scoped)
 
 describe.each(providers)("$name", (provider) => {

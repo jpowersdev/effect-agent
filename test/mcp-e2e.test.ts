@@ -1,5 +1,5 @@
 /**
- * `RunOptions.mcp` on the real `claude` and `codex`, with permissions bypassed
+ * `SessionOptions.mcp` on the real `claude` and `codex`, with permissions bypassed
  * as in every session, against local stand-ins for the model: free and
  * offline. The machine's MCP setup is a throwaway config dir whose only server
  * is `support/mcpServer.ts`, which logs every call that reaches it, so no test
@@ -12,10 +12,10 @@ import { Effect, Layer, Option, type Scope } from "effect"
 import { spawnSync } from "node:child_process"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { Agent, type RunOptions } from "../src/Agent.ts"
+import { Agent, type SessionOptions } from "../src/Agent.ts"
 import { ClaudeAgent, ClaudeSdk } from "../src/claude/index.ts"
 import { CodexAgent, CodexAppServer } from "../src/codex/index.ts"
-import { AgentHosts, DetachedAgent } from "../src/host/index.ts"
+import { DetachedAgent } from "../src/host/index.ts"
 import { host } from "./support/hostCommand.ts"
 import * as McpHttpServer from "./support/mcpHttpServer.ts"
 import * as MockMessages from "./support/mockMessages.ts"
@@ -34,9 +34,9 @@ afterAll(() => {
 /** A session on one provider whose machine has one MCP server, `fixture`. */
 interface World {
   readonly root: string
-  readonly run: (options?: Partial<RunOptions>) => RunOptions
+  readonly run: (options?: Partial<SessionOptions>) => SessionOptions
   readonly local: Layer.Layer<Agent>
-  readonly detached: Layer.Layer<Agent | AgentHosts>
+  readonly detached: Layer.Layer<Agent | DetachedAgent.SessionHosts>
   /** The model's next reply calls `tool` on `server` (default the fixture). */
   readonly callMcp: (tool: string, input?: unknown, server?: string) => void
   /** The model's next reply reads one of the fixture's resources. */
@@ -159,7 +159,7 @@ const providers = [
   { name: "codex", world: () => codex(), skip: !hasCodex }
 ] as const
 
-const turn = (options: RunOptions) =>
+const turn = (options: SessionOptions) =>
   Effect.gen(function*() {
     const session = yield* (yield* Agent).open(options)
     yield* session.turn("go")
@@ -304,7 +304,7 @@ for (const p of providers) {
         Effect.gen(function*() {
           const w = yield* p.world()
           yield* Effect.gen(function*() {
-            const hosts = yield* AgentHosts
+            const hosts = yield* DetachedAgent.SessionHosts
             w.callMcp("read_note")
             w.callMcp("send_note", { text: "hi" })
             const session = yield* hosts.open(w.run({ mcp: clerk }))

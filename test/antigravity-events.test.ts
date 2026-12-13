@@ -1,10 +1,10 @@
 import { describe, expect, it } from "@effect/vitest"
 import { DateTime, Option } from "effect"
-import { usableFor } from "../src/Agent.ts"
 import { AntigravityRpcError, redactForRecording } from "../src/antigravity/AntigravityAcp.ts"
 import * as Events from "../src/antigravity/AntigravityEvents.ts"
 import type * as P from "../src/antigravity/protocol.ts"
 import { TurnId } from "../src/Turn.ts"
+import { isUsableFor } from "../src/UsageLimit.ts"
 
 const sid = "sess-1"
 const turnId = TurnId.make("turn-1")
@@ -367,7 +367,7 @@ describe("AntigravityEvents", () => {
     expect(nearLimit.windows[0].usedPercent).toBeLessThan(100)
     expect(nearLimit.windows[1].usedPercent).toBeLessThan(100)
     expect(nearLimit.windows[2].usedPercent).toBeLessThan(100)
-    expect(usableFor(nearLimit, "gemini-4-neon")).toBe(true)
+    expect(isUsableFor(nearLimit, "gemini-4-neon")).toBe(true)
 
     // Negative token counts are rejected rather than reducing totals
     expect(Events.toTokenUsage({ inputTokens: -10, outputTokens: -50, cachedReadTokens: -5, thoughtTokens: -2 }))

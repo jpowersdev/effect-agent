@@ -23,7 +23,9 @@ import {
 } from "effect"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { ClaudeAgent, ClaudeReplay, ClaudeSdk } from "../src/claude/index.ts"
+import * as ClaudeAgent from "../src/claude/ClaudeAgent.ts"
+import * as ClaudeSdk from "../src/claude/ClaudeSdk.ts"
+import { ClaudeReplay } from "../src/claude/index.ts"
 import { AccountStatus, Agent, AgentEvent, Launcher, refuseTool, SessionId, TurnId } from "../src/index.ts"
 import { standIn } from "./support/fixture.ts"
 import { tmpRoot } from "./support/node.ts"
@@ -110,7 +112,7 @@ describe("ClaudeAgent.buildEnv", () => {
 })
 
 describe("ClaudeAgent.buildOptions", () => {
-  it("maps RunOptions with permissions off and MCP isolated", () => {
+  it("maps SessionOptions with permissions off and MCP isolated", () => {
     const options = ClaudeAgent.buildOptions(
       {
         cwd: "/tmp/x",

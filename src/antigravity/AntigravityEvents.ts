@@ -6,7 +6,7 @@
  * @since 0.12.0
  */
 import { Array as Arr, DateTime, Number as Num, Option, pipe, Predicate, String as Str } from "effect"
-import type { AccountStatus, RunSettings } from "../Agent.ts"
+import type { AccountStatus, SessionSettings } from "../Agent.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import * as Json from "../internal/json.ts"
 import * as Mcp from "../internal/mcp.ts"
@@ -26,7 +26,7 @@ import {
   UsageLimited
 } from "../Turn.ts"
 import type { TokenUsage } from "../Usage.ts"
-import type { LimitWindow, LimitWindowStatus } from "../UsageLimit.ts"
+import type { LimitWindowKind, LimitWindowStatus } from "../UsageLimit.ts"
 import type { AntigravityRpcError, ProcessExit } from "./AntigravityAcp.ts"
 import * as P from "./protocol.ts"
 
@@ -303,12 +303,12 @@ export interface MapState {
   blockSeq: number
   /** All flushed assistant text blocks in the current turn. */
   readonly turnTexts: Array<string>
-  readonly stream?: RunSettings["stream"]
+  readonly stream?: SessionSettings["stream"]
   readonly knownServers?: ReadonlySet<string>
 }
 
 /** @since 0.12.0 */
-export const makeMapState = (stream?: RunSettings["stream"], knownServers?: ReadonlySet<string>): MapState => ({
+export const makeMapState = (stream?: SessionSettings["stream"], knownServers?: ReadonlySet<string>): MapState => ({
   announced: new Set(),
   completed: new Set(),
   lastHeartbeatMs: -Infinity,
@@ -505,7 +505,7 @@ const parseDateTime = (value: unknown): DateTime.Utc | null => {
   return null
 }
 
-const parseLimitWindow = (value: unknown): LimitWindow => {
+const parseLimitWindow = (value: unknown): LimitWindowKind => {
   if (typeof value !== "string") return "other"
   const lower = Str.toLowerCase(value)
   if (
@@ -627,7 +627,7 @@ export const classifyRpcError = (error: AntigravityRpcError, ctx: OutcomeContext
     dataResetsAt !== undefined ||
     /quota|usage limit|resource_exhausted|weekly limit|five.?hour|5.?hour/i.test(msg)
   ) {
-    const window: LimitWindow = dataWindow !== undefined
+    const window: LimitWindowKind = dataWindow !== undefined
       ? parseLimitWindow(dataWindow)
       : /week|7.?day/i.test(msg)
       ? "weekly"

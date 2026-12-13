@@ -1,5 +1,5 @@
 /**
- * `RunOptions.mcp` on Claude Code with the real model, in process and
+ * `SessionOptions.mcp` on Claude Code with the real model, in process and
  * detached, with permissions bypassed as in every session:
  *
  *   node scripts/live-mcp.ts
@@ -22,9 +22,10 @@ import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
-import { ClaudeAgent, ClaudeSdk } from "../src/claude/index.ts"
-import { AgentHosts, DetachedAgent } from "../src/host/index.ts"
-import { Agent, type AgentEvent, type RunOptions, SessionId } from "../src/index.ts"
+import * as ClaudeAgent from "../src/claude/ClaudeAgent.ts"
+import { ClaudeSdk } from "../src/claude/index.ts"
+import { DetachedAgent } from "../src/host/index.ts"
+import { Agent, type AgentEvent, SessionId, type SessionOptions } from "../src/index.ts"
 import { host } from "../test/support/hostCommand.ts"
 
 const fixture = join(import.meta.dirname, "..", "test", "support", "mcpServer.ts")
@@ -71,7 +72,7 @@ writeFileSync(
 const reached = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter((l) => l !== "") : [])
 const reset = () => rmSync(log, { force: true })
 
-const run: RunOptions = {
+const run: SessionOptions = {
   cwd,
   model: "claude-haiku-5-5",
   env: {
@@ -125,7 +126,10 @@ const preflight = Effect.promise(async () => {
 )
 
 /** One turn of `prompt`; checks that read_note ran, send_note never reached the server, and the model got the reason. */
-const scenario = (name: string, layer: Layer.Layer<Agent | AgentHosts> | Layer.Layer<Agent>) =>
+const scenario = (
+  name: string,
+  layer: Layer.Layer<Agent | DetachedAgent.SessionHosts> | Layer.Layer<Agent>
+) =>
   Effect.gen(function*() {
     reset()
     const events: Array<AgentEvent> = []

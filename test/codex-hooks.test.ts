@@ -1,5 +1,5 @@
 /**
- * The relay between Codex's command hooks and `RunOptions.hooks`: the plan,
+ * The relay between Codex's command hooks and `SessionOptions.hooks`: the plan,
  * the answers, and a real relay process talking to a real socket.
  */
 import { describe, expect, it } from "@effect/vitest"

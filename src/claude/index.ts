@@ -12,7 +12,7 @@
  * @since 0.1.0
  * @category modules
  */
-export * as ClaudeAgent from "./ClaudeAgent.ts"
+export * as ClaudeAgent from "./agent.ts"
 
 /**
  * `ClaudeSdk` without a process: plays back a JSONL recording.
@@ -28,4 +28,4 @@ export * as ClaudeReplay from "./ClaudeReplay.ts"
  * @since 0.1.0
  * @category modules
  */
-export * as ClaudeSdk from "./ClaudeSdk.ts"
+export * as ClaudeSdk from "./sdk.ts"

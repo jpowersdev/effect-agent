@@ -18,9 +18,9 @@ import type {
   AgentEvent,
   AgentSession,
   MessageId,
-  RunOptions,
   SessionError,
   SessionNotFound,
+  SessionOptions,
   TurnFailure,
   TurnSucceeded
 } from "../src/index.ts"
@@ -35,7 +35,7 @@ const cwd = `${ROOT}/work`
 mkdirSync(cwd, { recursive: true })
 mkdirSync(`${ROOT}/rec`, { recursive: true })
 
-const base: RunOptions = { cwd, effort: "low", appendSystemPrompt: "Keep every reply under ten words." }
+const base: SessionOptions = { cwd, effort: "low", appendSystemPrompt: "Keep every reply under ten words." }
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -82,7 +82,7 @@ const is = <T extends AgentEvent["_tag"]>(tag: T) => (e: AgentEvent): e is Extra
 
 const recPath = (name: string) => `${ROOT}/rec/${name}.jsonl`
 
-const agentLayer = (name: string, options: CodexAgent.CodexAgentOptions = {}) =>
+const agentLayer = (name: string, options: CodexAgent.Options = {}) =>
   CodexAgent.layer(options).pipe(
     Layer.provide(CodexAppServer.layer({ record: recPath(name) })),
     Layer.provide(NodeServices.layer)
@@ -156,7 +156,7 @@ const simple: Scenario = Effect.gen(function*() {
   check(/pong/i.test(result.finalText), `finalText was ${result.finalText}`)
   const started = events.find(is("SessionStarted"))
   check(started?.version !== null && started?.model !== null, "SessionStarted version/model")
-  check(Option.isSome(session.location), "location")
+  check(Option.isSome(session.transcriptPath), "transcriptPath")
   const ended = yield* waitFor(events, is("TurnEnded"))
   check(ended.usage !== null && ended.usage.inputTokens > 0, "usage on TurnEnded")
   check(events.some(is("MessageLanded")), "MessageLanded")
@@ -597,7 +597,7 @@ const history: Scenario = Effect.gen(function*() {
       yield* s.turn("Run the shell command `echo history-probe` and then reply with the word done.")
       yield* s.turn("Reply with the word pong.")
       yield* s.end
-      return { sessionId: s.sessionId, location: Option.getOrThrow(s.location) }
+      return { sessionId: s.sessionId, location: Option.getOrThrow(s.transcriptPath) }
     })
   )
   const before = statSync(location)
@@ -727,7 +727,7 @@ const askUser: Scenario = Effect.gen(function*() {
   const asking = { ...base, model: "gpt-6-luna" }
   const prompt =
     `This tests a tool. Before you reply, call request_user_input_async once, with exactly {"questions":[{"title":"Red or blue?","options":["Red","Blue"]}]}. Don't wait for an answer, and whatever it returns, then reply with what it returned.`
-  const run = (options: Partial<RunOptions>) =>
+  const run = (options: Partial<SessionOptions>) =>
     Effect.gen(function*() {
       const attempted: Array<string> = []
       const beforeTool = (call: { readonly name: string }) =>

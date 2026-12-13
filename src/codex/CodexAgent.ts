@@ -11,15 +11,15 @@
  * ```
  *
  * Every thread runs with approvals off (`approvalPolicy: "never"`) and, unless
- * `CodexAgentOptions.sandbox` says otherwise, the sandbox off
+ * `CodexAgent.Options.sandbox` says otherwise, the sandbox off
  * (`sandbox: "danger-full-access"`), without the
  * built-in `codex_apps`, and asks for no configured MCP servers unless
- * `RunOptions.mcp` is set. Codex 0.162.1 ignores that request for the servers
+ * `SessionOptions.mcp` is set. Codex 0.162.1 ignores that request for the servers
  * in `config.toml` (and any per-session `mcp_servers` setting), so only `mcp`
  * stops their calls.
  *
  * `status` and `history` each start a short-lived app-server (through the
- * `Launcher`, if any) and stop it before returning. `RunOptions.hooks`, and
+ * `Launcher`, if any) and stop it before returning. `SessionOptions.hooks`, and
  * tools `disable` can't remove, go through Codex's command hooks (see
  * `CodexHooks`).
  *
@@ -44,7 +44,7 @@ import {
   Scope,
   Stream
 } from "effect"
-import { type AccountStatus, Agent, type Capabilities, type Effort, type RunOptions } from "../Agent.ts"
+import { type AccountStatus, Agent, type Capabilities, type Effort, type SessionOptions } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import { type AgentSession, type SessionClosed, SessionId, SessionNotFound } from "../AgentSession.ts"
@@ -71,31 +71,37 @@ import * as PricingRef from "./CodexPricingRef.ts"
 import * as SandboxSchema from "./CodexSandboxSchema.ts"
 import * as P from "./protocol.ts"
 
-const provider = "codex"
+/**
+ * The `Capabilities.provider` name.
+ *
+ * @since 0.13.0
+ * @category constants
+ */
+export const provider = "codex"
 
 /**
  * Options for `make` and `layer`.
  *
- * @since 0.1.0
+ * @since 0.13.0
  * @category models
  */
-export interface CodexAgentOptions {
+export interface Options {
   /**
    * Extra per-thread config overrides (dotted config.toml keys). effect-agent's own settings win on conflict.
    * `open` fails if a session needs hooks and this would stop them (`features.hooks = false`, or any `hooks` key).
    */
   readonly config?: Readonly<Record<string, P.JsonValue>>
-  /** Environment variables for every session, status, and history call (`RunOptions.env` overrides). */
+  /** Environment variables for every session, status, and history call (`SessionOptions.env` overrides). */
   readonly env?: Readonly<Record<string, string | undefined>>
-  /** Default for `RunOptions.watchdog.grace` (10 seconds when neither is set). */
-  readonly stallGrace?: Duration.Input
+  /** Default for `SessionOptions.watchdog.grace` (10 seconds when neither is set). */
+  readonly watchdogGrace?: Duration.Input
   /** Codex's sandbox for the commands the agent runs; none (`danger-full-access`) when omitted. See `CodexSandbox`. */
   readonly sandbox?: CodexSandbox
 }
 
 /**
  * Codex's sandbox for the commands the agent runs, for
- * `CodexAgentOptions.sandbox`. Approvals are always `never`: nobody is there
+ * `CodexAgent.Options.sandbox`. Approvals are always `never`: nobody is there
  * to approve, so a command the sandbox stops fails, and the model is told.
  *
  * - `danger-full-access`: no sandbox, as when `sandbox` is omitted.
@@ -117,7 +123,7 @@ export interface CodexAgentOptions {
  * ```ts
  * import { CodexAgent } from "@jpowersdev/effect-agent/codex"
  *
- * const options: CodexAgent.CodexAgentOptions = {
+ * const options: CodexAgent.Options = {
  *   sandbox: { mode: "workspace-write", mcpServerTools: "approve" }
  * }
  * ```
@@ -179,7 +185,7 @@ export const defaultPricesAsOf: string = Prices.asOf
 export const CodexPricing: Context.Reference<Pricing.PriceTable> = PricingRef.CodexPricing
 
 // ---------------------------------------------------------------------------
-// RunOptions -> app-server params (pure)
+// SessionOptions -> app-server params (pure)
 // ---------------------------------------------------------------------------
 
 /**
@@ -268,7 +274,7 @@ export const mcpResourceTools: ReadonlyArray<string> = [
  *
  * @internal
  */
-export const refusedTools = (options: RunOptions): ReadonlyArray<string> => [
+export const refusedTools = (options: SessionOptions): ReadonlyArray<string> => [
   ...new Set([
     ...Arr.filter(options.disable?.tools ?? [], (name) => toolSwitches[name] === undefined),
     ...(options.disable?.askUser === true ? askUserTools : []),
@@ -278,10 +284,13 @@ export const refusedTools = (options: RunOptions): ReadonlyArray<string> => [
 ]
 
 /**
- * `RunSettings.mcpServers` as Codex's `mcp_servers` config, their tools
+ * `SessionSettings.mcpServers` as Codex's `mcp_servers` config, their tools
  * approved where the sandbox says so (`CodexSandbox`).
  */
-const codexServers = (servers: NonNullable<RunOptions["mcpServers"]>, approve: boolean): Record<string, P.JsonValue> =>
+const codexServers = (
+  servers: NonNullable<SessionOptions["mcpServers"]>,
+  approve: boolean
+): Record<string, P.JsonValue> =>
   pipe(
     servers,
     Record.toEntries,
@@ -309,7 +318,7 @@ const codexServers = (servers: NonNullable<RunOptions["mcpServers"]>, approve: b
  * @internal
  */
 export const threadRequest = (
-  options: Pick<RunOptions, "resume" | "fork">,
+  options: Pick<SessionOptions, "resume" | "fork">,
   overrides: P.ThreadOverrides
 ):
   | { readonly method: "thread/start"; readonly params: P.ThreadStartParams }
@@ -323,12 +332,12 @@ export const threadRequest = (
 
 /**
  * The `turn/start` for one message. Codex takes an output schema per turn, and a session with
- * `RunOptions.outputSchema` sends it on every one, so each turn is held to it as Claude's are.
+ * `SessionOptions.outputSchema` sends it on every one, so each turn is held to it as Claude's are.
  *
  * @internal
  */
 export const turnStartParams = (
-  options: Pick<RunOptions, "effort" | "outputSchema">,
+  options: Pick<SessionOptions, "effort" | "outputSchema">,
   threadId: string,
   message: { readonly input: Parameters<typeof textInput>[0]; readonly messageId: MessageId }
 ): P.TurnStartParams => ({
@@ -345,7 +354,7 @@ export const turnStartParams = (
  * @internal
  */
 export const threadOverrides = (
-  options: RunOptions,
+  options: SessionOptions,
   extraConfig: Readonly<Record<string, P.JsonValue>> = {},
   sandbox: CodexSandbox = { mode: "danger-full-access" }
 ): P.ThreadOverrides => {
@@ -400,7 +409,7 @@ export const isNestingMarker: (name: string) => boolean = Env.isNestingMarker
 /**
  * The env overrides for app-server (applied over the host env by the
  * spawner): nesting markers and Claude Code's credentials removed (Codex
- * would pass them to every command it runs), then `RunOptions.env`.
+ * would pass them to every command it runs), then `SessionOptions.env`.
  *
  * @internal
  */
@@ -500,9 +509,9 @@ export interface StepContext {
   readonly nowMs: number
   /** `mapNotification`'s own bookkeeping (announced tool calls, heartbeat throttle, rate limits). */
   readonly mapState: Events.MapState
-  /** `RunOptions.spendCapUsd`, when there is a price to estimate spend with. */
+  /** `SessionOptions.spendCapUsd`, when there is a price to estimate spend with. */
   readonly cap: { readonly capUsd: number; readonly price: Pricing.ModelPrice } | null
-  /** The session has `RunOptions.outputSchema`, sent with every `turn/start`. */
+  /** The session has `SessionOptions.outputSchema`, sent with every `turn/start`. */
   readonly structured?: boolean
 }
 
@@ -1036,8 +1045,8 @@ const deathOf = (exit: ProcessExit) =>
 
 const openSession = Effect.fn("CodexAgent.open")(function*(
   server: CodexAppServer["Service"],
-  agentOptions: CodexAgentOptions,
-  options: RunOptions,
+  agentOptions: Options,
+  options: SessionOptions,
   trustCache: TrustCache,
   sessionScope: Scope.Closeable
 ) {
@@ -1112,7 +1121,11 @@ const openSession = Effect.fn("CodexAgent.open")(function*(
   }
   const cap = capUsd !== undefined && price !== undefined ? { capUsd, price } : null
 
-  const runtime = yield* Session.make({ provider, watchdog: options.watchdog, stallGrace: agentOptions.stallGrace })
+  const runtime = yield* Session.make({
+    provider,
+    watchdog: options.watchdog,
+    watchdogGrace: agentOptions.watchdogGrace
+  })
   const { turns } = runtime
   const scope = yield* Effect.scope
   yield* runtime.emit({
@@ -1758,7 +1771,7 @@ const openSession = Effect.fn("CodexAgent.open")(function*(
   return {
     sessionId: SessionId.make(threadId),
     provider,
-    location: Option.fromNullishOr(started.thread.path),
+    transcriptPath: Option.fromNullishOr(started.thread.path),
     pid: Effect.map(conn.exited, (exited) => (Option.isSome(exited) ? Option.none() : Option.fromNullishOr(conn.pid))),
     subscribe: runtime.subscribe,
     events: Stream.unwrap(runtime.subscribe),
@@ -1864,7 +1877,7 @@ export const readHistory = (
  * @since 0.1.0
  * @category constructors
  */
-export const make = (options: CodexAgentOptions = {}) =>
+export const make = (options: Options = {}) =>
   Effect.gen(function*() {
     const server = yield* CodexAppServer
     // For the hook relay's socket directory: sessions then need no services of their own.
@@ -1934,5 +1947,5 @@ export const make = (options: CodexAgentOptions = {}) =>
  * @category layers
  */
 export const layer = (
-  options: CodexAgentOptions = {}
+  options: Options = {}
 ): Layer.Layer<Agent, never, CodexAppServer | FileSystem.FileSystem | Path.Path> => Layer.effect(Agent, make(options))

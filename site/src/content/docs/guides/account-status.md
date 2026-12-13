@@ -33,13 +33,13 @@ const resets = status.windows
 ## Check a specific model
 
 Some windows cap one model family, such as Fable, and a full one doesn't make the
-account unusable: other models still run. `usableFor` checks the model you're about to
+account unusable: other models still run. `isUsableFor` checks the model you're about to
 use.
 
 ```ts
-import { usableFor } from "@jpowersdev/effect-agent"
+import { isUsableFor } from "@jpowersdev/effect-agent"
 
-if (usableFor(status, "claude-fable-5-1")) {
+if (isUsableFor(status, "claude-fable-5-1")) {
   yield* dispatch(task)
 }
 ```

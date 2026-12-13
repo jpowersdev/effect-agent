@@ -1,5 +1,5 @@
 /**
- * Session-scoped tool refusal, MCP isolation, and `RunOptions.mcp` allow/deny
+ * Session-scoped tool refusal, MCP isolation, and `SessionOptions.mcp` allow/deny
  * enforcement for Antigravity, built on `agy acp --gemini-dir <tempdir>` and
  * Antigravity's documented `config/hooks.json` (`PreToolUse`) and
  * `config/mcp_config.json` files.
@@ -8,9 +8,9 @@
  * - `antigravity-cli` is symlinked to the user's real `~/.gemini/antigravity-cli`
  *   so authentication, saved conversations (`resume`, `fork`, `history`),
  *   artifacts, and CLI settings stay in place untouched.
- * - `config/mcp_config.json` is empty (`{"mcpServers":{}}`) when `RunOptions.mcp`
+ * - `config/mcp_config.json` is empty (`{"mcpServers":{}}`) when `SessionOptions.mcp`
  *   is omitted (so global MCP servers never connect), or symlinked to the user's
- *   real `~/.gemini/config/mcp_config.json` when `RunOptions.mcp` is set.
+ *   real `~/.gemini/config/mcp_config.json` when `SessionOptions.mcp` is set.
  * - `config/hooks.json` merges any existing user hooks with an `effect-agent`
  *   entry whose `PreToolUse` hooks:
  *   - hard-refuse `disable.askUser`, `disable.subagents`, `disable.tools`, and
@@ -39,7 +39,7 @@ import {
   String as Str,
   Tracer
 } from "effect"
-import type { RunOptions } from "../Agent.ts"
+import type { SessionOptions } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import * as Json from "../internal/json.ts"
 import * as Mcp from "../internal/mcp.ts"
@@ -88,7 +88,7 @@ export const mcpResourceTools: ReadonlyArray<string> = ["list_resources", "read_
  *
  * @internal
  */
-export const refusedTools = (options: Pick<RunOptions, "disable">): ReadonlyArray<string> => [
+export const refusedTools = (options: Pick<SessionOptions, "disable">): ReadonlyArray<string> => [
   ...new Set([
     ...(options.disable?.tools ?? []),
     ...(options.disable?.askUser === true ? askUserTools : []),
@@ -246,8 +246,8 @@ export const mcpReadingsOf = (
 }
 
 /**
- * Policy enforced by the MCP relay: either a compiled `RunOptions.mcp` glob
- * policy, or a set of session-only `RunOptions.mcpServers` names when `mcp` is
+ * Policy enforced by the MCP relay: either a compiled `SessionOptions.mcp` glob
+ * policy, or a set of session-only `SessionOptions.mcpServers` names when `mcp` is
  * omitted.
  *
  * @internal
@@ -322,7 +322,7 @@ interface HookMatcherGroup {
  * @internal
  */
 export const hookEntry = (
-  options: Pick<RunOptions, "disable" | "mcp" | "mcpServers">,
+  options: Pick<SessionOptions, "disable" | "mcp" | "mcpServers">,
   execPath?: string
 ): { readonly entry: { readonly PreToolUse: ReadonlyArray<HookMatcherGroup> }; readonly needsRelay: boolean } => {
   const groups: Array<HookMatcherGroup> = []
@@ -585,7 +585,7 @@ export const indexWorkspacePlugins = (
  * @internal
  */
 export const prepareGeminiDir = (
-  options: Pick<RunOptions, "disable" | "mcp" | "mcpServers"> & { readonly cwd?: string },
+  options: Pick<SessionOptions, "disable" | "mcp" | "mcpServers"> & { readonly cwd?: string },
   homeDir: string | undefined
 ): Effect.Effect<PreparedSessionDir, AgentError, Scope.Scope | FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function*() {

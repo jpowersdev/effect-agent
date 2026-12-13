@@ -52,15 +52,15 @@ program.pipe(
 
 ## Vocabulary
 
-| Noun        | What it is                                                                              | Verbs                                                      |
-| ----------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| **Agent**   | One provider (Claude Code, Codex, or Antigravity), as a service. Its layer picks which. | `open` a session, `status`, `history`, `capabilities`      |
-| **Session** | One agent process working in one directory. It stays open until its scope closes.       | `send`, `turn`, `steer`, `interrupt`, `end`, `subscribe`   |
-| **Message** | Input you give a session, with a `MessageId`.                                           | lands in a turn, or is dropped                             |
-| **Turn**    | The agent's work on a message, from `TurnStarted` to `TurnEnded`.                       | starts, ends with an outcome                               |
-| **Outcome** | How a turn ended: `Succeeded` with its `finalText`, or a failure such as `Stalled`.     | `turn` succeeds with it, or fails with it as a typed error |
-| **Event**   | Something that happened in a session: text, a tool call and its result, a turn ending.  | stream them with `subscribe` or `events`                   |
-| **Host**    | A process of its own for a session, so the session outlives yours.                      | `AgentHosts` can `open`, `attach`, `list`, `events`        |
+| Noun        | What it is                                                                              | Verbs                                                                 |
+| ----------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| **Agent**   | One provider (Claude Code, Codex, or Antigravity), as a service. Its layer picks which. | `open` a session, `status`, `history`, `capabilities`                 |
+| **Session** | One agent process working in one directory. It stays open until its scope closes.       | `send`, `turn`, `steer`, `interrupt`, `end`, `subscribe`              |
+| **Message** | Input you give a session, with a `MessageId`.                                           | lands in a turn, or is dropped                                        |
+| **Turn**    | The agent's work on a message, from `TurnStarted` to `TurnEnded`.                       | starts, ends with an outcome                                          |
+| **Outcome** | How a turn ended: `Succeeded` with its `finalText`, or a failure such as `Stalled`.     | `turn` succeeds with it, or fails with it as a typed error            |
+| **Event**   | Something that happened in a session: text, a tool call and its result, a turn ending.  | stream them with `subscribe` or `events`                              |
+| **Host**    | A process of its own for a session, so the session outlives yours.                      | `DetachedAgent.SessionHosts` can `open`, `attach`, `list`, `eventLog` |
 
 In the example above, `agent.open` starts a session, `session.turn` sends a message and
 waits for its turn to end, and `subscribe` streams the session's events.

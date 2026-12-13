@@ -42,7 +42,7 @@ import {
   String as Str
 } from "effect"
 import { SecureRandom } from "effect/crypto"
-import { type AccountStatus, Agent, type Capabilities, type Effort, type RunOptions } from "../Agent.ts"
+import { type AccountStatus, Agent, type Capabilities, type Effort, type SessionOptions } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import { type AgentSession, type SessionClosed, SessionId, SessionNotFound } from "../AgentSession.ts"
@@ -91,7 +91,7 @@ export type AntigravityMode = "default" | "accept-edits" | "auto" | "plan"
  * @since 0.12.0
  * @category models
  */
-export interface AntigravityAgentOptions {
+export interface Options {
   /**
    * How tool calls are permitted. `bypassPermissions` (the default) passes
    * `--dangerously-skip-permissions` and approves any remaining permission
@@ -109,10 +109,10 @@ export interface AntigravityAgentOptions {
   readonly addDirs?: ReadonlyArray<string>
   /** Pass `--disable-telemetry` to `agy acp`. */
   readonly disableTelemetry?: boolean
-  /** Extra environment variables for `agy acp`; `RunOptions.env` overrides these. */
+  /** Extra environment variables for `agy acp`; `SessionOptions.env` overrides these. */
   readonly env?: Readonly<Record<string, string | undefined>>
-  /** Default for `RunOptions.watchdog.grace` (10 seconds when neither is set). */
-  readonly stallGrace?: Duration.Input
+  /** Default for `SessionOptions.watchdog.grace` (10 seconds when neither is set). */
+  readonly watchdogGrace?: Duration.Input
 }
 
 /**
@@ -167,7 +167,7 @@ const subagentNote = "Do not invoke subagents or use swarm/subagent tools; do th
  *
  * @internal
  */
-export const acpArgs = (options: AntigravityAgentOptions): ReadonlyArray<string> => [
+export const acpArgs = (options: Options): ReadonlyArray<string> => [
   ...(options.permissionMode !== "dontAsk" ? ["--dangerously-skip-permissions"] : []),
   ...(options.sandbox === true ? ["--sandbox"] : []),
   ...(options.agent !== undefined ? ["--agent", options.agent] : []),
@@ -176,11 +176,11 @@ export const acpArgs = (options: AntigravityAgentOptions): ReadonlyArray<string>
 ]
 
 /**
- * `RunOptions.mcpServers` in ACP `McpServer[]` shape.
+ * `SessionOptions.mcpServers` in ACP `McpServer[]` shape.
  *
  * @internal
  */
-export const acpMcpServers = (servers: RunOptions["mcpServers"]): ReadonlyArray<P.AcpMcpServer> =>
+export const acpMcpServers = (servers: SessionOptions["mcpServers"]): ReadonlyArray<P.AcpMcpServer> =>
   pipe(
     servers ?? {},
     Record.toEntries,
@@ -206,7 +206,7 @@ export const acpMcpServers = (servers: RunOptions["mcpServers"]): ReadonlyArray<
  *
  * @internal
  */
-export const appendPromptOf = (options: Pick<RunOptions, "appendSystemPrompt" | "disable">): string | null => {
+export const appendPromptOf = (options: Pick<SessionOptions, "appendSystemPrompt" | "disable">): string | null => {
   const parts = Arr.filter(
     [
       options.appendSystemPrompt,
@@ -224,7 +224,7 @@ export const appendPromptOf = (options: Pick<RunOptions, "appendSystemPrompt" | 
  * @internal
  */
 export const openSessionRequest = (
-  options: RunOptions,
+  options: SessionOptions,
   addDirs?: ReadonlyArray<string>
 ):
   | { readonly method: "session/new"; readonly params: P.SessionNewParams }
@@ -284,7 +284,7 @@ export const thoughtLevelFor = (effort: Effort, available?: ReadonlyArray<string
 
 /**
  * Env overrides for `agy acp`: host nesting markers and Claude credentials
- * removed, then layer env, then per-session `RunOptions.env`.
+ * removed, then layer env, then per-session `SessionOptions.env`.
  *
  * @internal
  */
@@ -400,11 +400,11 @@ const withAutoAuth = <A>(
     })
   )
 
-const hasHooks = (hooks: RunOptions["hooks"]): boolean =>
+const hasHooks = (hooks: SessionOptions["hooks"]): boolean =>
   hooks !== undefined &&
   (hooks.beforeTool !== undefined || hooks.afterTool !== undefined || hooks.beforeStop !== undefined)
 
-const validateOptions = (options: RunOptions): AgentError | null => {
+const validateOptions = (options: SessionOptions): AgentError | null => {
   const common = Session.optionsProblem(options) ?? Mcp.serverNameProblem(options.mcpServers, provider)
   if (common !== null) return agentError(common)
   if (options.outputSchema !== undefined) {
@@ -412,7 +412,7 @@ const validateOptions = (options: RunOptions): AgentError | null => {
   }
   if (hasHooks(options.hooks)) {
     const message =
-      "Antigravity ACP does not support RunOptions.hooks (PreToolUse cannot inject context and PostToolUse has no tool output)"
+      "Antigravity ACP does not support SessionOptions.hooks (PreToolUse cannot inject context and PostToolUse has no tool output)"
     return agentError(`cannot install hooks: ${message}`, Session.HooksNotRun.make({ message }))
   }
   return null
@@ -452,7 +452,7 @@ const applySessionConfig = (
   conn: Connection,
   sessionId: string,
   opened: P.SessionConfigResponse,
-  options: Pick<RunOptions, "model" | "effort">,
+  options: Pick<SessionOptions, "model" | "effort">,
   mode: AntigravityMode | undefined
 ): Effect.Effect<{ readonly model: string | null; readonly pricingModel: string | null }, AgentError> =>
   Effect.gen(function*() {
@@ -679,8 +679,8 @@ type ActorInput =
 
 const openSession = Effect.fn("AntigravityAgent.open")(function*(
   server: AntigravityAcp["Service"],
-  agentOptions: AntigravityAgentOptions,
-  options: RunOptions,
+  agentOptions: Options,
+  options: SessionOptions,
   sessionScope: Scope.Closeable
 ) {
   const invalid = validateOptions(options)
@@ -761,7 +761,11 @@ const openSession = Effect.fn("AntigravityAgent.open")(function*(
     return yield* agentError(`spendCapUsd: no price for model ${model ?? "(unknown)"}`)
   }
 
-  const runtime = yield* Session.make({ provider, watchdog: options.watchdog, stallGrace: agentOptions.stallGrace })
+  const runtime = yield* Session.make({
+    provider,
+    watchdog: options.watchdog,
+    watchdogGrace: agentOptions.watchdogGrace
+  })
   const { turns } = runtime
   const scope = yield* Effect.scope
   yield* runtime.emit({
@@ -1660,7 +1664,7 @@ const openSession = Effect.fn("AntigravityAgent.open")(function*(
   return {
     sessionId: SessionId.make(sessionId),
     provider,
-    location: Option.none(),
+    transcriptPath: Option.none(),
     pid: Effect.map(conn.exited, (exited) => (Option.isSome(exited) ? Option.none() : Option.fromNullishOr(conn.pid))),
     subscribe: runtime.subscribe,
     events: Stream.unwrap(runtime.subscribe),
@@ -1805,7 +1809,7 @@ export const readHistory = (
  * @since 0.12.0
  * @category constructors
  */
-export const make = (options: AntigravityAgentOptions = {}) =>
+export const make = (options: Options = {}) =>
   Effect.gen(function*() {
     const server = yield* AntigravityAcp
     const fs = yield* FileSystem.FileSystem
@@ -1871,5 +1875,5 @@ export const make = (options: AntigravityAgentOptions = {}) =>
  * @category layers
  */
 export const layer = (
-  options: AntigravityAgentOptions = {}
+  options: Options = {}
 ): Layer.Layer<Agent, never, AntigravityAcp | FileSystem.FileSystem | Path.Path> => Layer.effect(Agent, make(options))

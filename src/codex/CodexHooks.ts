@@ -1,8 +1,8 @@
 /**
- * `RunOptions.hooks` and refused tools on Codex, built on its command hooks.
+ * `SessionOptions.hooks` and refused tools on Codex, built on its command hooks.
  *
  * Codex runs a command for each hook, with the call as JSON on stdin, so the
- * functions in `RunOptions.hooks` are reached through a relay: a one-line
+ * functions in `SessionOptions.hooks` are reached through a relay: a one-line
  * script, run by this process's own runtime (node or bun), that sends the call
  * over a unix socket and prints the answer. The socket's path reaches it in an
  * environment variable, so the command is the same for every session.
@@ -11,7 +11,7 @@
  * shell command that exits 2, matched by tool name. The model still sees the
  * tool, and gets the refusal as its result.
  *
- * `RunOptions.mcp` is checked through the relay, so that the session's own
+ * `SessionOptions.mcp` is checked through the relay, so that the session's own
  * process decides each MCP call, but by a command that fails closed: it lets
  * the call run only if the session says so, and refuses it if the session
  * can't be reached, or the runtime can't start. Codex names an MCP tool
@@ -120,7 +120,7 @@ export const relayCommand = (execPath: string = process.execPath): string =>
   `ELECTRON_RUN_AS_NODE=1 BUN_BE_BUN=1 ${shellQuote(execPath)} -e ${shellQuote(relayScript)}`
 
 /**
- * The hook command that checks an MCP call against `RunOptions.mcp`. Anything
+ * The hook command that checks an MCP call against `SessionOptions.mcp`. Anything
  * but the session's `allow`, including a runtime that won't start, exits 2,
  * which refuses the call.
  *

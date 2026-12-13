@@ -19,7 +19,7 @@
  *      again mid-turn: the call still returns that turn's result.
  *   4. B `end`s the session, checks its subscription saw every seq exactly
  *      once across both drops, and that the host's events file (read with
- *      `AgentHosts.events` after the host exited) matches it event for event.
+ *      `DetachedAgent.SessionHosts.eventLog` after the host exited) matches it event for event.
  *   5. It checks the host and agent processes are gone.
  *
  * `hooks`: a detached Claude session whose hooks run in this process. A
@@ -40,8 +40,8 @@ import { spawn } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { AgentHosts, DetachedAgent, HostSpec, type SeqEvent } from "../src/host/index.ts"
-import { type RunOptions, SessionId, TurnId } from "../src/index.ts"
+import { DetachedAgent, type HostProtocol, HostSpec } from "../src/host/index.ts"
+import { SessionId, type SessionOptions, TurnId } from "../src/index.ts"
 import { host } from "../test/support/hostCommand.ts"
 
 const root = "/tmp/effect-agent-live/reattach"
@@ -69,7 +69,7 @@ const isAlive = (pid: number) => {
   }
 }
 
-const options = (provider: Provider): DetachedAgent.DetachedAgentOptions => ({
+const options = (provider: Provider): DetachedAgent.Options => ({
   provider,
   host,
   dir,
@@ -77,7 +77,7 @@ const options = (provider: Provider): DetachedAgent.DetachedAgentOptions => ({
   ...(provider === "claude" && { claude: { model: "claude-haiku-5-5" } })
 })
 
-const run = (provider: Provider): RunOptions => {
+const run = (provider: Provider): SessionOptions => {
   const cwd = join(root, provider, "work")
   mkdirSync(cwd, { recursive: true })
   return {
@@ -118,7 +118,7 @@ const waitFor = (cond: () => boolean, what: string, ms = 60_000) =>
 
 const processA = (provider: Provider) =>
   Effect.gen(function*() {
-    const session = yield* (yield* AgentHosts).open(run(provider))
+    const session = yield* (yield* DetachedAgent.SessionHosts).open(run(provider))
     const events = yield* session.subscribe
     const messageId = yield* session.send(prompt)
     let turnId: string | null = null
@@ -181,13 +181,13 @@ const processB = (provider: Provider) =>
     check(isAlive(a.hostPid), "the host outlived process A")
     if (a.agentPid !== null) check(isAlive(a.agentPid), "the agent process is still running")
 
-    const hosts = yield* AgentHosts
+    const hosts = yield* DetachedAgent.SessionHosts
     const seen = yield* Effect.gen(function*() {
       const session = yield* hosts.attach(SessionId.make(a.sessionId))
       check(session.hostPid === a.hostPid, "attached to the same host")
       const seqAtAttach = yield* session.lastSeq
-      const caughtUp: Array<SeqEvent> = []
-      const reader = yield* session.subscribeFrom(0).pipe(
+      const caughtUp: Array<HostProtocol.SeqEvent> = []
+      const reader = yield* session.eventsFrom(0).pipe(
         Stream.runForEach((e) => Effect.sync(() => caughtUp.push(e))),
         Effect.forkScoped
       )
@@ -259,7 +259,7 @@ const processB = (provider: Provider) =>
       !existsSync(HostSpec.socketPath(dir, a.sessionId)) && !existsSync(HostSpec.manifestPath(dir, a.sessionId)),
       "its socket and manifest are removed"
     )
-    const logged = yield* hosts.events(SessionId.make(a.sessionId)).pipe(Stream.runCollect)
+    const logged = yield* hosts.eventLog(SessionId.make(a.sessionId)).pipe(Stream.runCollect)
     check(
       JSON.stringify(logged.map((e) => [e.seq, e.event._tag])) ===
         JSON.stringify(seen.map((e) => [e.seq, e.event._tag])),
@@ -280,7 +280,7 @@ const secretPrompt =
 const hooksScenario = Effect.gen(function*() {
   console.log("\n== claude: hooks on a detached session ==")
   const t0 = Date.now()
-  const hosts = yield* AgentHosts
+  const hosts = yield* DetachedAgent.SessionHosts
   const base = run("claude")
   const created: Array<string> = []
 
@@ -379,7 +379,7 @@ const hooksScenario = Effect.gen(function*() {
 const askUserScenario = Effect.gen(function*() {
   console.log("\n== codex: disable.askUser on a detached session ==")
   const t0 = Date.now()
-  const hosts = yield* AgentHosts
+  const hosts = yield* DetachedAgent.SessionHosts
   const question =
     `This tests a tool. Before you reply, call request_user_input_async once, with exactly {"questions":[{"title":"Red or blue?","options":["Red","Blue"]}]}. Don't wait for an answer, and whatever it returns, then reply with what it returned.`
   const created: Array<string> = []

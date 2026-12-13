@@ -26,6 +26,7 @@ import {
   Effect,
   Exit,
   Fiber,
+  FileSystem,
   Layer,
   Option,
   pipe,
@@ -50,10 +51,10 @@ import * as P from "./protocol.ts"
 /**
  * One line of a recording.
  *
- * @since 0.12.0
+ * @since 0.13.0
  * @category models
  */
-export type Frame =
+export type RecordLine =
   | { readonly dir: "out" | "in"; readonly msg: P.Message }
   | { readonly dir: "exit"; readonly exitCode: number | null; readonly signal: string | null }
   | { readonly dir: "usage"; readonly usage: P.UsageSnapshot | null }
@@ -70,13 +71,13 @@ const RecordingLine = Schema.Union([
 const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(RecordingLine))
 
 /**
- * Parses JSONL recording text into frames. Throws on a line that isn't one.
+ * Parses JSONL recording text into `RecordLine`s. Throws on a line that isn't one.
  *
- * @since 0.12.0
+ * @since 0.13.0
  * @category testing
  */
-export const parseRecording = (jsonl: string): ReadonlyArray<Frame> =>
-  Arr.flatMap(Str.split(jsonl, "\n"), (line, i): Array<Frame> => {
+export const parse = (jsonl: string): ReadonlyArray<RecordLine> =>
+  Arr.flatMap(Str.split(jsonl, "\n"), (line, i): Array<RecordLine> => {
     if (Str.trim(line) === "") return []
     const fail = () => {
       throw new Error(`line ${i + 1} of the recording is not a recording line: ${Str.slice(0, 200)(line)}`)
@@ -90,7 +91,7 @@ export const parseRecording = (jsonl: string): ReadonlyArray<Frame> =>
 const agentError = (message: string) => AgentError.make({ message, provider: "antigravity" })
 
 /** Outgoing requests and client notifications (`session/cancel`), excluding responses to server requests. */
-const isOutMethod = (f: Frame): f is { dir: "out"; msg: P.Message & { readonly method: string } } =>
+const isOutMethod = (f: RecordLine): f is { dir: "out"; msg: P.Message & { readonly method: string } } =>
   f.dir === "out" && f.msg.method !== undefined
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
@@ -138,7 +139,7 @@ const rewriteMessageIds = (msg: P.Message, map: ReadonlyMap<string, string>): P.
 const messageIdOf = (params: unknown): unknown =>
   Predicate.hasProperty(params, "messageId") ? params.messageId : undefined
 
-const connect = (frames: ReadonlyArray<Frame>, options?: ConnectOptions) =>
+const connect = (frames: ReadonlyArray<RecordLine>, options?: ConnectOptions) =>
   Effect.gen(function*() {
     let cursor = 0
     /** recorded request id -> client request id */
@@ -338,8 +339,8 @@ const connect = (frames: ReadonlyArray<Frame>, options?: ConnectOptions) =>
  * @since 0.12.0
  * @category testing
  */
-export const layer = (recording: string | ReadonlyArray<Frame>): Layer.Layer<AntigravityAcp> => {
-  const frames = typeof recording === "string" ? parseRecording(recording) : recording
+export const layer = (recording: string | ReadonlyArray<RecordLine>): Layer.Layer<AntigravityAcp> => {
+  const frames = typeof recording === "string" ? parse(recording) : recording
   const init = pipe(
     frames,
     Arr.findFirst(
@@ -374,3 +375,17 @@ export const layer = (recording: string | ReadonlyArray<Frame>): Layer.Layer<Ant
     })
   )
 }
+
+/**
+ * `layer` for a recording file, read when the layer is built.
+ *
+ * @since 0.13.0
+ * @category testing
+ */
+export const layerFile = (path: string): Layer.Layer<AntigravityAcp, never, FileSystem.FileSystem> =>
+  // A recording that can't be read is a bug in the caller's setup.
+  Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(path)).pipe(
+    Effect.orDie,
+    Effect.map(layer),
+    Layer.unwrap
+  )

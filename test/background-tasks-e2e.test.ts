@@ -1,5 +1,5 @@
 /**
- * `ClaudeAgentOptions.backgroundTasks` on the real `claude`, against a local
+ * `Options.backgroundTasks` on the real `claude`, against a local
  * stand-in for the model: free and offline. The model asks for a command in
  * the background: by default it goes there, and with `backgroundTasks: false`
  * Bash has no `run_in_background`, so the call is refused.
@@ -24,7 +24,7 @@ afterAll(() => {
 })
 
 /** What the CLI answered the model's background `sleep 1` with. */
-const answer = (options: ClaudeAgent.ClaudeAgentOptions, where: "local" | "detached") =>
+const answer = (options: ClaudeAgent.Options, where: "local" | "detached") =>
   Effect.gen(function*() {
     const mock = yield* MockMessages.make
     const root = mkdtempSync(join(tmpdir(), "ea-bg-claude-"))

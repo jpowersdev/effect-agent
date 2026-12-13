@@ -18,7 +18,19 @@
  *
  * @since 0.1.0
  */
-import { Array as Arr, Deferred, Effect, Layer, Option, pipe, Predicate, Record, Schema, String as Str } from "effect"
+import {
+  Array as Arr,
+  Deferred,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  pipe,
+  Predicate,
+  Record,
+  Schema,
+  String as Str
+} from "effect"
 import { AgentError } from "../AgentError.ts"
 import {
   CodexAppServer,
@@ -33,10 +45,10 @@ import * as P from "./protocol.ts"
 /**
  * One line of a recording.
  *
- * @since 0.1.0
+ * @since 0.13.0
  * @category models
  */
-export type Frame =
+export type RecordLine =
   | { readonly dir: "out" | "in"; readonly msg: P.Message }
   | { readonly dir: "exit"; readonly exitCode: number | null; readonly signal: string | null }
 
@@ -51,13 +63,13 @@ const RecordingLine = Schema.Union([
 const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(RecordingLine))
 
 /**
- * Parses JSONL recording text into frames. Throws on a line that isn't one.
+ * Parses JSONL recording text into `RecordLine`s. Throws on a line that isn't one.
  *
- * @since 0.1.0
+ * @since 0.13.0
  * @category testing
  */
-export const parseRecording = (jsonl: string): ReadonlyArray<Frame> =>
-  Arr.flatMap(Str.split(jsonl, "\n"), (line, i): Array<Frame> => {
+export const parse = (jsonl: string): ReadonlyArray<RecordLine> =>
+  Arr.flatMap(Str.split(jsonl, "\n"), (line, i): Array<RecordLine> => {
     if (Str.trim(line) === "") return []
     const fail = () => {
       throw new Error(`line ${i + 1} of the recording is not a recording line: ${Str.slice(0, 200)(line)}`)
@@ -69,7 +81,7 @@ export const parseRecording = (jsonl: string): ReadonlyArray<Frame> =>
 
 const agentError = (message: string) => AgentError.make({ message, provider: "codex" })
 
-const isOutRequest = (f: Frame): f is { dir: "out"; msg: P.Message } =>
+const isOutRequest = (f: RecordLine): f is { dir: "out"; msg: P.Message } =>
   f.dir === "out" && f.msg.method !== undefined && f.msg.id !== undefined
 
 /** Replace every string found in `map` anywhere in a JSON value. */
@@ -100,7 +112,7 @@ const clientUserMessageIdOf = (params: unknown): unknown =>
 
 const ignore = (): Effect.Effect<void> => Effect.void
 
-const connect = (frames: ReadonlyArray<Frame>) =>
+const connect = (frames: ReadonlyArray<RecordLine>) =>
   Effect.gen(function*() {
     let cursor = 0
     /** recorded request id -> client request id */
@@ -203,8 +215,8 @@ const connect = (frames: ReadonlyArray<Frame>) =>
  * @since 0.1.0
  * @category testing
  */
-export const layer = (recording: string | ReadonlyArray<Frame>): Layer.Layer<CodexAppServer> => {
-  const frames = typeof recording === "string" ? parseRecording(recording) : recording
+export const layer = (recording: string | ReadonlyArray<RecordLine>): Layer.Layer<CodexAppServer> => {
+  const frames = typeof recording === "string" ? parse(recording) : recording
   const init = pipe(
     frames,
     Arr.findFirst((f, i) =>
@@ -225,3 +237,17 @@ export const layer = (recording: string | ReadonlyArray<Frame>): Layer.Layer<Cod
     })
   )
 }
+
+/**
+ * `layer` for a recording file, read when the layer is built.
+ *
+ * @since 0.13.0
+ * @category testing
+ */
+export const layerFile = (path: string): Layer.Layer<CodexAppServer, never, FileSystem.FileSystem> =>
+  // A recording that can't be read is a bug in the caller's setup.
+  Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(path)).pipe(
+    Effect.orDie,
+    Effect.map(layer),
+    Layer.unwrap
+  )

@@ -16,10 +16,10 @@ import {
   type AgentError,
   type AgentEvent,
   type AgentSession,
-  type RunOptions,
   type SessionError,
   SessionId,
   type SessionNotFound,
+  type SessionOptions,
   type TurnFailure
 } from "../src/index.ts"
 
@@ -32,7 +32,7 @@ const cwd = `${ROOT}/work`
 mkdirSync(cwd, { recursive: true })
 mkdirSync(`${ROOT}/rec`, { recursive: true })
 
-const base: RunOptions = { cwd, effort: "low", appendSystemPrompt: "Keep every reply under ten words." }
+const base: SessionOptions = { cwd, effort: "low", appendSystemPrompt: "Keep every reply under ten words." }
 
 const check: (cond: boolean, message: string) => asserts cond = (cond, message) => {
   if (!cond) throw new Error(`ASSERTION FAILED: ${message}`)
@@ -40,7 +40,7 @@ const check: (cond: boolean, message: string) => asserts cond = (cond, message) 
 
 const recPath = (name: string) => `${ROOT}/rec/${name}.jsonl`
 
-const agentLayer = (name: string, options: AntigravityAgent.AntigravityAgentOptions = {}) =>
+const agentLayer = (name: string, options: AntigravityAgent.Options = {}) =>
   AntigravityAgent.layer(options).pipe(
     Layer.provide(AntigravityAcp.layer({ record: recPath(name) })),
     Layer.provide(NodeServices.layer)

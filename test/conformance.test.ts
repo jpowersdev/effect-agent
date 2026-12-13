@@ -11,7 +11,7 @@ import { AntigravityAgent, AntigravityReplay } from "../src/antigravity/index.ts
 import { ClaudeAgent, ClaudeReplay } from "../src/claude/index.ts"
 import { CodexAgent, CodexReplay } from "../src/codex/index.ts"
 import { DetachedAgent } from "../src/host/index.ts"
-import { AccountStatus, Agent, AgentEvent, type AgentSession, type RunOptions, SessionId } from "../src/index.ts"
+import { AccountStatus, Agent, AgentEvent, type AgentSession, SessionId, type SessionOptions } from "../src/index.ts"
 import { host } from "./support/hostCommand.ts"
 import { liveHosts, tmpRoot } from "./support/node.ts"
 
@@ -273,7 +273,7 @@ const outcomes = (events: ReadonlyArray<AgentEvent>) =>
   events.flatMap((e) => (e._tag === "TurnEnded" ? [e.outcome._tag] : []))
 
 for (const provider of [claude, codex, antigravity, detached(claude), detached(codex), detached(antigravity)]) {
-  const base: RunOptions = { cwd: provider.cwd }
+  const base: SessionOptions = { cwd: provider.cwd }
 
   describe(`conformance: ${provider.name}`, { timeout: provider.timeout ?? 5_000 }, () => {
     it.live("a turn succeeds, with a landed message, usage and cost-or-null", () =>

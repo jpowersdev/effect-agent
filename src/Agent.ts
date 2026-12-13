@@ -14,7 +14,7 @@
  *
  * @since 0.1.0
  */
-import { Array as Arr, Context, Effect, Option, pipe, Schema, Scope, String as Str } from "effect"
+import { Context, Effect, Option, Schema, Scope, String as Str } from "effect"
 import type { AgentError } from "./AgentError.ts"
 import type { AgentEvent } from "./AgentEvent.ts"
 import { type AgentSession, SessionId, type SessionNotFound } from "./AgentSession.ts"
@@ -35,7 +35,7 @@ export const Effort = Schema.Literals(["minimal", "low", "medium", "high", "xhig
 export type Effort = typeof Effort.Type
 
 /**
- * An MCP server for `RunSettings.mcpServers`: Streamable HTTP, or a command
+ * An MCP server for `SessionSettings.mcpServers`: Streamable HTTP, or a command
  * speaking MCP on stdio.
  *
  * @since 0.8.0
@@ -62,14 +62,14 @@ export const McpServer = Schema.Union([
 export type McpServer = typeof McpServer.Type
 
 /**
- * Everything in `RunOptions` but `hooks`, as a Schema: plain data that can
+ * Everything in `SessionOptions` but `hooks`, as a Schema: plain data that can
  * be stored or sent to another process (`DetachedAgent` sends it to its host).
  * Durations encode as millis; an `env` value of `undefined` as `null`.
  *
- * @since 0.2.0
+ * @since 0.13.0
  * @category models
  */
-export const RunSettings = Schema.Struct({
+export const SessionSettings = Schema.Struct({
   cwd: Schema.String,
   /**
    * Applied over the host environment. `undefined` removes a variable.
@@ -196,29 +196,29 @@ export const RunSettings = Schema.Struct({
   )
 })
 /**
- * @since 0.2.0
+ * @since 0.13.0
  * @category models
  */
-export type RunSettings = typeof RunSettings.Type
+export type SessionSettings = typeof SessionSettings.Type
 
 /**
- * Options for `Agent.open`: `RunSettings`, plus hooks.
+ * Options for `Agent.open`: `SessionSettings`, plus hooks.
  *
- * @since 0.1.0
+ * @since 0.13.0
  * @category models
  */
-export interface RunOptions extends RunSettings {
+export interface SessionOptions extends SessionSettings {
   /** Callbacks that can add context to the turn. Only where `capabilities.hooks` is true. */
   readonly hooks?: Hooks
 }
 
 /**
- * `RunOptions` without its hooks (functions can't leave the process).
+ * `SessionOptions` without its hooks (functions can't leave the process).
  *
- * @since 0.2.0
+ * @since 0.13.0
  * @category utils
  */
-export const settingsOf = (options: RunOptions): RunSettings => {
+export const toSessionSettings = (options: SessionOptions): SessionSettings => {
   const { hooks: _hooks, ...settings } = options
   return settings
 }
@@ -313,20 +313,20 @@ export const Capabilities = Schema.Struct({
   steer: Schema.Boolean,
   queue: Schema.Boolean,
   resume: Schema.Boolean,
-  /** `RunOptions.fork` works. Absent from a host on a release before 0.10.0. */
-  fork: Schema.optionalKey(Schema.Boolean),
-  /** `RunOptions.outputSchema` works. Absent from a host on a release before 0.10.0. */
-  structuredOutput: Schema.optionalKey(Schema.Boolean),
-  /** `RunOptions.stream` works. Absent from a host on a release before 0.11.0. */
-  stream: Schema.optionalKey(Schema.Boolean),
+  /** `SessionOptions.fork` works. */
+  fork: Schema.Boolean,
+  /** `SessionOptions.outputSchema` works. */
+  structuredOutput: Schema.Boolean,
+  /** `SessionOptions.stream` works. */
+  stream: Schema.Boolean,
   cost: Schema.Literals(["reported", "estimated", "none"]),
   spendCap: Schema.Literals(["native", "estimated", "none"]),
   resetTimes: Schema.Boolean,
   hooks: Schema.Boolean,
-  /** `beforeTool` can refuse a call (`refuseTool`). Absent from a host on a release before 0.7.0. */
-  refuseTool: Schema.optionalKey(Schema.Boolean),
+  /** `beforeTool` can refuse a call (`refuseTool`). */
+  refuseTool: Schema.Boolean,
   reattach: Schema.Boolean,
-  /** Which `RunOptions.disable` settings are enforced (not merely requested). */
+  /** Which `SessionOptions.disable` settings are enforced (not merely requested). */
   disable: Schema.Struct({
     askUser: Schema.Boolean,
     subagents: Schema.Boolean,
@@ -363,50 +363,6 @@ export const AccountStatus = Schema.Struct({
 export type AccountStatus = typeof AccountStatus.Type
 
 /**
- * Whether a limit window applies to `model`: windows without a model apply
- * to all; a per-model window applies when the model id contains its family
- * name (e.g. `claude-fable-5-1` and `fable`).
- *
- * @example
- * ```ts
- * import { appliesTo } from "@jpowersdev/effect-agent"
- * import { Option } from "effect"
- * import assert from "node:assert"
- *
- * const weeklyFable = {
- *   window: "weekly",
- *   label: "seven_day_fable",
- *   usedPercent: 100,
- *   resetsAt: null,
- *   model: Option.some("fable")
- * } as const
- *
- * assert.strictEqual(appliesTo(weeklyFable, "claude-fable-5-1"), true)
- * assert.strictEqual(appliesTo(weeklyFable, "claude-sonnet-5-5"), false)
- * ```
- *
- * @since 0.1.0
- * @category predicates
- */
-export const appliesTo = (window: LimitWindowStatus, model: string): boolean =>
-  Option.match(window.model, {
-    onNone: () => true,
-    onSome: (family) => pipe(model, Str.toLowerCase, Str.includes(Str.toLowerCase(family)))
-  })
-
-/**
- * `status.usable`, and no exhausted per-model window caps `model`. A full
- * per-model window doesn't make the whole account unusable (other models
- * still run), but it does stop a run on that model.
- *
- * @since 0.1.0
- * @category predicates
- */
-export const usableFor = (status: AccountStatus, model: string): boolean =>
-  status.usable &&
-  !Arr.some(status.windows, (w) => Option.isSome(w.model) && appliesTo(w, model) && (w.usedPercent ?? 0) >= 100)
-
-/**
  * Options for `Agent.status`.
  *
  * @since 0.1.0
@@ -414,7 +370,7 @@ export const usableFor = (status: AccountStatus, model: string): boolean =>
  */
 export interface StatusOptions {
   /**
-   * Applied over the host environment like `RunOptions.env`, e.g. to check
+   * Applied over the host environment like `SessionOptions.env`, e.g. to check
    * another account: `{ CLAUDE_CONFIG_DIR: "..." }` or `{ CODEX_HOME: "..." }`.
    */
   readonly env?: Readonly<Record<string, string | undefined>>
@@ -455,7 +411,7 @@ export class Agent extends Context.Service<
   {
     readonly provider: string
     readonly capabilities: Effect.Effect<Capabilities, AgentError>
-    readonly open: (options: RunOptions) => Effect.Effect<AgentSession, SessionNotFound | AgentError, Scope.Scope>
+    readonly open: (options: SessionOptions) => Effect.Effect<AgentSession, SessionNotFound | AgentError, Scope.Scope>
     /** Sign-in and usage-limit status, without running a turn. */
     readonly status: (options?: StatusOptions) => Effect.Effect<AccountStatus, AgentError>
     /**

@@ -11,7 +11,7 @@
  * @since 0.12.0
  * @category modules
  */
-export * as AntigravityAgent from "./AntigravityAgent.ts"
+export * as AntigravityAgent from "./agent.ts"
 
 /**
  * Transport for `agy acp`: newline-delimited JSON-RPC 2.0 (ACP v1) on stdio.
@@ -19,7 +19,7 @@ export * as AntigravityAgent from "./AntigravityAgent.ts"
  * @since 0.12.0
  * @category modules
  */
-export * as AntigravityAcp from "./AntigravityAcp.ts"
+export * as AntigravityAcp from "./acp.ts"
 
 /**
  * An `AntigravityAcp` that replays a recorded session with no process.

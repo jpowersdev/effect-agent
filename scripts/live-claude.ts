@@ -104,7 +104,7 @@ const failureOf = <A, E>(exit: Exit.Exit<A, E>) =>
 
 const pretty = <A, E>(exit: Exit.Exit<A, E>) => (Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "succeeded")
 
-const layerFor = (name: string, options: ClaudeAgent.ClaudeAgentOptions = {}) => {
+const layerFor = (name: string, options: ClaudeAgent.Options = {}) => {
   const path = join(recordings, `${name}.jsonl`)
   rmSync(path, { force: true })
   return ClaudeAgent.layer({ model, ...options }).pipe(
@@ -121,7 +121,7 @@ const cwdFor = (name: string) => {
 
 type Scenario = Effect.Effect<void, AgentError | SessionError | SessionNotFound | TurnFailure, Agent>
 
-const scenarios: Record<string, { readonly run: Scenario; readonly options?: ClaudeAgent.ClaudeAgentOptions }> = {
+const scenarios: Record<string, { readonly run: Scenario; readonly options?: ClaudeAgent.Options }> = {
   "simple-turn": {
     run: Effect.gen(function*() {
       const agent = yield* Agent
@@ -142,9 +142,9 @@ const scenarios: Record<string, { readonly run: Scenario; readonly options?: Cla
             ended?._tag === "TurnEnded" && ended.cost?.source === "reported" && ended.usage !== null,
             "TurnEnded cost/usage"
           )
-          check(Option.isSome(session.location), "location")
+          check(Option.isSome(session.transcriptPath), "transcriptPath")
           yield* session.end
-          const path = Option.getOrThrow(session.location)
+          const path = Option.getOrThrow(session.transcriptPath)
           check(existsSync(path), `transcript at ${path}`)
           check(!processAlive(session.sessionId), "process gone after end")
           console.log("  events:", tags(events).join(" "))

@@ -1,5 +1,5 @@
 /**
- * `RunOptions.stream` on the real `claude` and `codex`, against local
+ * `SessionOptions.stream` on the real `claude` and `codex`, against local
  * stand-ins for the model that write their answer in two pieces: free and
  * offline, with throwaway config. A session that asks for text deltas gets
  * each piece and then the whole `Text`; one that doesn't gets only the
@@ -12,7 +12,7 @@ import { Effect, Fiber, Layer, type Scope, Stream } from "effect"
 import { spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
-import { Agent, type RunOptions } from "../src/Agent.ts"
+import { Agent, type SessionOptions } from "../src/Agent.ts"
 import { ClaudeAgent, ClaudeSdk } from "../src/claude/index.ts"
 import { CodexAgent, CodexAppServer } from "../src/codex/index.ts"
 import { DetachedAgent } from "../src/host/index.ts"
@@ -30,7 +30,7 @@ afterAll(() => {
 })
 
 interface World {
-  readonly run: (options?: Partial<RunOptions>) => RunOptions
+  readonly run: (options?: Partial<SessionOptions>) => SessionOptions
   readonly layer: Layer.Layer<Agent>
   /** The same provider in a session host. */
   readonly detached: Layer.Layer<Agent>
@@ -87,7 +87,7 @@ const providers = [
 ] as const
 
 /** One turn on a session opened with `options`: its text events, in order. */
-const turn = (options: RunOptions) =>
+const turn = (options: SessionOptions) =>
   Effect.gen(function*() {
     const session = yield* (yield* Agent).open(options)
     const events = yield* session.subscribe

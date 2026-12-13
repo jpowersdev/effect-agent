@@ -1,5 +1,5 @@
 /**
- * `RunOptions.outputSchema` on the real `claude` and `codex`, against local
+ * `SessionOptions.outputSchema` on the real `claude` and `codex`, against local
  * stand-ins for the model: free and offline, with throwaway config. The
  * schema reaches the model, a turn answered in it succeeds with the parsed
  * value, and one that isn't fails `StructuredOutputFailed`. Skipped for Codex
@@ -11,7 +11,7 @@ import { Effect, Layer, type Scope } from "effect"
 import { spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
-import { Agent, type RunOptions } from "../src/Agent.ts"
+import { Agent, type SessionOptions } from "../src/Agent.ts"
 import { ClaudeAgent, ClaudeSdk } from "../src/claude/index.ts"
 import { CodexAgent, CodexAppServer } from "../src/codex/index.ts"
 import { DetachedAgent } from "../src/host/index.ts"
@@ -37,7 +37,7 @@ const outputSchema = {
 const answer = { verdict: "page", confidence: 0.75 }
 
 interface World {
-  readonly run: (options?: Partial<RunOptions>) => RunOptions
+  readonly run: (options?: Partial<SessionOptions>) => SessionOptions
   readonly layer: Layer.Layer<Agent>
   /** The same provider in a session host. */
   readonly detached: Layer.Layer<Agent>

@@ -31,7 +31,7 @@ second entry point, like a worker. A bundled host starts in about 0.1 s, against
 `onScopeClose: "detach"` leaves sessions running when their scope closes.
 
 ```ts
-import { AgentHosts, DetachedAgent } from "@jpowersdev/effect-agent/host"
+import { DetachedAgent } from "@jpowersdev/effect-agent/host"
 
 const Detached = DetachedAgent.layer({
   provider: "claude",
@@ -62,17 +62,17 @@ yield * store.save({
 
 ## Pick it up again
 
-`attach` connects to the session's host. `subscribeFrom` replays events from a
+`attach` connects to the session's host. `eventsFrom` replays events from a
 sequence number, then follows live ones. `awaitMessage` answers even if the turn ended
 while nobody was attached.
 
 ```ts
-const hosts = yield * AgentHosts
+const hosts = yield * DetachedAgent.SessionHosts
 const { sessionId, messageId, lastSeq } = yield * store.load
 
 const session = yield * hosts.attach(sessionId) // SessionNotFound if no host has it
 
-yield * session.subscribeFrom(lastSeq + 1).pipe(
+yield * session.eventsFrom(lastSeq + 1).pipe(
   Stream.runForEach(({ seq, event }) => store.saveEvent(seq, event)),
   Effect.forkScoped
 )
@@ -86,7 +86,7 @@ The host is gone once its session ends, but its events file stays for `retainEve
 (24 hours by default). `hosts.events` reads it, or the live host if there still is one.
 
 ```ts
-yield * hosts.events(sessionId, lastSeq + 1).pipe(
+yield * hosts.eventLog(sessionId, lastSeq + 1).pipe(
   Stream.runForEach(({ seq, event }) => store.saveEvent(seq, event))
 )
 ```

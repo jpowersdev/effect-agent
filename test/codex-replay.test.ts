@@ -14,19 +14,19 @@ import {
   AgentEvent,
   type AgentSession,
   type Pricing,
-  type RunOptions,
-  SessionId
+  SessionId,
+  type SessionOptions
 } from "../src/index.ts"
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/codex/${name}.jsonl`, import.meta.url), "utf8")
-const agent = (name: string, options: CodexAgent.CodexAgentOptions = {}) =>
+const agent = (name: string, options: CodexAgent.Options = {}) =>
   CodexAgent.layer(options).pipe(Layer.provide(CodexReplay.layer(fixture(name))), Layer.provide(NodeServices.layer))
 
 /** `agent`, with `CodexPricing` provided to the sessions it opens. */
 const priced = (name: string, pricing: Pricing.PriceTable) =>
   Layer.merge(agent(name), Layer.succeed(CodexAgent.CodexPricing, pricing))
 
-const base: RunOptions = { cwd: "/tmp/effect-agent-live/codex/work", effort: "low" }
+const base: SessionOptions = { cwd: "/tmp/effect-agent-live/codex/work", effort: "low" }
 
 const collect = (session: AgentSession) =>
   Effect.gen(function*() {
@@ -75,7 +75,7 @@ describe("CodexAgent over replays", () => {
         disable: { askUser: true, subagents: true, tools: "any" }
       })
       const session = yield* a.open(base)
-      expect(Option.getOrNull(session.location)).toMatch(/sessions\/.*rollout-.*\.jsonl$/)
+      expect(Option.getOrNull(session.transcriptPath)).toMatch(/sessions\/.*rollout-.*\.jsonl$/)
       const { events, fiber } = yield* collect(session)
       const result = yield* session.turn("Reply with the word pong.")
       expect(result.finalText).toMatch(/pong/i)
@@ -109,7 +109,7 @@ describe("CodexAgent over replays", () => {
   it.live("stream.text: a recorded answer's deltas, joined, are its Text; without it there are none", () =>
     Effect.gen(function*() {
       const a = yield* Agent
-      const run = (options: RunOptions) =>
+      const run = (options: SessionOptions) =>
         Effect.gen(function*() {
           const session = yield* a.open(options)
           const { events, fiber } = yield* collect(session)
@@ -398,7 +398,7 @@ describe("CodexAgent over replays", () => {
       expect(sendError).toMatchObject({ _tag: "SessionClosed", message: expect.stringMatching(/gone/) })
       const interruptError = yield* session.interrupt.pipe(Effect.flip)
       expect(interruptError).toMatchObject({ _tag: "SessionClosed" })
-    }).pipe(Effect.provide(agent("stall-killed", { stallGrace: "100 millis" }))))
+    }).pipe(Effect.provide(agent("stall-killed", { watchdogGrace: "100 millis" }))))
 
   it.live("no watchdog without the option", () =>
     Effect.gen(function*() {

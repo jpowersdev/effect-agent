@@ -48,7 +48,7 @@ const turn = (run: Parameters<Agent["Service"]["open"]>[0]) =>
   })
 
 const claudeWorld = (
-  optionsFor: (paths: { readonly allowed: string }) => ClaudeAgent.ClaudeAgentOptions,
+  optionsFor: (paths: { readonly allowed: string }) => ClaudeAgent.Options,
   /** The agent user's `settings.json`, if any. */
   userSettings?: (paths: { readonly allowed: string }) => unknown
 ) =>
@@ -152,7 +152,7 @@ describe("claude", () => {
   )
 })
 
-const codexWorld = (options: CodexAgent.CodexAgentOptions) =>
+const codexWorld = (options: CodexAgent.Options) =>
   Effect.gen(function*() {
     const mock = yield* MockResponses.make
     const { root, cwd, home } = dirs("ea-perm-codex-")

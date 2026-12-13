@@ -58,12 +58,20 @@ import * as Json from "../internal/json.ts"
 import * as ClaudeSdk from "./ClaudeSdk.ts"
 
 /**
+ * One line of a JSONL recording.
+ *
+ * @since 0.13.0
+ * @category models
+ */
+export type RecordLine = ClaudeSdk.RecordLine
+
+/**
  * A parsed JSONL recording, one `RecordLine` per line.
  *
  * @since 0.1.0
  * @category models
  */
-export type Recording = ReadonlyArray<ClaudeSdk.RecordLine>
+export type Recording = ReadonlyArray<RecordLine>
 
 const hasDir = Schema.is(
   Schema.Struct({ dir: Schema.Literals(["out", "in", "ctl", "hook", "status", "history", "error"]) })

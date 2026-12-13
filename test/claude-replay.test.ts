@@ -153,7 +153,7 @@ describe("ClaudeAgent over recordings", () => {
       const ended = events.find((e) => e._tag === "TurnEnded")!
       expect(ended).toMatchObject({ turnId: done.turnId, cost: { source: "reported" } })
       expect(ended._tag === "TurnEnded" && ended.usage!.inputTokens).toBeGreaterThan(0)
-      expect(Option.getOrThrow(session.location)).toMatch(
+      expect(Option.getOrThrow(session.transcriptPath)).toMatch(
         new RegExp(`/projects/-tmp-effect-agent-replay/${session.sessionId}\\.jsonl$`)
       )
     }).pipe(Effect.provide(replay("simple-turn"))))
@@ -487,7 +487,7 @@ describe("ClaudeAgent over recordings", () => {
       expect(failureOf(fiberExit)?._tag).toBe("AgentError")
     }).pipe(
       Effect.provide(
-        ClaudeAgent.layer({ stallGrace: "5 seconds" }).pipe(
+        ClaudeAgent.layer({ watchdogGrace: "5 seconds" }).pipe(
           Layer.provide(ClaudeReplay.layer(recording)),
           Layer.provide(NodeServices.layer)
         )

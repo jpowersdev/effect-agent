@@ -4,8 +4,10 @@ import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Scope, Stream } fr
 import { execFileSync } from "node:child_process"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import * as AntigravityAcp from "../src/antigravity/AntigravityAcp.ts"
+import * as AntigravityAgent from "../src/antigravity/AntigravityAgent.ts"
 import * as Hooks from "../src/antigravity/AntigravityHooks.ts"
-import { AntigravityAcp, AntigravityAgent, AntigravityReplay } from "../src/antigravity/index.ts"
+import { AntigravityReplay } from "../src/antigravity/index.ts"
 import { DetachedAgent } from "../src/host/index.ts"
 import { Agent, AgentError, type AgentEvent, type AgentSession, SessionId } from "../src/index.ts"
 import { host } from "./support/hostCommand.ts"
@@ -16,7 +18,7 @@ const failureOf = <A, E>(exit: Exit.Exit<A, E>) =>
 
 const isDetached = (s: AgentSession): s is DetachedAgent.DetachedSession => "hostPid" in s
 
-const initFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+const initFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
   {
     dir: "out",
     msg: {
@@ -137,7 +139,7 @@ describe("AntigravityAgent", () => {
     expect(AntigravityAgent.resolveHome({ HOME: "" }, {})).toBeTruthy()
   })
 
-  it.live("does not import host HOME config when RunOptions.env explicitly unsets HOME", () =>
+  it.live("does not import host HOME config when SessionOptions.env explicitly unsets HOME", () =>
     Effect.gen(function*() {
       const fakeHome = mkdtempSync(join(tmpRoot, "ea-agy-unset-home-"))
       try {
@@ -187,7 +189,7 @@ describe("AntigravityAgent", () => {
   it.live("preserves requested sessionId when session/resume returns {}", () =>
     Effect.gen(function*() {
       const requestedId = SessionId.make("sess-resume-empty-resp")
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         {
           dir: "out",
@@ -246,7 +248,7 @@ describe("AntigravityAgent", () => {
   it.live("fails steer and omits MessageLanded when ACP rejects concurrent prompt while original turn succeeds", () =>
     Effect.gen(function*() {
       const sessionId = "sess-steer-reject"
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessionId } } },
@@ -339,7 +341,7 @@ describe("AntigravityAgent", () => {
     Effect.gen(function*() {
       const sessionId = "sess-partial-cap"
       let promptCalls = 0
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -451,7 +453,7 @@ describe("AntigravityAgent", () => {
     Effect.gen(function*() {
       let geminiDir = ""
       let socketPath = ""
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessionId: "sess-end-cleanup" } } },
@@ -505,7 +507,7 @@ describe("AntigravityAgent", () => {
       const otherId = "sess-child-other"
 
       // 1. Empty session found on page 2 + foreign session update ignored
-      const page2Frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const page2Frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         {
           dir: "out",
@@ -553,7 +555,7 @@ describe("AntigravityAgent", () => {
       expect(page2Events).toEqual([])
 
       // 2. session/list RPC failure is surfaced as AgentError (not SessionNotFound)
-      const listFailFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const listFailFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         {
           dir: "out",
@@ -582,7 +584,7 @@ describe("AntigravityAgent", () => {
       expect(failureOf(listFailExit)?._tag).toBe("AgentError")
 
       // 3. Foreign session updates do not pollute a non-empty transcript
-      const mixedFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const mixedFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         {
           dir: "out",
@@ -650,7 +652,7 @@ describe("AntigravityAgent", () => {
       expect(texts).toEqual(["right session"])
 
       // 4. Cyclic pagination cursor is surfaced as AgentError (not SessionNotFound)
-      const cyclicFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const cyclicFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         {
           dir: "out",
@@ -687,7 +689,7 @@ describe("AntigravityAgent", () => {
       expect(failureOf(cyclicExit)?._tag).toBe("AgentError")
 
       // 5. A session/load with a thought-only update for targetId proves existence without calling session/list
-      const thoughtOnlyFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const thoughtOnlyFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         {
           dir: "out",
@@ -728,7 +730,7 @@ describe("AntigravityAgent", () => {
       expect(thoughtOnlyEvents).toEqual([])
 
       // 6. Unreadable session storage (-32603 "failed to read session: permission denied") is AgentError, not SessionNotFound
-      const unreadableFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const unreadableFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         {
           dir: "out",
@@ -757,7 +759,7 @@ describe("AntigravityAgent", () => {
       )
       expect(failureOf(unreadableHistoryExit)?._tag).toBe("AgentError")
 
-      const unreadableResumeFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const unreadableResumeFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         {
           dir: "out",
@@ -793,7 +795,7 @@ describe("AntigravityAgent", () => {
       const sessionId = "sess-end-stale-steer"
       const prompt2Gate = Deferred.makeUnsafe<void>()
       const prompt1Done = Deferred.makeUnsafe<void>()
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessionId } } },
@@ -903,7 +905,7 @@ describe("AntigravityAgent", () => {
       let geminiDir = ""
       let socketPath = ""
       let promptSeq = 0
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessionId } } },
@@ -1012,7 +1014,7 @@ describe("AntigravityAgent", () => {
     Effect.gen(function*() {
       const sessionId = "sess-stale-usd-cap"
       let promptCalls = 0
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -1115,7 +1117,7 @@ describe("AntigravityAgent", () => {
   it.live("fails the turn with AgentFailed without stranding the actor when session/prompt returns null", () =>
     Effect.gen(function*() {
       const sessionId = "sess-invalid-prompt-result"
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessionId } } },
@@ -1150,7 +1152,7 @@ describe("AntigravityAgent", () => {
       const sessionId = "sess-end-latch"
       const finalizerEntered = Deferred.makeUnsafe<void>()
       const releaseFinalizer = Deferred.makeUnsafe<void>()
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessionId } } },
@@ -1206,7 +1208,7 @@ describe("AntigravityAgent", () => {
   it.live("does not double-charge a turn after a cost-only USD update while still enforcing spendCapUsd on later turns", () =>
     Effect.gen(function*() {
       const sessionId = "sess-cost-only-no-double"
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -1282,7 +1284,7 @@ describe("AntigravityAgent", () => {
       // Same scenario when a separate `token_usage` notification arrives BEFORE `PromptResponse`
       // (tested both with and without `usage` in the final `PromptResponse`)
       for (const includeFinalUsage of [false, true]) {
-        const streamedFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+        const streamedFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
           ...initFrames,
           {
             dir: "out",
@@ -1366,7 +1368,7 @@ describe("AntigravityAgent", () => {
       }
 
       // Same scenario when a cost-only USD update is followed by a same-turn `usage_update` with `cumulativeUsage` and no `cost`
-      const cumulativeFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const cumulativeFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -1440,7 +1442,7 @@ describe("AntigravityAgent", () => {
       }).pipe(Effect.scoped, Effect.provide(cumulativeLayer))
 
       // Second cumulative snapshot in the SAME turn after pairing a cost-only report must price the delta and trip the cap
-      const twoSnapshotsSameTurn: ReadonlyArray<AntigravityReplay.Frame> = [
+      const twoSnapshotsSameTurn: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -1509,7 +1511,7 @@ describe("AntigravityAgent", () => {
       }).pipe(Effect.scoped, Effect.provide(sameTurnCapLayer))
 
       // Reverse order: 400-token snapshot BEFORE $0.40 cost-only report, then 600-token snapshot in the same turn -> trips $0.50 cap
-      const reverseOrderSameTurn: ReadonlyArray<AntigravityReplay.Frame> = [
+      const reverseOrderSameTurn: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -1579,7 +1581,7 @@ describe("AntigravityAgent", () => {
       }).pipe(Effect.scoped, Effect.provide(reverseCapLayer))
 
       // Two cost-first pairs in one turn ($0.40 -> 400 tokens, then $0.60 -> 600 tokens) under a $0.70 cap must NOT double-charge
-      const twoCostFirstPairs: ReadonlyArray<AntigravityReplay.Frame> = [
+      const twoCostFirstPairs: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -1672,7 +1674,7 @@ describe("AntigravityAgent", () => {
       }).pipe(Effect.scoped, Effect.provide(twoPairsLayer))
 
       // Duplicate 400-token snapshot between the two cost-first pairs must NOT advance usageVersion or double-charge
-      const duplicateSnapshotPairs: ReadonlyArray<AntigravityReplay.Frame> = [
+      const duplicateSnapshotPairs: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -1778,7 +1780,7 @@ describe("AntigravityAgent", () => {
 
       // Duplicate 400-token snapshot AFTER $0.60 (including thoughtTokens: 0 changing null -> 0, and a zero-token delta)
       // must NOT consume the pending $0.60 report
-      const duplicateAfterSecondCost: ReadonlyArray<AntigravityReplay.Frame> = [
+      const duplicateAfterSecondCost: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -1895,7 +1897,7 @@ describe("AntigravityAgent", () => {
       }).pipe(Effect.scoped, Effect.provide(duplicateAfterCostLayer))
 
       // Prior turn's usage (400 tokens, no cost report) + zero-token delta in turn 2 must NOT consume turn 2's $0.60 cost report
-      const priorTurnNoCostFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const priorTurnNoCostFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -1997,7 +1999,7 @@ describe("AntigravityAgent", () => {
       }).pipe(Effect.scoped, Effect.provide(priorTurnNoCostLayer))
 
       // Partial cumulative snapshots ({ inputTokens: 400 } then { outputTokens: 200 }) preserve omitted counters and trip $0.50 cap
-      const partialCumulativeFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const partialCumulativeFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -2050,7 +2052,7 @@ describe("AntigravityAgent", () => {
       }).pipe(Effect.scoped, Effect.provide(partialCumulativeLayer))
 
       // Negative token counts on turn 2 must NOT reduce turn 1's accrued spend or delay spendCapUsd
-      const negativeUsageFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const negativeUsageFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -2132,7 +2134,7 @@ describe("AntigravityAgent", () => {
       }).pipe(Effect.scoped, Effect.provide(negativeUsageLayer))
 
       // Stale regressing cumulative USD report ($0.10 @ 100 after $0.40 @ 400) must NOT lower spend baseline
-      const staleCostFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const staleCostFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -2231,7 +2233,7 @@ describe("AntigravityAgent", () => {
 
       // Delayed USD report ($0.50 @ 500 after usage-only @ 600) must anchor baseline to 500 (not 600),
       // so a subsequent usage-only @ 700 reaches $0.70 >= $0.65 cap and cancels the turn.
-      const delayedCostFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const delayedCostFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -2321,7 +2323,7 @@ describe("AntigravityAgent", () => {
 
       // Delayed equal-USD report ($0.40 @ 500 after $0.40 @ 400 and usage-only @ 600) advances report coverage to 500,
       // so usage-only @ 700 estimates $0.60 (< $0.65 cap -> Succeeded) instead of falsely tripping at $0.70.
-      const delayedSameCostFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const delayedSameCostFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -2428,7 +2430,7 @@ describe("AntigravityAgent", () => {
 
       // Delayed stale USD report ($0.45 @ 450) arriving after a $0.60 cost-only report must NOT pair 450 with $0.60;
       // usage-only @ 600 pairs with $0.60 (< $0.70 cap -> Succeeded), and Turn 2 (+100 -> $0.70) trips SpendCapReached.
-      const staleAfterCostOnlyFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const staleAfterCostOnlyFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -2532,7 +2534,7 @@ describe("AntigravityAgent", () => {
       }).pipe(Effect.scoped, Effect.provide(staleAfterCostOnlyLayer))
 
       // Failed turn after a $0.60 cost-only report must seal its baseline so Turn 2 (+100 tokens -> $0.70) trips $0.62 cap
-      const costOnlyThenErrorFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const costOnlyThenErrorFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -2598,7 +2600,7 @@ describe("AntigravityAgent", () => {
   it.live("updates effective combined model slug after effort change for SessionStarted and pricing", () =>
     Effect.gen(function*() {
       const sessionId = "sess-effort-price"
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -2681,7 +2683,7 @@ describe("AntigravityAgent", () => {
       }).pipe(Effect.scoped, Effect.provide(layer))
 
       // Explicit base model + effort: "max" falling back to server-supported "high" when only "-high" is priced
-      const fallbackFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const fallbackFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -2780,7 +2782,7 @@ describe("AntigravityAgent", () => {
           { "gemini-3.1-pro": { input: 100, output: 100 }, "gemini-3.1-pro-high": { input: 1000, output: 1000 } }
         ]
       ) {
-        const baseNoEffortFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+        const baseNoEffortFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
           ...initFrames,
           {
             dir: "out",
@@ -2875,7 +2877,7 @@ describe("AntigravityAgent", () => {
           { "gemini-3.1-pro-high": { input: 1000, output: 1000 } }
         ]
       ) {
-        const configOnlyFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+        const configOnlyFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
           ...initFrames,
           {
             dir: "out",
@@ -2942,7 +2944,7 @@ describe("AntigravityAgent", () => {
       }
 
       // Switching effort from an existing `-minimal` slug must strip `-minimal` (yielding `-high`, not `-minimal-high`)
-      const fromMinimalFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const fromMinimalFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -3021,7 +3023,7 @@ describe("AntigravityAgent", () => {
   it.live("reconciles mid-turn and partial final usage in TurnEnded while preserving nullable reasoningTokens", () =>
     Effect.gen(function*() {
       const sessionId = "sess-reconcile-turn-usage"
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessionId } } },
@@ -3065,7 +3067,7 @@ describe("AntigravityAgent", () => {
       }).pipe(Effect.scoped, Effect.provide(layer))
 
       // Empty final `usage: {}` leaves TurnEnded.usage as null, whereas explicit `{ inputTokens: 0 }` records measured zero
-      const emptyAndZeroFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const emptyAndZeroFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessionId } } },
@@ -3234,7 +3236,7 @@ describe("AntigravityAgent", () => {
   it.live("handles out-of-range quota reset timestamps without crashing the actor", () =>
     Effect.gen(function*() {
       const sessionId = "sess-bad-reset-ts"
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessionId } } },
@@ -3318,7 +3320,7 @@ describe("AntigravityAgent", () => {
   it.live("ignores malformed usage_update notifications without crashing the actor", () =>
     Effect.gen(function*() {
       const sessionId = "sess-malformed-usage"
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessionId } } },
@@ -3384,7 +3386,7 @@ describe("AntigravityAgent", () => {
       const targetId = SessionId.make("sess-nested-bad")
 
       // 1. session/list containing `[null]`
-      const badListFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const badListFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         {
           dir: "out",
@@ -3413,7 +3415,7 @@ describe("AntigravityAgent", () => {
       expect(failureOf(badListExit)?._tag).toBe("AgentError")
 
       // 2. session/new containing `configOptions: [null]`
-      const badOpenFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const badOpenFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessionId: "s1", configOptions: [null] } } }
@@ -3455,10 +3457,10 @@ describe("AntigravityAgent", () => {
       )
     ))
 
-  it.live("streams TextDelta and ThinkingDelta when RunOptions.stream is enabled", () =>
+  it.live("streams TextDelta and ThinkingDelta when SessionOptions.stream is enabled", () =>
     Effect.gen(function*() {
       const sessionId = "sess-stream"
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         {
@@ -3546,7 +3548,7 @@ describe("AntigravityAgent", () => {
     Effect.gen(function*() {
       const sourceId = SessionId.make("sess-orig")
       const forkedId = "sess-fork"
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         {
           dir: "out",
@@ -3685,7 +3687,7 @@ describe("AntigravityAgent", () => {
         }).pipe(Effect.scoped, Effect.provide(liveLayer))
 
         const recorded = readFileSync(recordPath, "utf8")
-        const parsed = AntigravityReplay.parseRecording(recorded)
+        const parsed = AntigravityReplay.parse(recorded)
         expect(parsed.at(-1)).toEqual({ dir: "exit", exitCode: 137, signal: null })
 
         // Replaying the recorded file fails cleanly with the recorded exit code
@@ -3720,7 +3722,7 @@ describe("AntigravityAgent", () => {
   it.live("replay rewrites only message-ID protocol fields and never assistant text matching a recorded messageId", () =>
     Effect.gen(function*() {
       const sessionId = "sess-replay-msgid"
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessionId } } },
@@ -3791,7 +3793,7 @@ describe("AntigravityAgent", () => {
   it.live("preserves a completed turn when a recorded process exit follows its prompt response", () =>
     Effect.gen(function*() {
       const sessionId = "sess-exit-after-response"
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessionId } } },
@@ -3838,7 +3840,7 @@ describe("AntigravityAgent", () => {
   it.live("preserves an acknowledged steer and completed turn when process exit follows their responses", () =>
     Effect.gen(function*() {
       const sessionId = "sess-steer-exit-after-response"
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessionId } } },
@@ -3933,7 +3935,7 @@ describe("AntigravityAgent", () => {
       const exitDeferred = Deferred.makeUnsafe<AntigravityAcp.ProcessExit>()
       let promptCalls = 0
 
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessionId } } }
@@ -4010,7 +4012,7 @@ describe("AntigravityAgent", () => {
   it.live("rejects initialize results with missing or unsupported ACP protocolVersion", () =>
     Effect.gen(function*() {
       for (const badResult of [{}, { protocolVersion: 2 }]) {
-        const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+        const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
           initFrames[0],
           { dir: "in", msg: { jsonrpc: "2.0", id: 1, result: badResult } }
         ]
@@ -4103,7 +4105,7 @@ describe("AntigravityAgent", () => {
         ])
 
         const recorded = readFileSync(recordPath, "utf8")
-        const parsed = AntigravityReplay.parseRecording(recorded)
+        const parsed = AntigravityReplay.parse(recorded)
         expect(parsed.some((f) => f.dir === "usage" && f.usage !== null)).toBe(true)
 
         const replayLayer = AntigravityAgent.layer().pipe(
@@ -4125,7 +4127,7 @@ describe("AntigravityAgent", () => {
   it.live("replay dispatches recorded server requests concurrently without blocking subsequent frames", () =>
     Effect.gen(function*() {
       const sessionId = "sess-replay-server-req"
-      const frames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessionId } } },
@@ -4201,7 +4203,7 @@ describe("AntigravityAgent", () => {
       const statusArgs: Array<ReadonlyArray<string> | undefined> = []
       const historyArgs: Array<ReadonlyArray<string> | undefined> = []
 
-      const statusFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const statusFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/list", params: {} } },
         { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessions: [] } } }
@@ -4232,7 +4234,7 @@ describe("AntigravityAgent", () => {
       )
       expect(statusArgs).toEqual([["--disable-telemetry"]])
 
-      const historyFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const historyFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         {
           dir: "out",
@@ -4326,7 +4328,7 @@ describe("AntigravityAgent", () => {
       }
 
       // A truncated replay with `out: session/prompt` followed by `out: session/close` (no prompt response or exit) must settle promptly
-      const promptThenCloseFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const promptThenCloseFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } } },
         { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessionId: "sess-prompt-close" } } },
@@ -4360,7 +4362,7 @@ describe("AntigravityAgent", () => {
       expect(failureOf(promptThenCloseExit)?._tag).toBe("ProcessKilled")
 
       // Concurrent overlapping requests on an initialized public Connection must both settle via replay
-      const concurrentListFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const concurrentListFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/list", params: {} } },
         { dir: "out", msg: { jsonrpc: "2.0", id: 3, method: "session/list", params: {} } },
@@ -4379,7 +4381,7 @@ describe("AntigravityAgent", () => {
 
       // Concurrent request arriving while an earlier request is suspended inside an async `onIncoming` handler
       // must not advance the replay cursor past the earlier request's recorded response.
-      const asyncOverlapFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const asyncOverlapFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/list", params: {} } },
         {
@@ -4414,7 +4416,7 @@ describe("AntigravityAgent", () => {
       expect(asyncList2.sessions.map((s) => s.sessionId)).toEqual(["s2"])
 
       // Sending `conn.notify("session/cancel", ...)` from inside `onIncoming` must not deadlock replay
-      const cancelFromIncomingFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const cancelFromIncomingFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         {
           dir: "out",
@@ -4455,7 +4457,7 @@ describe("AntigravityAgent", () => {
       expect(cancelRes.stopReason).toBe("cancelled")
 
       // Interrupting a request while `onIncoming` is suspended must not strand remaining frames or a trailing `exit`
-      const interruptExitFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const interruptExitFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/list", params: {} } },
         {
@@ -4486,7 +4488,7 @@ describe("AntigravityAgent", () => {
       expect(exitInfo).toEqual({ exitCode: 7, signal: null })
 
       // A defect in `onIncoming` must settle pending requests, `conn.incoming`, `conn.exit`, and subsequent requests
-      const defectFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const defectFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/list", params: {} } },
         {
@@ -4518,7 +4520,7 @@ describe("AntigravityAgent", () => {
       expect(failureOf(defectResult.followUpExit)?._tag).toBe("AgentError")
 
       // Closing a replay connection while `onIncoming` is suspended must not invoke callbacks after `conn.exit`
-      const twoNotifFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const twoNotifFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/list", params: {} } },
         {
@@ -4567,7 +4569,7 @@ describe("AntigravityAgent", () => {
       }
 
       // A recorded server request immediately followed by `exit` must not invoke `onServerRequest` after `conn.exit` resolves
-      const permThenExitFrames: ReadonlyArray<AntigravityReplay.Frame> = [
+      const permThenExitFrames: ReadonlyArray<AntigravityReplay.RecordLine> = [
         ...initFrames,
         { dir: "out", msg: { jsonrpc: "2.0", id: 2, method: "session/list", params: {} } },
         {

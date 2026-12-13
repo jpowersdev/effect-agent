@@ -17,10 +17,10 @@
  * goes `started` while a turn is running has landed in it (`MessageLanded`).
  *
  * Each session's CLI is started through `Launcher` (if provided) in its own
- * process group; `pid` is that process. `RunOptions.watchdog` interrupts a
+ * process group; `pid` is that process. `SessionOptions.watchdog` interrupts a
  * turn that goes quiet, kills the process if the interrupt doesn't end it
- * within `stallGrace`, and ends the turn `Stalled` either way.
- * `RunOptions.hooks` become SDK hooks (`sdkHooks`).
+ * within `watchdogGrace`, and ends the turn `Stalled` either way.
+ * `SessionOptions.hooks` become SDK hooks (`sdkHooks`).
  *
  * `status` starts an idle CLI (no prompt) and reads `accountInfo()` and the
  * experimental usage API. `history` reads a stored transcript.
@@ -37,7 +37,7 @@ import type {
   HookEvent,
   HookInput,
   McpServerConfig,
-  Options,
+  Options as SdkOptions,
   SDKPartialAssistantMessage,
   SDKRateLimitInfo,
   SDKResultMessage,
@@ -77,7 +77,7 @@ import {
   type Effort,
   type Hooks,
   isToolRefusal,
-  type RunOptions
+  type SessionOptions
 } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
@@ -89,7 +89,7 @@ import { tmpdir } from "../internal/node.ts"
 import * as Session from "../internal/session.ts"
 import { oneLine } from "../internal/text.ts"
 import * as Launcher from "../Launcher.ts"
-import { type Input, MessageId } from "../Message.ts"
+import { MessageId, type MessageInput } from "../Message.ts"
 import {
   AgentFailed,
   AuthFailed,
@@ -106,7 +106,7 @@ import {
   UsageLimited
 } from "../Turn.ts"
 import type { TokenUsage } from "../Usage.ts"
-import type { LimitWindow, LimitWindowStatus } from "../UsageLimit.ts"
+import type { LimitWindowKind, LimitWindowStatus } from "../UsageLimit.ts"
 import * as ClaudeSdk from "./ClaudeSdk.ts"
 
 /**
@@ -121,8 +121,8 @@ export const provider = "claude"
  * @since 0.1.0
  * @category models
  */
-export interface ClaudeAgentOptions {
-  /** Filesystem settings to load. Defaults to the CLI default (all sources, so project `CLAUDE.md` loads). MCP isolation holds regardless, unless `RunOptions.mcp` is set. */
+export interface Options {
+  /** Filesystem settings to load. Defaults to the CLI default (all sources, so project `CLAUDE.md` loads). MCP isolation holds regardless, unless `SessionOptions.mcp` is set. */
   readonly settingSources?: ReadonlyArray<SettingSource>
   /** Use this `claude` binary instead of the one bundled with the SDK. */
   readonly pathToClaudeCodeExecutable?: string
@@ -143,7 +143,7 @@ export interface ClaudeAgentOptions {
    * `mcp__task__progress`. Matters unless `permissionMode` bypasses them.
    */
   readonly allowedTools?: ReadonlyArray<string>
-  /** Model when `RunOptions.model` is not set. */
+  /** Model when `SessionOptions.model` is not set. */
   readonly model?: string
   /**
    * Check that a resumed session exists (`getSessionInfo`) before spawning.
@@ -153,7 +153,7 @@ export interface ClaudeAgentOptions {
   readonly checkResume?: boolean
   /**
    * Applied over the host environment for every process this layer starts
-   * (sessions and `status`); `RunOptions.env` applies on top. `undefined`
+   * (sessions and `status`); `SessionOptions.env` applies on top. `undefined`
    * removes a variable, e.g. `{ CLAUDE_CONFIG_DIR: "/path" }` for another account.
    */
   readonly env?: Readonly<Record<string, string | undefined>>
@@ -166,8 +166,8 @@ export interface ClaudeAgentOptions {
    * finishes, and the agent would never hear back.
    */
   readonly backgroundTasks?: boolean
-  /** Default for `RunOptions.watchdog.grace` (10 seconds when neither is set). */
-  readonly stallGrace?: Duration.Input
+  /** Default for `SessionOptions.watchdog.grace` (10 seconds when neither is set). */
+  readonly watchdogGrace?: Duration.Input
 }
 
 /** An untyped value's fields, to read as unknowns: an object's own, an array's by index, none for anything else. */
@@ -179,7 +179,7 @@ const record = (value: unknown): { readonly [key: string]: unknown } =>
     : {}
 
 // ---------------------------------------------------------------------------
-// RunOptions -> SDK Options
+// SessionOptions -> SDK Options
 // ---------------------------------------------------------------------------
 
 /**
@@ -197,7 +197,7 @@ export const nestingMarkers: ReadonlyArray<string> = Env.nestingMarkers
 export const buildEnv = (
   host: Readonly<Record<string, string | undefined>>,
   overrides: Readonly<Record<string, string | undefined>> = {},
-  /** False for a session with `RunOptions.mcp`, which may use the claude.ai connectors. */
+  /** False for a session with `SessionOptions.mcp`, which may use the claude.ai connectors. */
   isolateMcp = true
 ): Record<string, string> => ({
   ...Env.resolve(host, overrides),
@@ -213,11 +213,11 @@ export const buildEnv = (
 export const toEffortLevel = (effort: Effort): EffortLevel => (effort === "minimal" ? "low" : effort)
 
 /**
- * `RunOptions.disable` as the SDK's `disallowedTools`.
+ * `SessionOptions.disable` as the SDK's `disallowedTools`.
  *
  * @internal
  */
-export const disallowedTools = (disable: RunOptions["disable"], mcp?: RunOptions["mcp"]): Array<string> => {
+export const disallowedTools = (disable: SessionOptions["disable"], mcp?: SessionOptions["mcp"]): Array<string> => {
   const tools = new Set<string>()
   // MCP resources bypass `mcp.allow`; `mcpHooks` refuses them too, should this list go stale.
   if (mcp !== undefined) { for (const t of mcpResourceTools) tools.add(t) }
@@ -324,7 +324,7 @@ const matcher = <E extends HookEvent>(
 ]
 
 /**
- * `RunOptions.hooks` as SDK hooks: `beforeTool` is PreToolUse (its refusal a
+ * `SessionOptions.hooks` as SDK hooks: `beforeTool` is PreToolUse (its refusal a
  * deny, which holds under `bypassPermissions`), `afterTool`
  * PostToolUse (and PostToolUseFailure, with `isError`), `beforeStop` Stop.
  * Text a hook returns goes back as `additionalContext`; for Stop the CLI then
@@ -332,8 +332,8 @@ const matcher = <E extends HookEvent>(
  *
  * @internal
  */
-export const sdkHooks = (hooks: Hooks, run: RunHook = Effect.runPromise): NonNullable<Options["hooks"]> => {
-  const out: NonNullable<Options["hooks"]> = {}
+export const sdkHooks = (hooks: Hooks, run: RunHook = Effect.runPromise): NonNullable<SdkOptions["hooks"]> => {
+  const out: NonNullable<SdkOptions["hooks"]> = {}
   const { beforeTool, afterTool, beforeStop } = hooks
   if (beforeTool !== undefined) {
     out.PreToolUse = matcher(
@@ -396,13 +396,13 @@ export const mcpResourceTools: ReadonlyArray<string> = [
 ]
 
 /**
- * `RunOptions.mcp` as a PreToolUse hook that refuses MCP calls it doesn't
+ * `SessionOptions.mcp` as a PreToolUse hook that refuses MCP calls it doesn't
  * allow. It runs in this process, before the call reaches the server, and a
  * hook's deny holds under `bypassPermissions`.
  *
  * @internal
  */
-export const mcpHooks = (mcp: NonNullable<RunOptions["mcp"]>): Array<HookCallbackMatcher> => {
+export const mcpHooks = (mcp: NonNullable<SessionOptions["mcp"]>): Array<HookCallbackMatcher> => {
   const policy = Mcp.policy(mcp)
   const resources = new Set(mcpResourceTools)
   return matcher("PreToolUse", (input) => {
@@ -426,21 +426,21 @@ export const mcpHooks = (mcp: NonNullable<RunOptions["mcp"]>): Array<HookCallbac
 }
 
 // ---------------------------------------------------------------------------
-// RunOptions -> SDK Options (continued)
+// SessionOptions -> SDK Options (continued)
 // ---------------------------------------------------------------------------
 
 /**
- * SDK `Options` for a session, from `RunOptions` and the layer's config.
+ * SDK `Options` for a session, from `SessionOptions` and the layer's config.
  *
  * @internal
  */
 export const buildOptions = (
-  run: RunOptions,
-  config: ClaudeAgentOptions,
+  run: SessionOptions,
+  config: Options,
   sessionId: SessionId,
   hostEnv: Readonly<Record<string, string | undefined>> = Env.host(),
   runHookEffect?: RunHook
-): Options => {
+): SdkOptions => {
   const model = run.model ?? config.model
   const disallowed = disallowedTools(run.disable, run.mcp)
   const hooks = run.hooks !== undefined ? sdkHooks(run.hooks, runHookEffect) : undefined
@@ -497,8 +497,8 @@ export const buildOptions = (
   }
 }
 
-/** `RunSettings.mcpServers` in the SDK's shape (the same fields, as mutable arrays). */
-const toSdkServers = (servers: NonNullable<RunOptions["mcpServers"]>): Record<string, McpServerConfig> =>
+/** `SessionSettings.mcpServers` in the SDK's shape (the same fields, as mutable arrays). */
+const toSdkServers = (servers: NonNullable<SessionOptions["mcpServers"]>): Record<string, McpServerConfig> =>
   pipe(
     servers,
     Record.toEntries,
@@ -522,10 +522,10 @@ const toSdkServers = (servers: NonNullable<RunOptions["mcpServers"]>): Record<st
  * @internal
  */
 export const buildStatusOptions = (
-  config: ClaudeAgentOptions,
+  config: Options,
   cwd: string,
   hostEnv: Readonly<Record<string, string | undefined>> = Env.host()
-): Options => ({
+): SdkOptions => ({
   cwd,
   env: buildEnv(hostEnv, config.env),
   strictMcpConfig: true,
@@ -539,14 +539,14 @@ export const buildStatusOptions = (
 })
 
 /**
- * The transcript location for `RunOptions`, honouring a `CLAUDE_CONFIG_DIR` override in `env`.
+ * The transcript location for `SessionOptions`, honouring a `CLAUDE_CONFIG_DIR` override in `env`.
  *
  * @internal
  */
 export const location = (
-  run: RunOptions,
+  run: SessionOptions,
   sessionId: SessionId,
-  config: ClaudeAgentOptions = {}
+  config: Options = {}
 ): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path> => {
   const env = { ...config.env, ...run.env }
   // Without an override, `transcriptPath` reads the variable itself; explicit `undefined` or `""` clears it (`null`).
@@ -637,11 +637,11 @@ export const flattenToolContent = (content: unknown): string => {
 }
 
 /**
- * A rate-limit window label as a `LimitWindow`.
+ * A rate-limit window label as a `LimitWindowKind`.
  *
  * @internal
  */
-export const normalizeWindow = (label: string): LimitWindow =>
+export const normalizeWindow = (label: string): LimitWindowKind =>
   label === "five_hour" ? "five_hour" : label === "seven_day" ? "weekly" : "other"
 
 const secondsToDateTime = (seconds: unknown): DateTime.Utc | null =>
@@ -697,7 +697,7 @@ const isHeartbeat = (frame: { readonly type: string; readonly subtype?: unknown 
     (frame.subtype === "thinking_tokens" || frame.subtype === "status" || frame.subtype === "task_progress"))
 
 /**
- * A `stream_event` frame as delta events, for the kinds `RunOptions.stream` asks for, and
+ * A `stream_event` frame as delta events, for the kinds `SessionOptions.stream` asks for, and
  * the message each stream is on after it. A frame that is no delta has no events (and is a
  * heartbeat).
  *
@@ -709,7 +709,7 @@ const isHeartbeat = (frame: { readonly type: string; readonly subtype?: unknown 
 export const streamEvents = (
   frame: SDKPartialAssistantMessage,
   streams: Readonly<Record<string, string>>,
-  stream: RunOptions["stream"],
+  stream: SessionOptions["stream"],
   turnId: TurnId | null
 ): { readonly events: Array<AgentEvent>; readonly streams: Readonly<Record<string, string>> } => {
   const { event } = frame
@@ -893,11 +893,11 @@ export interface OutcomeInput {
   readonly rateLimit: SDKRateLimitInfo | null
   readonly interruptRequested: boolean
   readonly processError: ProcessFailure | null
-  /** `RunOptions.spendCapUsd`. */
+  /** `SessionOptions.spendCapUsd`. */
   readonly capUsd: number | null
   /** Set when the watchdog stopped this turn. */
   readonly stalled?: Stall | null
-  /** The session has `RunOptions.outputSchema`, so a turn that succeeds has a `structured_output`. */
+  /** The session has `SessionOptions.outputSchema`, so a turn that succeeds has a `structured_output`. */
   readonly structured?: boolean
 }
 
@@ -1093,10 +1093,10 @@ export interface StepContext {
   readonly sessionId: SessionId
   readonly resumed: boolean
   readonly capUsd: number | null
-  /** The session has `RunOptions.outputSchema`. */
+  /** The session has `SessionOptions.outputSchema`. */
   readonly structured?: boolean
-  /** `RunOptions.stream`: which `stream_event` frames become delta events. */
-  readonly stream?: RunOptions["stream"]
+  /** `SessionOptions.stream`: which `stream_event` frames become delta events. */
+  readonly stream?: SessionOptions["stream"]
   readonly nowMs: number
   /** The oldest message sent but not yet landed, for CLIs without lifecycle frames. */
   readonly nextPending?: string | null
@@ -1360,8 +1360,8 @@ type Ending =
 
 const openSession = Effect.fn("ClaudeAgent.open")(function*(
   sdk: ClaudeSdk.ClaudeSdk["Service"],
-  config: ClaudeAgentOptions,
-  run: RunOptions,
+  config: Options,
+  run: SessionOptions,
   prepareWrap: (context: Launcher.LaunchContext) => Effect.Effect<Launcher.Wrap, AgentError, Scope.Scope>
 ) {
   const forked = run.resume !== undefined && run.fork === true
@@ -1392,7 +1392,7 @@ const openSession = Effect.fn("ClaudeAgent.open")(function*(
   const query = yield* sdk
     .open(buildOptions(run, config, sessionId, Env.host(), runHookEffect), { wrap })
     .pipe(Effect.mapError((e) => sessionNotFound(e.message, run.resume ?? sessionId) ?? fromSdkError(e)))
-  const runtime = yield* Session.make({ provider, watchdog: run.watchdog, stallGrace: config.stallGrace })
+  const runtime = yield* Session.make({ provider, watchdog: run.watchdog, watchdogGrace: config.watchdogGrace })
   const { turns } = runtime
 
   const ctx = {
@@ -1490,7 +1490,7 @@ const openSession = Effect.fn("ClaudeAgent.open")(function*(
     return error === null ? Effect.void : Effect.fail(error)
   })
 
-  const submit = (input: Input, priority: "next" | "later") =>
+  const submit = (input: MessageInput, priority: "next" | "later") =>
     Effect.gen(function*() {
       // The SDK types a uuid by its shape; a UUIDv4 has it.
       const uuid = SecureRandom.uuidV4Unsafe()
@@ -1519,16 +1519,16 @@ const openSession = Effect.fn("ClaudeAgent.open")(function*(
 
   const priority = () => (state.turn !== null || turns.busy() ? "later" : "next")
 
-  const send = Effect.fn("ClaudeAgent.send")((input: Input) => Effect.suspend(() => submit(input, priority())))
+  const send = Effect.fn("ClaudeAgent.send")((input: MessageInput) => Effect.suspend(() => submit(input, priority())))
 
-  const turn = Effect.fn("ClaudeAgent.turn")(function*(input: Input) {
+  const turn = Effect.fn("ClaudeAgent.turn")(function*(input: MessageInput) {
     const id = yield* Effect.suspend(() => submit(input, priority()))
     const outcome = yield* turns.landing(id).pipe(Effect.flatMap(turns.outcome))
     if (outcome._tag === "Succeeded") return outcome satisfies TurnSucceeded
     return yield* outcome
   })
 
-  const steer = Effect.fn("ClaudeAgent.steer")(function*(input: Input) {
+  const steer = Effect.fn("ClaudeAgent.steer")(function*(input: MessageInput) {
     const running = state.turn?.turnId ?? null
     const id = yield* submit(input, "next")
     const turnId = yield* turns.landing(id)
@@ -1568,7 +1568,7 @@ const openSession = Effect.fn("ClaudeAgent.open")(function*(
   const session: AgentSession = {
     sessionId,
     provider,
-    location: Option.some(transcript),
+    transcriptPath: Option.some(transcript),
     pid: Effect.succeed(query.pid),
     subscribe: runtime.subscribe,
     events: Stream.unwrap(runtime.subscribe),
@@ -1649,7 +1649,7 @@ export const usageWindows = (rateLimits: unknown): Array<LimitWindowStatus> => {
       const value = record(limit)
       if (typeof value.kind !== "string") continue
       const model = record(record(value.scope).model).display_name
-      const window: LimitWindow = value.kind === "session"
+      const window: LimitWindowKind = value.kind === "session"
         ? "five_hour"
         : value.kind === "weekly_all"
         ? "weekly"
@@ -1831,7 +1831,7 @@ export const capabilities = (version: string | null): Capabilities => ({
  * @category layers
  */
 export const layer = (
-  options: ClaudeAgentOptions = {}
+  options: Options = {}
 ): Layer.Layer<Agent, never, ClaudeSdk.ClaudeSdk | FileSystem.FileSystem | Path.Path> =>
   Layer.effect(
     Agent,
