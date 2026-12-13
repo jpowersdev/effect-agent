@@ -16,6 +16,7 @@
     "src/codex/CodexSandboxSchema.ts",
     "src/codex/CodexEvents.ts",
     "src/host/EventFile.ts",
+    "src/host/files.ts",
     "src/host/HookBridge.ts",
     "src/host/Host.ts",
     "src/host/providers.ts",

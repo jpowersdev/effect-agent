@@ -54,6 +54,7 @@ import {
   Duration,
   Effect,
   Exit,
+  Fiber,
   FileSystem,
   Layer,
   Option,
@@ -80,11 +81,16 @@ import {
   SessionId,
   SessionNotFound
 } from "../AgentSession.ts"
+import { AntigravityPricing } from "../antigravity/AntigravityPricingRef.ts"
+import { CodexPricing } from "../codex/CodexPricingRef.ts"
 import { closeSync, openSync, spawn } from "../internal/node.ts"
-import { HooksNotRun, isHooksNotRun } from "../internal/session.ts"
+import { HooksNotRun, isHooksNotRun, optionsProblem } from "../internal/session.ts"
+import * as Launcher from "../Launcher.ts"
 import type { MessageId } from "../Message.ts"
+import * as ProcessTree from "../ProcessTree.ts"
 import type { TurnFailure, TurnId, TurnSucceeded } from "../Turn.ts"
-import { acquireSessionLock, defaults as hostDefaults, isLive, pruneEvents, readManifest } from "./Host.ts"
+import * as EventFile from "./EventFile.ts"
+import { acquireSessionLock, defaults as hostDefaults, isLive, pruneEvents, readManifest } from "./files.ts"
 import {
   defaultDir,
   ensureDir,
@@ -94,6 +100,7 @@ import {
   manifestPath,
   type ProviderSpec,
   ReadyLine,
+  sessionIdProblem,
   socketPath
 } from "./HostSpec.ts"
 import {
@@ -117,11 +124,6 @@ const isClientError = Schema.is(RpcClientError.RpcClientError)
 const notDropped = <E>(cause: Cause.Cause<E>): Cause.Cause<Exclude<E, RpcClientError.RpcClientError>> =>
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   cause as Cause.Cause<Exclude<E, RpcClientError.RpcClientError>>
-import { AntigravityPricing } from "../antigravity/AntigravityPricingRef.ts"
-import { CodexPricing } from "../codex/CodexPricingRef.ts"
-import * as Launcher from "../Launcher.ts"
-import * as ProcessTree from "../ProcessTree.ts"
-import * as EventFile from "./EventFile.ts"
 
 /**
  * Options for `layer`.
@@ -165,9 +167,17 @@ export interface DetachedAgentOptions extends ProviderSpec {
    * adds nothing. Default 5 seconds. `open`/`attach` can override it per session.
    */
   readonly hookTimeout?: Duration.Input
-  /** Internal, tests only (see `HostSpec.testDropBeforeReply`). */
+  /**
+   * Internal, tests only (see `HostSpec.testDropBeforeReply`).
+   *
+   * @internal
+   */
   readonly testDropBeforeReply?: ReadonlyArray<string>
-  /** Internal, tests only (see `HostSpec.testInvokeHook`). */
+  /**
+   * Internal, tests only (see `HostSpec.testInvokeHook`).
+   *
+   * @internal
+   */
   readonly testInvokeHook?: boolean
   /** A host ends its session after this long idle with no client attached. Default 30 minutes. */
   readonly orphanTimeout?: Duration.Input
@@ -276,7 +286,6 @@ const hookNames = (hooks: Hooks | undefined): Array<HookName> =>
 export class AgentHosts extends Context.Service<
   AgentHosts,
   {
-    /** `Agent.open`, typed as a `DetachedSession`. */
     /**
      * `Agent.open`, typed as a `DetachedSession`. `options.hooks` stay in this
      * process: the host forwards each hook call to an attached client that
@@ -453,7 +462,7 @@ export const listHosts = (dir: string): Effect.Effect<Array<Manifest>, never, Fi
       const manifest = yield* readManifest(paths.join(dir, name))
       if (manifest === undefined) continue
       if (isLive(manifest)) live.push(manifest)
-      else yield* removeHostFiles(dir, manifest.sessionId)
+      else if (sessionIdProblem(manifest.sessionId) === null) yield* removeHostFiles(dir, manifest.sessionId)
     }
     return live
   })
@@ -665,7 +674,9 @@ export const layer = (
         target: { readonly sessionId: SessionId; readonly socket: string; readonly pid: number },
         onClose: "stop" | "detach",
         /** Answer the session's hook calls with these. */
-        answering?: { readonly hooks: Hooks; readonly timeout: Duration.Input }
+        answering?: { readonly hooks: Hooks; readonly timeout: Duration.Input },
+        /** Called once the initial socket + `Info` round trip succeeds. */
+        onConnected?: () => void
       ) =>
         Effect.gen(function*() {
           const sessionScope = yield* Effect.scope
@@ -678,6 +689,7 @@ export const layer = (
             | { readonly _tag: "Failed"; readonly error: Unreachable }
 
           let detached = false
+          let reconnectFiber: Fiber.Fiber<void> | null = null
           /**
            * How the session ended, as far as this client has seen (a subscription
            * ran to its end or failed with the session's error, `Info` said so, or
@@ -717,6 +729,7 @@ export const layer = (
           })
 
           const first = yield* dialTracked
+          onConnected?.()
           let state: State = { _tag: "Connected", conn: first }
           if (first.info.ended) noteEnded(null)
 
@@ -786,7 +799,16 @@ export const layer = (
               const next = Deferred.makeUnsafe<Conn, Unreachable>()
               state = { _tag: "Reconnecting", next }
               return reconnect(next, options.reconnect ?? defaultReconnect).pipe(
+                Effect.asVoid,
+                Effect.ensuring(Effect.sync(() => {
+                  reconnectFiber = null
+                })),
                 Effect.forkIn(sessionScope),
+                Effect.tap((fiber) =>
+                  Effect.sync(() => {
+                    reconnectFiber = fiber
+                  })
+                ),
                 Effect.asVoid
               )
             })
@@ -842,9 +864,14 @@ export const layer = (
           const detach = Effect.suspend(() => {
             if (detached) return Effect.void
             detached = true
+            const reconnecting = reconnectFiber
+            reconnectFiber = null
             const conns = [...retired, ...(state._tag === "Connected" ? [state.conn] : [])]
             retired.clear()
             return Deferred.succeed(detachedSignal, undefined).pipe(
+              Effect.andThen(
+                reconnecting !== null ? Fiber.interrupt(reconnecting).pipe(Effect.forkDetach) : Effect.void
+              ),
               // Let racing calls and streams settle before their connection goes.
               Effect.andThen(Effect.yieldNow),
               Effect.andThen(
@@ -960,7 +987,6 @@ export const layer = (
             stop
           }
 
-          yield* Effect.addFinalizer(() => (onClose === "stop" && !detached ? Effect.ignore(stop) : detach))
           if (answering !== undefined) {
             yield* answerHooks(
               {
@@ -973,8 +999,11 @@ export const layer = (
               },
               answering.hooks,
               Duration.fromInputUnsafe(answering.timeout)
-            )
+            ).pipe(Effect.tapError(() => detach))
           }
+          // Registered after `answerHooks` succeeds so a failed hook registration detaches cleanly
+          // instead of stopping a live host when `onClose === "stop"`.
+          yield* Effect.addFinalizer(() => (onClose === "stop" && !detached ? Effect.ignore(stop) : detach))
           return session
         })
 
@@ -1006,100 +1035,135 @@ export const layer = (
         run: RunOptions,
         session: { readonly hookTimeout?: Duration.Input } = {}
       ): Effect.Effect<DetachedSession, SessionNotFound | AgentError, Scope.Scope> =>
-        Effect.gen(function*() {
-          yield* Effect.annotateCurrentSpan({ provider, resume: run.resume !== undefined })
-          yield* refuseHooks(run.hooks)
-          // A fork leaves the session it copies alone, so that one may be running.
-          if (run.resume !== undefined && run.fork !== true) {
-            const existing = yield* manifestOf(run.resume)
-            if (existing !== undefined && isLive(existing)) {
-              return yield* agentError(
-                `session ${run.resume} is already running in host ${existing.pid}; attach to it instead`
+        // What a failed open acquired (Launcher scope, socket connection) goes with it immediately.
+        Effect.scope.pipe(
+          Effect.flatMap(Scope.fork),
+          Effect.flatMap((scope) =>
+            Effect.gen(function*() {
+              yield* Effect.annotateCurrentSpan({ provider, resume: run.resume !== undefined })
+              if (run.resume !== undefined) {
+                const problem = sessionIdProblem(run.resume)
+                if (problem !== null) return yield* agentError(`invalid sessionId: ${problem}`)
+              }
+              const invalid = optionsProblem(run)
+              if (invalid !== null) return yield* agentError(invalid)
+              yield* refuseHooks(run.hooks)
+              // A fork leaves the session it copies alone, so that one may be running.
+              if (run.resume !== undefined && run.fork !== true) {
+                const existing = yield* manifestOf(run.resume)
+                if (existing !== undefined && isLive(existing)) {
+                  return yield* agentError(
+                    `session ${run.resume} is already running in host ${existing.pid}; attach to it instead`
+                  )
+                }
+              }
+              const spec: HostSpec = {
+                provider,
+                ...(hookNames(run.hooks).length > 0 && { hooks: true }),
+                ...(options.claude !== undefined && { claude: options.claude }),
+                ...(options.codex !== undefined && { codex: options.codex }),
+                ...(options.antigravity !== undefined && { antigravity: options.antigravity }),
+                ...(options.replay !== undefined && { replay: options.replay }),
+                ...(options.replayKnownSessions !== undefined && { replayKnownSessions: options.replayKnownSessions }),
+                ...(options.replayHookLog !== undefined && { replayHookLog: options.replayHookLog }),
+                run: settingsOf(run),
+                // Read here, where the caller can provide it; the host only does the math.
+                ...(provider === "codex" && { codexPricing: yield* CodexPricing }),
+                ...(provider === "antigravity" && { antigravityPricing: yield* AntigravityPricing }),
+                dir,
+                ...(options.maxEvents !== undefined && { maxEvents: options.maxEvents }),
+                ...(options.orphanTimeout !== undefined &&
+                  { orphanTimeout: Duration.toMillis(Duration.fromInputUnsafe(options.orphanTimeout)) }),
+                ...(options.linger !== undefined &&
+                  { linger: Duration.toMillis(Duration.fromInputUnsafe(options.linger)) }),
+                ...(options.persistEvents !== undefined && { persistEvents: options.persistEvents }),
+                retainEvents: Duration.toMillis(retainEvents),
+                ...(options.testDropBeforeReply !== undefined && {
+                  testDropBeforeReply: [...options.testDropBeforeReply]
+                }),
+                ...(options.testInvokeHook === true && { testInvokeHook: true })
+              }
+              const encoded = yield* Schema.encodeEffect(Schema.fromJsonString(HostSpec))(spec).pipe(
+                Effect.mapError((e) => agentError(`invalid options: ${e.message}`, e))
               )
-            }
-          }
-          const spec: HostSpec = {
-            provider,
-            ...(hookNames(run.hooks).length > 0 && { hooks: true }),
-            ...(options.claude !== undefined && { claude: options.claude }),
-            ...(options.codex !== undefined && { codex: options.codex }),
-            ...(options.antigravity !== undefined && { antigravity: options.antigravity }),
-            ...(options.replay !== undefined && { replay: options.replay }),
-            ...(options.replayKnownSessions !== undefined && { replayKnownSessions: options.replayKnownSessions }),
-            ...(options.replayHookLog !== undefined && { replayHookLog: options.replayHookLog }),
-            run: settingsOf(run),
-            // Read here, where the caller can provide it; the host only does the math.
-            ...(provider === "codex" && { codexPricing: yield* CodexPricing }),
-            ...(provider === "antigravity" && { antigravityPricing: yield* AntigravityPricing }),
-            dir,
-            ...(options.maxEvents !== undefined && { maxEvents: options.maxEvents }),
-            ...(options.orphanTimeout !== undefined &&
-              { orphanTimeout: Duration.toMillis(Duration.fromInputUnsafe(options.orphanTimeout)) }),
-            ...(options.linger !== undefined &&
-              { linger: Duration.toMillis(Duration.fromInputUnsafe(options.linger)) }),
-            ...(options.persistEvents !== undefined && { persistEvents: options.persistEvents }),
-            retainEvents: Duration.toMillis(retainEvents),
-            ...(options.testDropBeforeReply !== undefined && { testDropBeforeReply: [...options.testDropBeforeReply] }),
-            ...(options.testInvokeHook === true && { testInvokeHook: true })
-          }
-          const encoded = yield* Schema.encodeEffect(Schema.fromJsonString(HostSpec))(spec).pipe(
-            Effect.mapError((e) => agentError(`invalid options: ${e.message}`, e))
-          )
-          const wrap = yield* prepareWrap(run.cwd)
-          const ready = yield* startHost(wrap(hostCommand), encoded)
-          // A host from a release before 0.10.0 doesn't know `fork` and resumed the session itself.
-          // It has run no turn, so the session is as it was: stop it before one does.
-          if (run.fork === true && ready.sessionId === run.resume) {
-            signal(ready.pid, "SIGTERM")
-            return yield* agentError(
-              `fork: the session host resumed ${run.resume} instead of forking it; it is from a release before 0.10.0`
+              const wrap = yield* prepareWrap(run.cwd)
+              const ready = yield* startHost(wrap(hostCommand), encoded)
+              return yield* Effect.gen(function*() {
+                // A host from a release before 0.10.0 doesn't know `fork` and resumed the session itself.
+                // It has run no turn, so the session is as it was: stop it before one does.
+                if (run.fork === true && ready.sessionId === run.resume) {
+                  return yield* agentError(
+                    `fork: the session host resumed ${run.resume} instead of forking it; it is from a release before 0.10.0`
+                  )
+                }
+                const answering = run.hooks !== undefined
+                  ? { hooks: run.hooks, timeout: session.hookTimeout ?? hookTimeout }
+                  : undefined
+                const opened = yield* connect(ready, onScopeClose, answering)
+                if (run.outputSchema === undefined) return opened
+                // A host from a release before 0.10.0 drops `outputSchema`, and its turns would succeed without `structured`.
+                const info = yield* opened.info.pipe(
+                  Effect.mapError((e) => (isAgentError(e) ? e : agentError(e.message, e)))
+                )
+                if (info.capabilities.structuredOutput === true) return opened
+                yield* opened.detach
+                return yield* agentError(
+                  "outputSchema: the session host does not take one; it is from a release before 0.10.0"
+                )
+              }).pipe(
+                Effect.onError(() => Effect.sync(() => void signal(ready.pid, "SIGTERM")))
+              )
+            }).pipe(
+              Scope.provide(scope),
+              Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause)))
             )
-          }
-          const answering = run.hooks !== undefined
-            ? { hooks: run.hooks, timeout: session.hookTimeout ?? hookTimeout }
-            : undefined
-          const opened = yield* connect(ready, onScopeClose, answering).pipe(
-            Effect.tapError(() => Effect.sync(() => signal(ready.pid, "SIGTERM")))
-          )
-          if (run.outputSchema === undefined) return opened
-          // A host from a release before 0.10.0 drops `outputSchema`, and its turns would succeed without `structured`.
-          const info = yield* opened.info.pipe(Effect.mapError((e) => (isAgentError(e) ? e : agentError(e.message, e))))
-          if (info.capabilities.structuredOutput === true) return opened
-          signal(ready.pid, "SIGTERM")
-          return yield* agentError(
-            "outputSchema: the session host does not take one; it is from a release before 0.10.0"
-          )
-        }).pipe(Effect.withSpan("DetachedAgent.open"))
+          ),
+          Effect.withSpan("DetachedAgent.open")
+        )
 
       const attach = (
         sessionId: SessionId,
         attachOptions: AttachOptions = {}
       ): Effect.Effect<DetachedSession, SessionNotFound | AgentError, Scope.Scope> =>
-        Effect.gen(function*() {
-          yield* Effect.annotateCurrentSpan({ provider, sessionId })
-          yield* refuseHooks(attachOptions.hooks)
-          yield* prune
-          const manifest = yield* manifestOf(sessionId)
-          if (manifest === undefined) return yield* notFound(sessionId, "no manifest")
-          if (!isLive(manifest)) {
-            yield* removeFiles(sessionId)
-            return yield* notFound(sessionId, `host ${manifest.pid} is gone`)
-          }
-          const answering = attachOptions.hooks !== undefined
-            ? { hooks: attachOptions.hooks, timeout: attachOptions.hookTimeout ?? hookTimeout }
-            : undefined
-          return yield* Effect.when(
-            refuseIfNoHooks(manifest.socket),
-            Effect.sync(() => hookNames(attachOptions.hooks).length > 0)
-          ).pipe(
-            Effect.andThen(connect(manifest, onScopeClose, answering)),
-            Effect.catch((e): Effect.Effect<never, SessionNotFound | AgentError> => {
-              if (isHooksNotRun(e.cause)) return Effect.fail(e)
-              const missing = Effect.fail(notFound(sessionId, e.message))
-              return isAlive(manifest.pid) ? missing : Effect.andThen(removeFiles(sessionId), missing)
-            })
-          )
-        }).pipe(Effect.withSpan("DetachedAgent.attach"))
+        Effect.scope.pipe(
+          Effect.flatMap(Scope.fork),
+          Effect.flatMap((scope) =>
+            Effect.gen(function*() {
+              yield* Effect.annotateCurrentSpan({ provider, sessionId })
+              const problem = sessionIdProblem(sessionId)
+              if (problem !== null) return yield* agentError(`invalid sessionId: ${problem}`)
+              yield* refuseHooks(attachOptions.hooks)
+              yield* prune
+              const manifest = yield* manifestOf(sessionId)
+              if (manifest === undefined) return yield* notFound(sessionId, "no manifest")
+              if (!isLive(manifest)) {
+                yield* removeFiles(sessionId)
+                return yield* notFound(sessionId, `host ${manifest.pid} is gone`)
+              }
+              const answering = attachOptions.hooks !== undefined
+                ? { hooks: attachOptions.hooks, timeout: attachOptions.hookTimeout ?? hookTimeout }
+                : undefined
+              let connected = false
+              return yield* Effect.when(
+                refuseIfNoHooks(manifest.socket),
+                Effect.sync(() => hookNames(attachOptions.hooks).length > 0)
+              ).pipe(
+                Effect.andThen(connect(manifest, onScopeClose, answering, () => {
+                  connected = true
+                })),
+                Effect.catch((e): Effect.Effect<never, SessionNotFound | AgentError> => {
+                  if (connected || isHooksNotRun(e.cause)) return Effect.fail(e)
+                  const missing = Effect.fail(notFound(sessionId, e.message))
+                  return isAlive(manifest.pid) ? missing : Effect.andThen(removeFiles(sessionId), missing)
+                })
+              )
+            }).pipe(
+              Scope.provide(scope),
+              Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause)))
+            )
+          ),
+          Effect.withSpan("DetachedAgent.attach")
+        )
 
       const fromFile = (sessionId: SessionId, fromSeq: number): Stream.Stream<SeqEvent, AgentError> =>
         EventFile.read(eventsPath(dir, sessionId), fromSeq).pipe(
@@ -1114,6 +1178,8 @@ export const layer = (
         Stream.unwrap(
           Effect.gen(
             function*(): Effect.fn.Return<Stream.Stream<SeqEvent, SessionNotFound | EventsTrimmed | SessionError>> {
+              const problem = sessionIdProblem(sessionId)
+              if (problem !== null) return Stream.fail(agentError(`invalid sessionId: ${problem}`))
               yield* prune
               const file = eventsPath(dir, sessionId)
               const manifest = yield* manifestOf(sessionId)

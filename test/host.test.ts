@@ -749,4 +749,47 @@ describe("host: attach", () => {
       }),
     timeout
   )
+
+  it.live(
+    "rejects path-unsafe sessionIds before touching host files",
+    () =>
+      Effect.gen(function*() {
+        const hostLayer = DetachedAgent.layer({
+          host,
+          provider: "claude",
+          replay: fixture("claude", "simple-turn"),
+          dir
+        }).pipe(Layer.provide(NodeServices.layer))
+
+        for (const bad of ["../escape", "nested/id", "back\\slash", ".", "..", ""]) {
+          const sid = SessionId.make(bad)
+          const attachErr = yield* AgentHosts.pipe(
+            Effect.flatMap((hosts) => hosts.attach(sid)),
+            Effect.scoped,
+            Effect.provide(hostLayer),
+            Effect.flip
+          )
+          expect(attachErr._tag).toBe("AgentError")
+          expect(attachErr.message).toMatch(/invalid sessionId/i)
+
+          const eventsErr = yield* AgentHosts.pipe(
+            Effect.flatMap((hosts) => Stream.runCollect(hosts.events(sid))),
+            Effect.provide(hostLayer),
+            Effect.flip
+          )
+          expect(eventsErr._tag).toBe("AgentError")
+          expect(eventsErr.message).toMatch(/invalid sessionId/i)
+
+          const openErr = yield* AgentHosts.pipe(
+            Effect.flatMap((hosts) => hosts.open({ cwd: "/tmp", resume: sid })),
+            Effect.scoped,
+            Effect.provide(hostLayer),
+            Effect.flip
+          )
+          expect(openErr._tag).toBe("AgentError")
+          expect(openErr.message).toMatch(/invalid sessionId/i)
+        }
+      }),
+    timeout
+  )
 })
