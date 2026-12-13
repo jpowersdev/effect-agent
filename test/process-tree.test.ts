@@ -1,7 +1,9 @@
 /**
- * ProcessTree.kill against real processes (Linux: marked processes are found through /proc).
+ * ProcessTree.kill against real processes (Linux via `/proc`; macOS via tracked
+ * command process groups + `ps -E`) plus cross-platform unit tests for `ps`
+ * parsing and PGID reuse safety.
  */
-import { describe, expect } from "@effect/vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { spawn } from "node:child_process"
 import { mkdtempSync, readFileSync } from "node:fs"
@@ -157,4 +159,169 @@ describe.skipIf(process.platform !== "linux")("ProcessTree.kill", () => {
     }))
 
   liveNode("is a no-op when nothing carries the marker", () => ProcessTree.kill(ProcessTree.newMarker()))
+})
+
+describe("ProcessTree macOS tracking logic", () => {
+  it("parses `ps -A -o pid=,ppid=,pgid=` and skips malformed lines", () => {
+    const table = ProcessTree.parsePsTable([
+      "  1000    1 1000",
+      " 71655 1000 71655",
+      " 71657    1 71655",
+      "  bad  line",
+      ""
+    ].join("\n"))
+    expect(table.get(1000)).toEqual({ pid: 1000, ppid: 1, pgid: 1000 })
+    expect(table.get(71655)).toEqual({ pid: 71655, ppid: 1000, pgid: 71655 })
+    expect(table.get(71657)).toEqual({ pid: 71657, ppid: 1, pgid: 71655 })
+    expect(table.size).toBe(3)
+  })
+
+  it("parses `ps -E` env tokens without matching prefixes or selfPid", () => {
+    const marker = "abc-123"
+    const output = [
+      `  100 /usr/bin/node app.js PATH=/bin ${ProcessTree.markerVariable}=${marker} HOME=/tmp`,
+      `  101 /usr/bin/node app.js ${ProcessTree.markerVariable}=${marker}-extra`,
+      `  102 /usr/bin/python3 srv.py ${ProcessTree.markerVariable}=${marker}`,
+      `  103 /usr/bin/node self.js ${ProcessTree.markerVariable}=${marker}`
+    ].join("\n")
+    expect(ProcessTree.parsePsEnv(output, marker, 103)).toEqual([100, 102])
+  })
+
+  it("tracks child process groups across shell reparenting and skips reused groups", () => {
+    const recorded = new Map<number, Set<number>>()
+    const selfPid = 500
+    // Sample 1: agent (1000) spawns a setsid command shell (71655, pgid 71655).
+    const sample1 = ProcessTree.parsePsTable([
+      "  500    1   500",
+      " 1000  500  1000",
+      "71655 1000 71655",
+      "71657 71655 71655"
+    ].join("\n"))
+    ProcessTree.updateTrackedGroups(recorded, sample1, 1000, selfPid)
+    expect(recorded.get(71655)).toEqual(new Set([71655, 71657]))
+
+    // Sample 2: shell 71655 exits; sleep 71657 is reparented to launchd (ppid 1) in pgid 71655.
+    const sample2 = ProcessTree.parsePsTable([
+      "  500    1   500",
+      " 1000  500  1000",
+      "71657    1 71655"
+    ].join("\n"))
+    ProcessTree.updateTrackedGroups(recorded, sample2, 1000, selfPid)
+    expect(ProcessTree.selectSafeGroups(recorded, sample2, new Set(), 1000, selfPid)).toEqual([71655])
+
+    // Sample 3: sleep 71657 exits (group empties) -> pruned so later reuse is never hit.
+    const sample3 = ProcessTree.parsePsTable([
+      "  500    1   500",
+      " 1000  500  1000"
+    ].join("\n"))
+    ProcessTree.updateTrackedGroups(recorded, sample3, 1000, selfPid)
+    expect(recorded.size).toBe(0)
+
+    // Unrelated group whose recorded member exited and whose PGID was reused is NOT selected.
+    const reusedRecorded = new Map<number, Set<number>>([[88888, new Set([88889])]])
+    const sampleReused = ProcessTree.parsePsTable([
+      "  500    1   500",
+      " 1000  500  1000",
+      "88888    1 88888"
+    ].join("\n"))
+    expect(ProcessTree.selectSafeGroups(reusedRecorded, sampleReused, new Set(), 1000, selfPid)).toEqual([])
+    // Unless a live member carries the marker.
+    expect(ProcessTree.selectSafeGroups(reusedRecorded, sampleReused, new Set([88888]), 1000, selfPid)).toEqual([
+      88888
+    ])
+  })
+})
+
+describe.skipIf(process.platform !== "darwin")("ProcessTree.kill (macOS)", () => {
+  liveNode(
+    "sweeps a command's detached background `(sleep 300 &)` via tracked process groups",
+    () =>
+      Effect.gen(function*() {
+        const marker = ProcessTree.newMarker()
+        const dir = mkdtempSync(join(tmpdir(), "ea-pt-mac-"))
+        const pidFile = join(dir, "sleep.pid")
+        // Fake agent CLI (detached) that spawns a setsid shell running `(sleep 300 &)` whose shell exits.
+        const agentScript = `
+        const { spawn } = require("node:child_process")
+        const sh = spawn("/bin/sh", ["-c", "(sleep 300 & echo $! > ${
+          JSON.stringify(pidFile)
+        }); sleep 0.3"], { detached: true, stdio: "ignore" })
+        sh.unref()
+        setTimeout(() => process.send?.("ready"), 100)
+        setInterval(() => {}, 1000)
+      `
+        const agent = spawn(process.execPath, ["-e", agentScript], {
+          env: { ...process.env, [ProcessTree.markerVariable]: marker },
+          stdio: ["ignore", "ignore", "ignore", "ipc"],
+          detached: true
+        })
+        const agentPid = agent.pid!
+        const tracker = yield* ProcessTree.track(() => agentPid, { interval: "100 millis" })
+        yield* Effect.callback<void>((resume) => {
+          agent.once("message", () => resume(Effect.void))
+        })
+        yield* tracker.sample
+        const sleepPid = Number(readFileSync(pidFile, "utf8").trim())
+        expect(Number.isInteger(sleepPid) && sleepPid > 0).toBe(true)
+        // Wait for the wrapper shell to exit so `sleep` is reparented to launchd (ppid 1).
+        yield* Effect.sleep("450 millis")
+        expect(ProcessTree.isAlive(sleepPid)).toBe(true)
+
+        yield* ProcessTree.kill(marker, { pid: agentPid, grace: "3 seconds", groups: tracker.groups() })
+        expect(ProcessTree.isAlive(agentPid)).toBe(false)
+        expect(ProcessTree.isAlive(sleepPid)).toBe(false)
+      }).pipe(Effect.scoped)
+  )
+
+  liveNode("sweeps a reparented `setsid` node process carrying the marker via `ps -E`", () =>
+    Effect.gen(function*() {
+      const marker = ProcessTree.newMarker()
+      const dir = mkdtempSync(join(tmpdir(), "ea-pt-mac-node-"))
+      const pidFile = join(dir, "orphan.pid")
+      const launcherScript = `
+        const { spawn } = require("node:child_process")
+        const orphan = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+          detached: true,
+          stdio: "ignore",
+          env: process.env
+        })
+        require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(orphan.pid))
+        orphan.unref()
+        process.exit(0)
+      `
+      const launcher = spawn(process.execPath, ["-e", launcherScript], {
+        env: { ...process.env, [ProcessTree.markerVariable]: marker },
+        stdio: "ignore"
+      })
+      yield* Effect.callback<void>((resume) => {
+        launcher.once("exit", () => resume(Effect.void))
+      })
+      const orphanPid = Number(readFileSync(pidFile, "utf8").trim())
+      expect(ProcessTree.isAlive(orphanPid)).toBe(true)
+      const found = yield* ProcessTree.markedProcesses(marker)
+      expect(found).toContain(orphanPid)
+
+      yield* ProcessTree.kill(marker, { grace: "3 seconds" })
+      expect(ProcessTree.isAlive(orphanPid)).toBe(false)
+    }))
+
+  liveNode("does not signal an unrelated process whose PGID was reused", () =>
+    Effect.gen(function*() {
+      const marker = ProcessTree.newMarker()
+      const unrelated = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+        stdio: "ignore",
+        detached: true
+      })
+      const unrelatedPid = unrelated.pid!
+      try {
+        expect(ProcessTree.isAlive(unrelatedPid)).toBe(true)
+        // Simulate a stale tracked group whose recorded member exited (dead PID 999999)
+        // and whose PGID matches `unrelatedPid` (which carries no marker and is not a child).
+        const staleGroups = new Map<number, Set<number>>([[unrelatedPid, new Set([999999])]])
+        yield* ProcessTree.kill(marker, { grace: "1 second", groups: staleGroups })
+        expect(ProcessTree.isAlive(unrelatedPid)).toBe(true)
+      } finally {
+        ProcessTree.signal(-unrelatedPid, "SIGKILL")
+      }
+    }))
 })

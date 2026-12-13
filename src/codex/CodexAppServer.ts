@@ -458,9 +458,16 @@ export const make = (options: Options = {}) =>
             })
           )
           .pipe(Effect.mapError((cause) => agentError(`could not start ${command.command} (codex app-server)`, cause)))
+        const tracker = yield* ProcessTree.track(() => handle.pid)
         // Runs before the spawner's own kill (finalizers run in reverse): SIGTERM app-server
         // and everything carrying the marker, SIGKILL leftovers after the grace period.
-        const sweep = withFs(ProcessTree.kill(marker, { pid: handle.pid, grace: forceKillAfter }))
+        const sweep = tracker.sample.pipe(
+          Effect.andThen(
+            Effect.suspend(() =>
+              withFs(ProcessTree.kill(marker, { pid: handle.pid, grace: forceKillAfter, groups: tracker.groups() }))
+            )
+          )
+        )
         yield* Effect.addFinalizer(() => sweep)
 
         const write = (msg: P.Message) =>
@@ -519,6 +526,9 @@ export const make = (options: Options = {}) =>
               // Not JSON-RPC (a blank line, a log line): nothing to route.
               onNone: () => Effect.void,
               onSome: (msg) => {
+                if ("method" in msg && (msg.method === "item/started" || msg.method === "item/completed")) {
+                  tracker.nudge()
+                }
                 record("in", msg)
                 return core.dispatch(msg).pipe(
                   Effect.flatMap(
@@ -552,7 +562,9 @@ export const make = (options: Options = {}) =>
             })
             return Effect.gen(function*() {
               // Whatever still carries the marker is an orphan of a dead app-server.
-              yield* ProcessTree.kill(marker, { grace: Duration.seconds(2) }).pipe(withFs, Effect.forkScoped)
+              yield* Effect.suspend(() =>
+                ProcessTree.kill(marker, { grace: Duration.seconds(2), groups: tracker.groups() })
+              ).pipe(withFs, Effect.forkScoped)
               // Let the reader drain what's left; however it ends, the connection ends with it.
               yield* Fiber.await(reader).pipe(Effect.timeoutOption(Duration.seconds(2)))
             }).pipe(Effect.ensuring(ended))
@@ -569,6 +581,7 @@ export const make = (options: Options = {}) =>
         const close = Effect.gen(function*() {
           closing = true
           yield* core.failPending("connection closed")
+          yield* tracker.sample
           yield* Effect.ignore(handle.kill({ killSignal: "SIGTERM", forceKillAfter }))
           yield* sweep
           yield* flush
@@ -576,8 +589,11 @@ export const make = (options: Options = {}) =>
         const kill = Effect.gen(function*() {
           closing = true
           yield* core.failPending("connection killed")
+          yield* tracker.sample
           yield* Effect.ignore(handle.kill({ killSignal: "SIGTERM", forceKillAfter: Duration.seconds(2) }))
-          yield* withFs(ProcessTree.kill(marker, { pid: handle.pid, grace: Duration.seconds(2) }))
+          yield* withFs(
+            ProcessTree.kill(marker, { pid: handle.pid, grace: Duration.seconds(2), groups: tracker.groups() })
+          )
           yield* flush
         })
 

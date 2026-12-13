@@ -20,8 +20,11 @@ yield * Effect.scoped(
 // The dev server is gone too
 ```
 
-This works on Linux only, since it reads `/proc`. A command that clears its environment
-escapes it; the [systemd scope](#limit-memory-per-session) below catches those too.
+On Linux this sweeps every live process carrying the session's marker via `/proc`. On
+macOS it tracks descendant command process groups while the session runs (verifying group
+membership before signalling so reused PGIDs aren't hit) and also sweeps marked processes
+visible to `ps -E`. A command that clears its environment can still escape the marker
+sweep; on Linux, the [systemd scope](#limit-memory-per-session) below catches those too.
 
 ## Run agents at a lower priority
 

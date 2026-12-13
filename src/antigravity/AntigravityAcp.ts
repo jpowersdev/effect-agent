@@ -610,7 +610,14 @@ export const make = (options: Options = {}) =>
             })
           )
           .pipe(Effect.mapError((cause) => agentError(`could not start ${command.command} (agy acp)`, cause)))
-        const sweep = withFs(ProcessTree.kill(marker, { pid: handle.pid, grace: forceKillAfter }))
+        const tracker = yield* ProcessTree.track(() => handle.pid)
+        const sweep = tracker.sample.pipe(
+          Effect.andThen(
+            Effect.suspend(() =>
+              withFs(ProcessTree.kill(marker, { pid: handle.pid, grace: forceKillAfter, groups: tracker.groups() }))
+            )
+          )
+        )
         yield* Effect.addFinalizer(() => sweep)
 
         const write = (msg: P.Message) =>
@@ -674,6 +681,11 @@ export const make = (options: Options = {}) =>
               onSome: (msg) =>
                 Effect.suspend(() => {
                   if (closing || exited) return Effect.void
+                  if ("method" in msg && msg.method === "session/update" && Predicate.isObject(msg.params)) {
+                    const update = msg.params["update"]
+                    const tag = Predicate.isObject(update) ? update["sessionUpdate"] : undefined
+                    if (tag === "tool_call" || tag === "tool_call_update") tracker.nudge()
+                  }
                   record("in", msg)
                   return core.dispatch(msg).pipe(
                     Effect.flatMap(
@@ -706,8 +718,11 @@ export const make = (options: Options = {}) =>
                 if (Option.isSome(settledExit) || closing) return Effect.void
                 return Effect.gen(function*() {
                   yield* core.failPending(reason)
+                  yield* tracker.sample
                   yield* Effect.ignore(handle.kill({ killSignal: "SIGTERM", forceKillAfter: Duration.seconds(2) }))
-                  yield* withFs(ProcessTree.kill(marker, { pid: handle.pid, grace: Duration.seconds(2) }))
+                  yield* withFs(
+                    ProcessTree.kill(marker, { pid: handle.pid, grace: Duration.seconds(2), groups: tracker.groups() })
+                  )
                   const settled = yield* Deferred.await(core.exitSignal).pipe(Effect.timeoutOption(Duration.seconds(2)))
                   if (Option.isNone(settled)) {
                     const fallback: ProcessExit = { exitCode: null, signal: "SIGTERM" }
@@ -741,7 +756,9 @@ export const make = (options: Options = {}) =>
               yield* Deferred.succeed(core.exitSignal, info)
             })
             return Effect.gen(function*() {
-              yield* ProcessTree.kill(marker, { grace: Duration.seconds(2) }).pipe(withFs, Effect.forkScoped)
+              yield* Effect.suspend(() =>
+                ProcessTree.kill(marker, { grace: Duration.seconds(2), groups: tracker.groups() })
+              ).pipe(withFs, Effect.forkScoped)
               yield* Fiber.await(reader).pipe(Effect.timeoutOption(Duration.seconds(2)))
             }).pipe(Effect.ensuring(ended))
           }),
@@ -764,6 +781,7 @@ export const make = (options: Options = {}) =>
         const close = Effect.gen(function*() {
           closing = true
           yield* core.failPending("connection closed")
+          yield* tracker.sample
           yield* Effect.ignore(handle.kill({ killSignal: "SIGTERM", forceKillAfter }))
           yield* sweep
           yield* flush
@@ -771,8 +789,11 @@ export const make = (options: Options = {}) =>
         const kill = Effect.gen(function*() {
           closing = true
           yield* core.failPending("connection killed")
+          yield* tracker.sample
           yield* Effect.ignore(handle.kill({ killSignal: "SIGTERM", forceKillAfter: Duration.seconds(2) }))
-          yield* withFs(ProcessTree.kill(marker, { pid: handle.pid, grace: Duration.seconds(2) }))
+          yield* withFs(
+            ProcessTree.kill(marker, { pid: handle.pid, grace: Duration.seconds(2), groups: tracker.groups() })
+          )
           yield* flush
         })
 
