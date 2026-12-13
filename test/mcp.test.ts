@@ -1,14 +1,14 @@
 /**
- * `RunOptions.mcp`: the `server/tool` names, glob matching, and how each
+ * `SessionOptions.mcp`: the `server/tool` names, glob matching, and how each
  * provider is configured for it. `mcp-e2e.test.ts` runs it on the real CLIs.
  */
 import type { HookCallback, HookInput } from "@anthropic-ai/claude-agent-sdk"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
 import { SessionId } from "../src/AgentSession.ts"
-import { ClaudeAgent } from "../src/claude/index.ts"
+import * as ClaudeAgent from "../src/claude/ClaudeAgent.ts"
+import * as CodexAgent from "../src/codex/CodexAgent.ts"
 import * as CodexHooks from "../src/codex/CodexHooks.ts"
-import { CodexAgent } from "../src/codex/index.ts"
 import * as Mcp from "../src/internal/mcp.ts"
 import { standIn } from "./support/fixture.ts"
 

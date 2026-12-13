@@ -7,7 +7,7 @@
  * @since 0.1.0
  */
 import { Array as Arr, DateTime, Option, Order, pipe, Record, String as Str } from "effect"
-import type { AccountStatus, RunSettings } from "../Agent.ts"
+import type { AccountStatus, SessionSettings } from "../Agent.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import * as Json from "../internal/json.ts"
 import { oneLine } from "../internal/text.ts"
@@ -27,7 +27,7 @@ import {
   UsageLimited
 } from "../Turn.ts"
 import type { TokenUsage } from "../Usage.ts"
-import type { LimitWindow, LimitWindowStatus } from "../UsageLimit.ts"
+import type { LimitWindowKind, LimitWindowStatus } from "../UsageLimit.ts"
 import * as P from "./protocol.ts"
 
 // ---------------------------------------------------------------------------
@@ -87,7 +87,7 @@ export const subtractUsage = (a: TokenUsage, b: TokenUsage): TokenUsage => ({
  * @since 0.1.0
  * @category rate limits
  */
-export const limitWindowOf = (mins: number | null | undefined): LimitWindow =>
+export const limitWindowOf = (mins: number | null | undefined): LimitWindowKind =>
   mins === 300 ? "five_hour" : mins === 10080 ? "weekly" : "other"
 
 const resetsAtOf = (seconds: number | null | undefined) =>
@@ -207,7 +207,7 @@ export interface OutcomeContext {
   readonly interruptRequested: boolean
   /** The estimated spend cap stopped the turn: the cap and the spend when it was hit. */
   readonly spendCap: { readonly capUsd: number; readonly spentUsd: number } | null
-  /** `RunOptions.spendCapUsd`, reported if Codex's own session budget stops the turn. */
+  /** `SessionOptions.spendCapUsd`, reported if Codex's own session budget stops the turn. */
   readonly capUsd: number | null
   /** app-server died; set when the turn ends because the process exited. */
   readonly processExit: { readonly exitCode: number | null; readonly signal: string | null } | null
@@ -428,15 +428,15 @@ export interface MapState {
   readonly announced: Set<string>
   lastHeartbeatMs: number
   rateLimits: P.RateLimitSnapshot | null
-  /** `RunOptions.stream`: which delta notifications become delta events. The rest are heartbeats. */
-  readonly stream?: RunSettings["stream"]
+  /** `SessionOptions.stream`: which delta notifications become delta events. The rest are heartbeats. */
+  readonly stream?: SessionSettings["stream"]
 }
 
 /**
  * @since 0.1.0
  * @category constructors
  */
-export const makeMapState = (stream?: RunSettings["stream"]): MapState => ({
+export const makeMapState = (stream?: SessionSettings["stream"]): MapState => ({
   announced: new Set(),
   lastHeartbeatMs: -Infinity,
   rateLimits: null,

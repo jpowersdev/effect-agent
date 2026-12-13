@@ -88,7 +88,7 @@ export const Text = Schema.TaggedStruct("Text", {
 
 /**
  * A piece of assistant text as the model writes it, on a session opened with
- * `RunOptions.stream.text`. The deltas with one `key`, joined in order, are
+ * `SessionOptions.stream.text`. The deltas with one `key`, joined in order, are
  * one block of text; the whole block still arrives after them as a `Text`
  * event, so use one or the other, or show the deltas and replace them with
  * the `Text` when it comes.
@@ -107,7 +107,7 @@ export const TextDelta = Schema.TaggedStruct("TextDelta", {
 
 /**
  * A piece of the model's reasoning as it arrives, on a session opened with
- * `RunOptions.stream.thinking`: Claude's thinking, or Codex's summary of its
+ * `SessionOptions.stream.thinking`: Claude's thinking, or Codex's summary of its
  * reasoning (and the reasoning itself, from the models that show it). The
  * deltas with one `key`, joined in order, are one block (on Codex, one part
  * of the summary). There is no whole-block event for

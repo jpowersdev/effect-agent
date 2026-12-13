@@ -24,10 +24,10 @@ export type MessageId = typeof MessageId.Type
 /**
  * Message content. Text only for now.
  *
- * @since 0.1.0
+ * @since 0.13.0
  * @category models
  */
-export type Input = string
+export type MessageInput = string
 
 /**
  * Where a `steer` message went.

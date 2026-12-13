@@ -19,13 +19,13 @@
  * yield* session.send("long task")       // A may now exit; the session keeps running
  *
  * // process B
- * const session = yield* (yield* AgentHosts).attach(sessionId)
- * yield* session.subscribeFrom(0).pipe(Stream.runForEach(persist))
+ * const session = yield* (yield* DetachedAgent.SessionHosts).attach(sessionId)
+ * yield* session.eventsFrom(0).pipe(Stream.runForEach(persist))
  * ```
  *
  * `DetachedAgent.layer` provides `Agent` (so existing programs work unchanged)
- * and `AgentHosts` (`open` typed as `DetachedSession`, `attach`, `list`,
- * `events`). Hooks stay in the client: the host forwards each hook call to
+ * and `SessionHosts` (`open` typed as `DetachedSession`, `attach`, `list`,
+ * `eventLog`). Hooks stay in the client: the host forwards each hook call to
  * an attached client that has hooks (see `AttachOptions`).
  *
  * Platform: the layer needs a `ChildProcessSpawner` (for `status` and
@@ -70,7 +70,14 @@ import { SecureRandom } from "effect/crypto"
 import type { ChildProcessSpawner } from "effect/process"
 import { RpcClient, RpcClientError, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
-import { Agent, type BeforeToolResult, type Hooks, isToolRefusal, type RunOptions, settingsOf } from "../Agent.ts"
+import {
+  Agent,
+  type BeforeToolResult,
+  type Hooks,
+  isToolRefusal,
+  type SessionOptions,
+  toSessionSettings
+} from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import {
@@ -131,24 +138,24 @@ const notDropped = <E>(cause: Cause.Cause<E>): Cause.Cause<Exclude<E, RpcClientE
  * @since 0.1.0
  * @category models
  */
-export interface DetachedAgentOptions extends ProviderSpec {
+export interface Options extends ProviderSpec {
   /** Where hosts keep their sockets, manifests and logs. Default `HostSpec.defaultDir()`. */
   readonly dir?: string
   /**
-   * Events each host keeps in memory for `subscribeFrom`. With `persistEvents`
+   * Events each host keeps in memory for `eventsFrom`. With `persistEvents`
    * this is a cache in front of the events file. Default 50 000.
    */
   readonly maxEvents?: number
   /**
    * Hosts append every event to `<dir>/<sessionId>.events.jsonl` (mode 0600),
-   * so `subscribeFrom` can serve any seq, `awaitTurn` and `awaitMessage` any
-   * turn, and `AgentHosts.events` can read a session's log after its host has
+   * so `eventsFrom` can serve any seq, `awaitTurn` and `awaitMessage` any
+   * turn, and `SessionHosts.eventLog` can read a session's log after its host has
    * exited. Default true.
    */
   readonly persistEvents?: boolean
   /**
    * How long an events file is kept after its host exits (from its mtime).
-   * Expired files are removed by `list`, `attach`, `events` and host startup.
+   * Expired files are removed by `list`, `attach`, `eventLog` and host startup.
    * Default 24 hours.
    */
   readonly retainEvents?: Duration.Input
@@ -229,7 +236,7 @@ export interface DetachedSession extends AgentSession {
    * than the host's cache and the events file isn't there to read it from
    * (`persistEvents: false`, or the file is missing or unreadable).
    */
-  readonly subscribeFrom: (fromSeq: number) => Stream.Stream<SeqEvent, EventsTrimmed | SessionError>
+  readonly eventsFrom: (fromSeq: number) => Stream.Stream<SeqEvent, EventsTrimmed | SessionError>
   /** The last event's sequence number (-1 before any). */
   readonly lastSeq: Effect.Effect<number, SessionError>
   readonly info: Effect.Effect<HostInfo, SessionError>
@@ -254,7 +261,7 @@ export interface DetachedSession extends AgentSession {
 }
 
 /**
- * Options for `AgentHosts.attach`.
+ * Options for `SessionHosts.attach`.
  *
  * @since 0.1.0
  * @category models
@@ -268,7 +275,7 @@ export interface AttachOptions {
    * without hooks because a policy stops them (`info.capabilities.hooks`).
    */
   readonly hooks?: Hooks
-  /** Override `DetachedAgentOptions.hookTimeout` for the calls this client answers. */
+  /** Override `Options.hookTimeout` for the calls this client answers. */
   readonly hookTimeout?: Duration.Input
 }
 
@@ -278,13 +285,13 @@ const hookNames = (hooks: Hooks | undefined): Array<HookName> =>
     : Arr.filter(["beforeTool", "afterTool", "beforeStop"] as const, (k) => hooks[k] !== undefined)
 
 /**
- * What detached sessions add to `Agent`: `open` typed as `DetachedSession`, `attach` by session id, `list` of live hosts, and `events` for a session's log.
+ * What detached sessions add to `Agent`: `open` typed as `DetachedSession`, `attach` by session id, `list` of live hosts, and `eventLog` for a session's log.
  *
- * @since 0.1.0
+ * @since 0.13.0
  * @category services
  */
-export class AgentHosts extends Context.Service<
-  AgentHosts,
+export class SessionHosts extends Context.Service<
+  SessionHosts,
   {
     /**
      * `Agent.open`, typed as a `DetachedSession`. `options.hooks` stay in this
@@ -292,7 +299,7 @@ export class AgentHosts extends Context.Service<
      * has that hook (see `attach`). Refused where the provider has no hooks.
      */
     readonly open: (
-      options: RunOptions,
+      options: SessionOptions,
       session?: { readonly hookTimeout?: Duration.Input }
     ) => Effect.Effect<DetachedSession, SessionNotFound | AgentError, Scope.Scope>
     /** Connect to a running host. `SessionNotFound` when no live host has that session. */
@@ -305,16 +312,16 @@ export class AgentHosts extends Context.Service<
     /**
      * A session's log, `{ seq, event }` from `fromSeq` (default 0), whether
      * or not its host is still running: from a live host it follows live
-     * events until the session ends (as `subscribeFrom`); otherwise it reads
+     * events until the session ends (as `eventsFrom`); otherwise it reads
      * the events file to its end and completes. `SessionNotFound` if there is
      * neither a live host nor an events file.
      */
-    readonly events: (
+    readonly eventLog: (
       sessionId: SessionId,
       fromSeq?: number
     ) => Stream.Stream<SeqEvent, SessionNotFound | EventsTrimmed | SessionError>
   }
->()("@jpowersdev/effect-agent/host/DetachedAgent/AgentHosts") {}
+>()("@jpowersdev/effect-agent/host/DetachedAgent/SessionHosts") {}
 
 const removeHostFiles = (
   dir: string,
@@ -485,15 +492,15 @@ const once = <A, E>(make: (requestId: string) => Effect.Effect<A, E>) =>
   Effect.suspend(() => make(SecureRandom.uuidV4Unsafe()))
 
 /**
- * `Agent` and `AgentHosts`, running each session in its own host process.
+ * `Agent` and `SessionHosts`, running each session in its own host process.
  *
  * @since 0.1.0
  * @category layers
  */
 export const layer = (
-  options: DetachedAgentOptions
+  options: Options
 ): Layer.Layer<
-  Agent | AgentHosts,
+  Agent | SessionHosts,
   never,
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > =>
@@ -957,7 +964,7 @@ export const layer = (
           const session: DetachedSession = {
             sessionId: first.info.sessionId,
             provider: first.info.provider,
-            location: Option.fromNullishOr(first.info.location),
+            transcriptPath: Option.fromNullishOr(first.info.location),
             pid: info.pipe(Effect.map((i) => Option.fromNullishOr(i.pid)), Effect.orElseSucceed(Option.none)),
             hostPid: target.pid,
             socket: target.socket,
@@ -978,7 +985,7 @@ export const layer = (
                   Effect.tapError((e) => (e._tag === "AgentError" ? markEnded(e) : Effect.void))
                 )
             ),
-            subscribeFrom: (fromSeq) => subscribeFrom(fromSeq),
+            eventsFrom: (fromSeq) => subscribeFrom(fromSeq),
             lastSeq: Effect.map(info, (i) => i.lastSeq),
             info,
             awaitTurn: (turnId) => call((c) => c.AwaitTurn({ turnId })),
@@ -1016,7 +1023,7 @@ export const layer = (
           const names = hookNames(hooks)
           if (names.length === 0 || (yield* local.capabilities).hooks) return undefined
           return yield* agentError(
-            `${provider} does not support RunOptions.hooks (${Arr.join(names, ", ")}): capabilities.hooks is false`
+            `${provider} does not support SessionOptions.hooks (${Arr.join(names, ", ")}): capabilities.hooks is false`
           )
         })
 
@@ -1032,7 +1039,7 @@ export const layer = (
         )
 
       const open = (
-        run: RunOptions,
+        run: SessionOptions,
         session: { readonly hookTimeout?: Duration.Input } = {}
       ): Effect.Effect<DetachedSession, SessionNotFound | AgentError, Scope.Scope> =>
         // What a failed open acquired (Launcher scope, socket connection) goes with it immediately.
@@ -1066,7 +1073,7 @@ export const layer = (
                 ...(options.replay !== undefined && { replay: options.replay }),
                 ...(options.replayKnownSessions !== undefined && { replayKnownSessions: options.replayKnownSessions }),
                 ...(options.replayHookLog !== undefined && { replayHookLog: options.replayHookLog }),
-                run: settingsOf(run),
+                run: toSessionSettings(run),
                 // Read here, where the caller can provide it; the host only does the math.
                 ...(provider === "codex" && { codexPricing: yield* CodexPricing }),
                 ...(provider === "antigravity" && { antigravityPricing: yield* AntigravityPricing }),
@@ -1105,7 +1112,7 @@ export const layer = (
                 const info = yield* opened.info.pipe(
                   Effect.mapError((e) => (isAgentError(e) ? e : agentError(e.message, e)))
                 )
-                if (info.capabilities.structuredOutput === true) return opened
+                if (info.capabilities.structuredOutput) return opened
                 yield* opened.detach
                 return yield* agentError(
                   "outputSchema: the session host does not take one; it is from a release before 0.10.0"
@@ -1171,7 +1178,7 @@ export const layer = (
           Stream.mapError((e) => (isAgentError(e) ? e : agentError(e.message, e)))
         )
 
-      const events = (
+      const eventLog = (
         sessionId: SessionId,
         fromSeq = 0
       ): Stream.Stream<SeqEvent, SessionNotFound | EventsTrimmed | SessionError> =>
@@ -1193,7 +1200,7 @@ export const layer = (
               let next = Math.max(0, Math.floor(fromSeq))
               const followed = Stream.unwrap(
                 connect(manifest, "detach").pipe(
-                  Effect.map((session) => session.subscribeFrom(next)),
+                  Effect.map((session) => session.eventsFrom(next)),
                   Effect.catchTag(
                     "AgentError",
                     (e) => Effect.fail(ConnectionLost.make({ message: e.message, provider }))
@@ -1227,8 +1234,8 @@ export const layer = (
         history: local.history
       })
       const list = withFiles(listHosts(dir)).pipe(Effect.tap(prune))
-      const hosts = AgentHosts.of({ open, attach, list, events })
-      return Context.make(Agent, agent).pipe(Context.add(AgentHosts, hosts))
+      const hosts = SessionHosts.of({ open, attach, list, eventLog })
+      return Context.make(Agent, agent).pipe(Context.add(SessionHosts, hosts))
     })
   )
 

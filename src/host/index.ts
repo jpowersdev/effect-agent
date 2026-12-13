@@ -21,24 +21,6 @@ export * as HostSpec from "./HostSpec.ts"
  */
 export * as HostProtocol from "./protocol.ts"
 
-export {
-  /**
-   * @since 0.1.0
-   * @category re-exports
-   */
-  EventsTrimmed,
-  /**
-   * @since 0.1.0
-   * @category re-exports
-   */
-  type HostInfo,
-  /**
-   * @since 0.1.0
-   * @category re-exports
-   */
-  type SeqEvent
-} from "./protocol.ts"
-
 /**
  * Sessions that outlive the process that started them.
  *
@@ -46,19 +28,6 @@ export {
  * @category modules
  */
 export * as DetachedAgent from "./DetachedAgent.ts"
-
-export {
-  /**
-   * @since 0.1.0
-   * @category re-exports
-   */
-  AgentHosts,
-  /**
-   * @since 0.1.0
-   * @category re-exports
-   */
-  type DetachedSession
-} from "./DetachedAgent.ts"
 
 /**
  * The program a session host process runs.

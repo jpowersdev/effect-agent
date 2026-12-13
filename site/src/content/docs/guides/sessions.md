@@ -195,12 +195,14 @@ passes its environment to every command it runs. Set it in `env` to keep it.
 
 ## Store the options, or send them elsewhere
 
-`RunSettings` is `RunOptions` without `hooks`, as a `Schema`. Durations encode as
+`SessionSettings` is `SessionOptions` without `hooks`, as a `Schema`. Durations encode as
 milliseconds and an `undefined` env value as `null`, so the result is plain JSON.
 
 ```ts
 const json = yield *
-  Schema.encodeEffect(Schema.fromJsonString(RunSettings))(settingsOf(options))
+  Schema.encodeEffect(Schema.fromJsonString(SessionSettings))(
+    toSessionSettings(options)
+  )
 ```
 
 ## Keep it going until the tests pass

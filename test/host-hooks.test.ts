@@ -29,7 +29,7 @@ import { randomUUID } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import * as HookBridge from "../src/host/HookBridge.ts"
-import { AgentHosts, DetachedAgent, HostProtocol, HostSpec } from "../src/host/index.ts"
+import { DetachedAgent, HostProtocol, HostSpec } from "../src/host/index.ts"
 import { type Hooks, refuseTool } from "../src/index.ts"
 import { at } from "./support/fixture.ts"
 import { host } from "./support/hostCommand.ts"
@@ -54,7 +54,7 @@ afterAll(async () => {
 })
 
 const cwd = "/tmp/effect-agent-replay"
-const layer = (options: Partial<DetachedAgent.DetachedAgentOptions> = {}) =>
+const layer = (options: Partial<DetachedAgent.Options> = {}) =>
   DetachedAgent.layer({
     host,
     provider: "claude",
@@ -106,7 +106,7 @@ const hostLog = (sessionId: string) => {
 
 const open = (hooks: Hooks | undefined, session: { readonly hookTimeout?: Duration.Input } = {}) =>
   Effect.gen(function*() {
-    const s = yield* (yield* AgentHosts).open({ cwd, ...(hooks !== undefined && { hooks }) }, session)
+    const s = yield* (yield* DetachedAgent.SessionHosts).open({ cwd, ...(hooks !== undefined && { hooks }) }, session)
     started.add(s.hostPid)
     return s
   })
@@ -166,7 +166,7 @@ describe("hooks on detached sessions", () => {
     "with no client with hooks attached, a hook adds nothing at once",
     () =>
       Effect.gen(function*() {
-        const hosts = yield* AgentHosts
+        const hosts = yield* DetachedAgent.SessionHosts
         const { sessionId, socket } = yield* Effect.scoped(open({ beforeTool: () => Effect.succeedSome("x") }))
         // Detached: nobody answers.
         const none = yield* invoke(socket, "beforeTool", bash)
@@ -279,7 +279,7 @@ describe("hooks on detached sessions", () => {
     "attach(sessionId, { hooks }) takes over; when it detaches the earlier client answers again",
     () =>
       Effect.gen(function*() {
-        const hosts = yield* AgentHosts
+        const hosts = yield* DetachedAgent.SessionHosts
         const first = yield* open({ beforeTool: () => Effect.succeedSome("A") })
         expect((yield* invoke(first.socket, "beforeTool", bash)).result).toBe("A")
 
@@ -315,7 +315,7 @@ describe("hooks on detached sessions", () => {
   )
 })
 
-const replayLayer = (hookLog: string, options: Partial<DetachedAgent.DetachedAgentOptions> = {}) =>
+const replayLayer = (hookLog: string, options: Partial<DetachedAgent.Options> = {}) =>
   DetachedAgent.layer({
     host,
     provider: "claude",
@@ -397,7 +397,7 @@ describe("hooks on detached sessions over a recording with hook calls", () => {
         const hookLog = join(dir, "replayed-hooks-2.jsonl")
         const calls: Array<string> = []
         yield* Effect.gen(function*() {
-          const hosts = yield* AgentHosts
+          const hosts = yield* DetachedAgent.SessionHosts
           const { sessionId } = yield* Effect.scoped(open(undefined))
           const session = yield* hosts.attach(sessionId, {
             hooks: { beforeTool: (call) => Effect.sync(() => (calls.push(call.name), Option.some("late: secret"))) }

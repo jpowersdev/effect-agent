@@ -11,9 +11,17 @@ import { Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Scope, Stream } fr
 import { TestClock } from "effect/testing"
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { CodexAgent, CodexAppServer, CodexReplay } from "../src/codex/index.ts"
+import * as CodexAppServer from "../src/codex/CodexAppServer.ts"
+import { CodexAgent, CodexReplay } from "../src/codex/index.ts"
 import type * as P from "../src/codex/protocol.ts"
-import { Agent, type AgentEvent, type AgentSession, type RunOptions, SessionClosed, SessionId } from "../src/index.ts"
+import {
+  Agent,
+  type AgentEvent,
+  type AgentSession,
+  SessionClosed,
+  SessionId,
+  type SessionOptions
+} from "../src/index.ts"
 import { record, string } from "./support/fixture.ts"
 import { tmpRoot } from "./support/node.ts"
 
@@ -147,7 +155,7 @@ const scripted = (options: { readonly holdStop?: boolean; readonly holdCleanup?:
 type Server = Effect.Success<ReturnType<typeof scripted>>
 
 /** Open a session against `server`, answering its `thread/start`. */
-const open = (server: Server, options: Partial<RunOptions> = {}) =>
+const open = (server: Server, options: Partial<SessionOptions> = {}) =>
   Effect.gen(function*() {
     const agent = yield* Agent
     const opening = yield* agent.open({ cwd: "/w", ...options }).pipe(Effect.forkScoped)
@@ -824,7 +832,7 @@ describe("CodexAgent session lifecycle", () => {
       expect(err.message).toMatch(/repeated cursor c-1/)
     }).pipe(Effect.scoped))
 
-  it.effect("CodexAgentOptions.env flows to status and history, and readStatus surfaces non--32600 rate-limit errors", () =>
+  it.effect("Options.env flows to status and history, and readStatus surfaces non--32600 rate-limit errors", () =>
     Effect.gen(function*() {
       const seenEnvs: Array<Readonly<Record<string, string | undefined>> | undefined> = []
       const server = yield* scripted()

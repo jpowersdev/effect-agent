@@ -1,7 +1,7 @@
 /**
  * The environment an agent process starts with: the host's, minus the
  * variables a parent agent session sets (which would make the child think it
- * is nested), plus `RunOptions.env`.
+ * is nested), plus `SessionOptions.env`.
  *
  * @internal
  */

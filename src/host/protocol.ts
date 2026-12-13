@@ -6,7 +6,7 @@
  *
  * @since 0.1.0
  */
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { Rpc, RpcGroup } from "effect/rpc"
 import { Capabilities } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
@@ -16,7 +16,7 @@ import { MessageId, SteerOutcome } from "../Message.ts"
 import { TurnFailure, TurnId, TurnSucceeded } from "../Turn.ts"
 
 /**
- * `subscribeFrom` asked for events the host no longer has: older than its
+ * `eventsFrom` asked for events the host no longer has: older than its
  * in-memory cache (`HostSpec.maxEvents`) when events aren't persisted
  * (`persistEvents: false`), or when the events file is missing or unreadable.
  *
@@ -46,6 +46,16 @@ export const SeqEvent = Schema.Struct({ seq: Schema.Finite, event: AgentEvent })
  */
 export type SeqEvent = typeof SeqEvent.Type
 
+/** Older hosts (pre-0.11) may omit newer capability flags; decode them as `false`. */
+const defaultFalse = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)))
+const WireCapabilities = Schema.Struct({
+  ...Capabilities.fields,
+  fork: defaultFalse,
+  structuredOutput: defaultFalse,
+  stream: defaultFalse,
+  refuseTool: defaultFalse
+})
+
 /**
  * What `Info` returns: the session, the host, and the range of events it can serve.
  *
@@ -60,7 +70,7 @@ export const HostInfo = Schema.Struct({
   pid: Schema.NullOr(Schema.Finite),
   /** The host process's pid. */
   hostPid: Schema.Finite,
-  capabilities: Capabilities,
+  capabilities: WireCapabilities,
   /** The last event's sequence number; -1 before the first event. */
   lastSeq: Schema.Finite,
   /** The oldest sequence number `Subscribe` can still serve (0 while the events file is kept). */

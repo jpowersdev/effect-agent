@@ -1,5 +1,5 @@
 /**
- * `RunSettings.mcp`: which MCP tool calls a session may make, decided inside
+ * `SessionSettings.mcp`: which MCP tool calls a session may make, decided inside
  * the session's own process.
  *
  * Globs are matched with `effect/Glob` against `server/tool`, so a `*` stays
@@ -17,11 +17,11 @@
  * @internal
  */
 import { Array as Arr, Glob, Option, Record, String as Str } from "effect"
-import type { RunSettings } from "../Agent.ts"
+import type { SessionSettings } from "../Agent.ts"
 import * as Json from "./json.ts"
 
 /**
- * The compiled `RunSettings.mcp`.
+ * The compiled `SessionSettings.mcp`.
  *
  * @internal
  */
@@ -41,12 +41,12 @@ const compile = (pattern: string): Pattern => Glob.make(pattern, { dot: true })
 const matches = (reading: string) => (glob: Pattern): boolean => Glob.match(glob, reading)
 
 /**
- * Compiles `RunSettings.mcp`. Wildcards match names that start with `.`, so a
+ * Compiles `SessionSettings.mcp`. Wildcards match names that start with `.`, so a
  * deny glob can't be dodged by one.
  *
  * @internal
  */
-export const policy = (mcp: NonNullable<RunSettings["mcp"]>): Policy => ({
+export const policy = (mcp: NonNullable<SessionSettings["mcp"]>): Policy => ({
   allow: Arr.map(mcp.allow, compile),
   deny: Arr.map(mcp.deny ?? [], compile)
 })
@@ -57,7 +57,7 @@ export const policy = (mcp: NonNullable<RunSettings["mcp"]>): Policy => ({
  * @internal
  */
 export const serverNameProblem = (
-  mcpServers: RunSettings["mcpServers"],
+  mcpServers: SessionSettings["mcpServers"],
   provider: "claude" | "codex" | "antigravity"
 ): string | null => {
   // The characters each provider keeps in a server name; any other becomes `_`.

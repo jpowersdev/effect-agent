@@ -8,7 +8,7 @@
  * @since 0.3.0
  */
 import { Schema } from "effect"
-import { LimitWindow } from "./UsageLimit.ts"
+import { LimitWindowKind } from "./UsageLimit.ts"
 
 /**
  * @since 0.1.0
@@ -43,7 +43,7 @@ export class AgentFailed extends Schema.TaggedError<AgentFailed, { readonly bran
 export class UsageLimited
   extends Schema.TaggedError<UsageLimited, { readonly brand: unique symbol }>()("UsageLimited", {
     message: Schema.String,
-    window: LimitWindow,
+    window: LimitWindowKind,
     resetsAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
     /** Whether paid overage or credits could have kept it going; null when the provider doesn't say. */
     overageAvailable: Schema.NullOr(Schema.Boolean)
@@ -110,7 +110,7 @@ export class ProcessKilled
 {}
 
 /**
- * No events for longer than `RunOptions.watchdog` allows, so the turn was stopped.
+ * No events for longer than `SessionOptions.watchdog` allows, so the turn was stopped.
  *
  * @since 0.1.0
  * @category errors
@@ -133,7 +133,7 @@ export class Interrupted extends Schema.TaggedError<Interrupted, { readonly bran
 }) {}
 
 /**
- * The session has `RunOptions.outputSchema`, and the turn ended without an
+ * The session has `SessionOptions.outputSchema`, and the turn ended without an
  * answer that fits it: the model gave none after the provider's retries
  * (Claude), or its last message was not JSON (Codex). What the turn did
  * before that stands.
@@ -185,7 +185,7 @@ export const TurnSucceeded = Schema.TaggedStruct("Succeeded", {
   turnId: TurnId,
   finalText: Schema.String,
   /**
-   * The turn's answer as a JSON value fitting `RunOptions.outputSchema`.
+   * The turn's answer as a JSON value fitting `SessionOptions.outputSchema`.
    * Present exactly when the session has one.
    *
    * @since 0.10.0

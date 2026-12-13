@@ -3,13 +3,13 @@
  *
  * A `HostSpec` is everything needed to rebuild a provider layer and open one
  * session in another process, so it is plain data: provider-layer options
- * that serialize, `RunSettings` (`RunOptions` without hooks), and the host's
+ * that serialize, `SessionSettings` (`SessionOptions` without hooks), and the host's
  * own settings. Durations are encoded as millis.
  *
  * @since 0.1.0
  */
 import { Duration, Effect, FileSystem, type PlatformError, Schema, String as Str } from "effect"
-import { RunSettings } from "../Agent.ts"
+import { SessionSettings } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import { SessionId, SessionNotFound } from "../AgentSession.ts"
 import { CodexSandbox } from "../codex/CodexSandboxSchema.ts"
@@ -18,33 +18,7 @@ import { tmpdir } from "../internal/node.ts"
 import { DurationInput, EnvOverrides } from "../internal/schema.ts"
 
 /**
- * A duration: `Duration` input text (`"30 seconds"`) or millis. Encoded as millis.
- *
- * @since 0.1.0
- * @category models
- */
-export const DurationSpec = DurationInput
-/**
- * @since 0.1.0
- * @category models
- */
-export type DurationSpec = typeof DurationSpec.Type
-
-/**
- * Environment overrides; encoded with `null` where `RunOptions.env` has `undefined` (removes the variable).
- *
- * @since 0.1.0
- * @category models
- */
-export const EnvSpec = EnvOverrides
-/**
- * @since 0.1.0
- * @category models
- */
-export type EnvSpec = typeof EnvSpec.Type
-
-/**
- * The serializable part of `ClaudeAgentOptions`.
+ * The serializable part of `ClaudeAgent.Options`.
  *
  * @since 0.1.0
  * @category models
@@ -56,9 +30,9 @@ export const ClaudeOptionsSpec = Schema.Struct({
   allowedTools: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   model: Schema.optionalKey(Schema.String),
   checkResume: Schema.optionalKey(Schema.Boolean),
-  env: Schema.optionalKey(EnvSpec),
+  env: Schema.optionalKey(EnvOverrides),
   backgroundTasks: Schema.optionalKey(Schema.Boolean),
-  stallGrace: Schema.optionalKey(DurationSpec)
+  watchdogGrace: Schema.optionalKey(DurationInput)
 })
 /**
  * @since 0.1.0
@@ -74,19 +48,19 @@ const ModelPrice = Schema.Struct({
 })
 
 /**
- * `CodexAgentOptions` plus the serializable `CodexAppServer` options.
+ * `CodexAgent.Options` plus the serializable `CodexAppServer` options.
  *
  * @since 0.1.0
  * @category models
  */
 export const CodexOptionsSpec = Schema.Struct({
   config: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
-  env: Schema.optionalKey(EnvSpec),
-  stallGrace: Schema.optionalKey(DurationSpec),
+  env: Schema.optionalKey(EnvOverrides),
+  watchdogGrace: Schema.optionalKey(DurationInput),
   sandbox: Schema.optionalKey(CodexSandbox),
   codexPath: Schema.optionalKey(Schema.String),
   args: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-  forceKillAfter: Schema.optionalKey(DurationSpec)
+  forceKillAfter: Schema.optionalKey(DurationInput)
 })
 /**
  * @since 0.1.0
@@ -95,7 +69,7 @@ export const CodexOptionsSpec = Schema.Struct({
 export type CodexOptionsSpec = typeof CodexOptionsSpec.Type
 
 /**
- * `AntigravityAgentOptions` plus the serializable `AntigravityAcp` options.
+ * `AntigravityAgent.Options` plus the serializable `AntigravityAcp` options.
  *
  * @since 0.12.0
  * @category models
@@ -107,30 +81,17 @@ export const AntigravityOptionsSpec = Schema.Struct({
   agent: Schema.optionalKey(Schema.String),
   addDirs: Schema.String.pipe(Schema.Array, Schema.optionalKey),
   disableTelemetry: Schema.optionalKey(Schema.Boolean),
-  env: Schema.optionalKey(EnvSpec),
-  stallGrace: Schema.optionalKey(DurationSpec),
+  env: Schema.optionalKey(EnvOverrides),
+  watchdogGrace: Schema.optionalKey(DurationInput),
   agyPath: Schema.optionalKey(Schema.String),
   args: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-  forceKillAfter: Schema.optionalKey(DurationSpec)
+  forceKillAfter: Schema.optionalKey(DurationInput)
 })
 /**
  * @since 0.12.0
  * @category models
  */
 export type AntigravityOptionsSpec = typeof AntigravityOptionsSpec.Type
-
-/**
- * `RunOptions` without `hooks`: `RunSettings`.
- *
- * @since 0.1.0
- * @category models
- */
-export const RunSpec = RunSettings
-/**
- * @since 0.1.0
- * @category models
- */
-export type RunSpec = RunSettings
 
 /**
  * The provider a host runs a session with.
@@ -173,14 +134,14 @@ export const ProviderSpec = Schema.Struct({
 export type ProviderSpec = typeof ProviderSpec.Type
 
 /**
- * What a host process is started with: `ProviderSpec`, the session's `RunSpec`, and the host's own settings.
+ * What a host process is started with: `ProviderSpec`, the session's `SessionSettings`, and the host's own settings.
  *
  * @since 0.1.0
  * @category models
  */
 export const HostSpec = Schema.Struct({
   ...ProviderSpec.fields,
-  run: RunSpec,
+  run: SessionSettings,
   /** Codex: the client's `CodexAgent.CodexPricing` when it opened the session, provided to the host's `open`. */
   codexPricing: Schema.optionalKey(Schema.Record(Schema.String, ModelPrice)),
   /** Antigravity: the client's `AntigravityAgent.AntigravityPricing` when it opened the session, provided to the host's `open`. */
@@ -190,7 +151,7 @@ export const HostSpec = Schema.Struct({
   /** Where the socket, manifest and log go. */
   dir: Schema.String,
   /**
-   * Events kept in memory for `subscribeFrom` (a ring buffer). With
+   * Events kept in memory for `eventsFrom` (a ring buffer). With
    * `persistEvents` this is only a cache in front of the events file.
    * Default 50 000.
    */
@@ -198,7 +159,7 @@ export const HostSpec = Schema.Struct({
   /** Append every event to `<dir>/<sessionId>.events.jsonl`. Default true. */
   persistEvents: Schema.optionalKey(Schema.Boolean),
   /** How long events files are kept after their host exits (for pruning at startup). Default 24 hours. */
-  retainEvents: Schema.optionalKey(DurationSpec),
+  retainEvents: Schema.optionalKey(DurationInput),
   /**
    * Internal, tests only: drop every client connection right before replying
    * to the first call of each of these RPCs (after the host has acted on it).
@@ -213,9 +174,9 @@ export const HostSpec = Schema.Struct({
    */
   testInvokeHook: Schema.optionalKey(Schema.Boolean),
   /** End an idle session no client has been attached to for this long. Default 30 minutes. */
-  orphanTimeout: Schema.optionalKey(DurationSpec),
+  orphanTimeout: Schema.optionalKey(DurationInput),
   /** How long to keep serving after the session ends, for clients to read the last events. Default 5 seconds. */
-  linger: Schema.optionalKey(DurationSpec)
+  linger: Schema.optionalKey(DurationInput)
 })
 /**
  * @since 0.1.0
@@ -355,8 +316,8 @@ export type ReadyLine = typeof ReadyLine.Type
 // ---------------------------------------------------------------------------
 
 /**
- * A validated `DurationSpec` as a `Duration`.
+ * A validated `DurationInput` as a `Duration`.
  *
  * @internal
  */
-export const toDuration = (spec: DurationSpec): Duration.Duration => Duration.fromInputUnsafe(spec)
+export const toDuration = (spec: typeof DurationInput.Type): Duration.Duration => Duration.fromInputUnsafe(spec)

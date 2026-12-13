@@ -39,7 +39,7 @@ import {
 } from "effect"
 import { RpcSerialization, RpcServer } from "effect/rpc"
 import { SocketServer } from "effect/socket"
-import { Agent, type BeforeToolResult, type Hooks, isToolRefusal, type RunOptions } from "../Agent.ts"
+import { Agent, type BeforeToolResult, type Hooks, isToolRefusal, type SessionOptions } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import { type AgentSession, type SessionClosed, SessionNotFound } from "../AgentSession.ts"
@@ -457,7 +457,7 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
         Effect.map((c) => c.hooks),
         Effect.orElseSucceed(() => false)
       )
-      const runOptions: RunOptions = { ...spec.run, ...(hasHooks && { hooks: clientHooks(hookBridge) }) }
+      const runOptions: SessionOptions = { ...spec.run, ...(hasHooks && { hooks: clientHooks(hookBridge) }) }
 
       // ---- lock helper: exclusive per-session ownership ----
       const acquireOwnedLock = (targetId: string) =>
@@ -682,13 +682,13 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
             return {
               sessionId,
               provider,
-              location: Option.getOrNull(session.location),
+              location: Option.getOrNull(session.transcriptPath),
               pid: Option.getOrNull(pid),
               hostPid: process.pid,
               capabilities: {
                 ...capabilities,
                 hooks: hooksRun,
-                refuseTool: hooksRun && capabilities.refuseTool === true,
+                refuseTool: hooksRun && capabilities.refuseTool,
                 reattach: true
               },
               lastSeq: log.lastSeq(),

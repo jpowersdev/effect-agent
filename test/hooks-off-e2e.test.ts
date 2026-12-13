@@ -11,10 +11,10 @@ import { Effect, Layer, Option, Schema, type Scope } from "effect"
 import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { Agent, type RunOptions } from "../src/Agent.ts"
+import { Agent, type SessionOptions } from "../src/Agent.ts"
 import { ClaudeAgent, ClaudeSdk } from "../src/claude/index.ts"
 import { CodexAgent, CodexAppServer } from "../src/codex/index.ts"
-import { AgentHosts, DetachedAgent } from "../src/host/index.ts"
+import { DetachedAgent } from "../src/host/index.ts"
 import { host } from "./support/hostCommand.ts"
 import * as MockMessages from "./support/mockMessages.ts"
 import * as MockResponses from "./support/mockResponses.ts"
@@ -33,9 +33,9 @@ interface World {
   readonly cwd: string
   readonly root: string
   readonly userFired: string
-  readonly run: (options?: Partial<RunOptions>) => RunOptions
+  readonly run: (options?: Partial<SessionOptions>) => SessionOptions
   readonly local: Layer.Layer<Agent>
-  readonly detached: Layer.Layer<Agent | AgentHosts>
+  readonly detached: Layer.Layer<Agent | DetachedAgent.SessionHosts>
   /** The model's next reply runs this shell command. */
   readonly callShell: (command: string) => void
   /** The model's next reply writes `path` with a tool that `disable.tools` can name. */
@@ -152,7 +152,7 @@ const providers = [
 /** The names of the tools in a request to the model, as `World.lastRequest` gives it. */
 const RequestTools = Schema.fromJsonString(Schema.Struct({ tools: Schema.Array(Schema.String) }))
 
-const turn = (options: RunOptions) =>
+const turn = (options: SessionOptions) =>
   Effect.gen(function*() {
     const session = yield* (yield* Agent).open(options)
     yield* session.turn("go")
@@ -266,7 +266,7 @@ for (const p of providers) {
           const fromOpen: Array<string> = []
           const fromAttach: Array<string> = []
           yield* Effect.gen(function*() {
-            const hosts = yield* AgentHosts
+            const hosts = yield* DetachedAgent.SessionHosts
             w.callShell(`touch ${first}`)
             const session = yield* hosts.open(
               w.run({ hooks: { beforeTool: (call) => Effect.sync(() => (fromOpen.push(call.name), Option.none())) } })
@@ -296,7 +296,7 @@ for (const p of providers) {
           const marker = join(w.cwd, "ran")
           const seen: Array<string> = []
           yield* Effect.gen(function*() {
-            const hosts = yield* AgentHosts
+            const hosts = yield* DetachedAgent.SessionHosts
             const session = yield* hosts.open(w.run())
             const attached = yield* hosts.attach(session.sessionId, {
               hooks: { beforeTool: (call) => Effect.sync(() => (seen.push(call.name), Option.none())) }

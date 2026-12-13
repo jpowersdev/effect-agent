@@ -7,7 +7,7 @@
 import { Effect, Option, Schema, Scope, Stream } from "effect"
 import { AgentError } from "./AgentError.ts"
 import type { AgentEvent } from "./AgentEvent.ts"
-import type { Input, MessageId, SteerOutcome } from "./Message.ts"
+import type { MessageId, MessageInput, SteerOutcome } from "./Message.ts"
 import type { TurnFailure, TurnSucceeded } from "./Turn.ts"
 
 /**
@@ -36,7 +36,7 @@ export interface AgentSession {
   readonly sessionId: SessionId
   readonly provider: string
   /** Where the provider stores this session (a transcript file), when known. */
-  readonly location: Option.Option<string>
+  readonly transcriptPath: Option.Option<string>
   /** The agent process's pid (the wrapped command's, if a `Launcher` wraps it). */
   readonly pid: Effect.Effect<Option.Option<number>>
   /**
@@ -48,11 +48,11 @@ export interface AgentSession {
   /** `subscribe`, deferred until the stream runs. Events sent before it runs are missed. */
   readonly events: Stream.Stream<AgentEvent, SessionError>
   /** Start a turn now if idle, otherwise after the running turn. */
-  readonly send: (input: Input) => Effect.Effect<MessageId, SessionError>
+  readonly send: (input: MessageInput) => Effect.Effect<MessageId, SessionError>
   /** `send`, then wait for that message's turn to end. */
-  readonly turn: (input: Input) => Effect.Effect<TurnSucceeded, TurnFailure | SessionError>
+  readonly turn: (input: MessageInput) => Effect.Effect<TurnSucceeded, TurnFailure | SessionError>
   /** Deliver into the running turn at its next tool boundary; starts a new turn if none is running. */
-  readonly steer: (input: Input) => Effect.Effect<SteerOutcome, SessionError>
+  readonly steer: (input: MessageInput) => Effect.Effect<SteerOutcome, SessionError>
   /** Stop the running turn and wait for it to settle (it ends `Interrupted`); the session stays usable. */
   readonly interrupt: Effect.Effect<void, SessionError>
   /**

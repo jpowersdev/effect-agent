@@ -8,7 +8,7 @@
  */
 import { Duration, Effect, Option, Schema, type Scope, type Stream } from "effect"
 import { SecureRandom } from "effect/crypto"
-import type { RunOptions } from "../Agent.ts"
+import type { SessionOptions } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import type { AgentEvent } from "../AgentEvent.ts"
 import { SessionClosed } from "../AgentSession.ts"
@@ -41,7 +41,7 @@ export const optionsProblem = (
   run: {
     readonly resume?: unknown
     readonly fork?: boolean
-    readonly watchdog?: RunOptions["watchdog"]
+    readonly watchdog?: SessionOptions["watchdog"]
   }
 ): string | null => {
   if (run.fork === true && run.resume === undefined) {
@@ -118,7 +118,7 @@ export const timed =
     )
 
 /**
- * Default for `RunOptions.watchdog.grace`.
+ * Default for `SessionOptions.watchdog.grace`.
  *
  * @internal
  */
@@ -137,7 +137,7 @@ export interface SessionRuntime {
   readonly end: (error: AgentError | null, waiters?: AgentError | SessionClosed) => Effect.Effect<void>
   readonly ended: () => { readonly error: AgentError | null } | null
   readonly subscribe: Effect.Effect<Stream.Stream<AgentEvent, AgentError>, never, Scope.Scope>
-  /** Stop stalled turns (`Watchdog.supervise`), when `RunOptions.watchdog` asks for it. */
+  /** Stop stalled turns (`Watchdog.supervise`), when `SessionOptions.watchdog` asks for it. */
   readonly supervise: (
     supervisor: Omit<Watchdog.Supervisor, "grace" | "turnEnded">
   ) => Effect.Effect<void, never, Scope.Scope>
@@ -146,9 +146,9 @@ export interface SessionRuntime {
 /** @internal */
 export const make = Effect.fnUntraced(function*(options: {
   readonly provider: string
-  readonly watchdog: RunOptions["watchdog"]
+  readonly watchdog: SessionOptions["watchdog"]
   /** The provider layer's default for `watchdog.grace`. */
-  readonly stallGrace?: Duration.Input | undefined
+  readonly watchdogGrace?: Duration.Input | undefined
 }) {
   const hub = yield* EventHub.make
   const turns = TurnTracker.make({ provider: options.provider })
@@ -174,7 +174,7 @@ export const make = Effect.fnUntraced(function*(options: {
       ? Effect.void
       : Watchdog.supervise(watchdog, {
         ...supervisor,
-        grace: options.watchdog?.grace ?? options.stallGrace ?? defaultStallGrace,
+        grace: options.watchdog?.grace ?? options.watchdogGrace ?? defaultStallGrace,
         turnEnded: turns.outcome
       })
 
