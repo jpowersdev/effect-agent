@@ -45,11 +45,11 @@ import {
 } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { AgentError } from "../AgentError.ts"
+import * as P from "../internal/codex/protocol.ts"
 import * as Json from "../internal/json.ts"
 import * as Recorder from "../internal/recorder.ts"
 import * as Launcher from "../Launcher.ts"
 import * as ProcessTree from "../ProcessTree.ts"
-import * as P from "./protocol.ts"
 
 const provider = "codex"
 

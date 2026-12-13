@@ -7,11 +7,9 @@
  * @since 0.1.0
  */
 import { Array as Arr, DateTime, Option, Order, pipe, Record, String as Str } from "effect"
-import type { AccountStatus, SessionSettings } from "../Agent.ts"
-import type { AgentEvent } from "../AgentEvent.ts"
-import * as Json from "../internal/json.ts"
-import { oneLine } from "../internal/text.ts"
-import { MessageId } from "../Message.ts"
+import type { AccountStatus, SessionSettings } from "../../Agent.ts"
+import type { AgentEvent } from "../../AgentEvent.ts"
+import { MessageId } from "../../Message.ts"
 import {
   AgentFailed,
   AuthFailed,
@@ -25,9 +23,11 @@ import {
   TurnId,
   type TurnOutcome,
   UsageLimited
-} from "../Turn.ts"
-import type { TokenUsage } from "../Usage.ts"
-import type { LimitWindowKind, LimitWindowStatus } from "../UsageLimit.ts"
+} from "../../Turn.ts"
+import type { TokenUsage } from "../../Usage.ts"
+import type { LimitWindowKind, LimitWindowStatus } from "../../UsageLimit.ts"
+import * as Json from "../json.ts"
+import { oneLine } from "../text.ts"
 import * as P from "./protocol.ts"
 
 // ---------------------------------------------------------------------------

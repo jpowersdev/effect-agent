@@ -39,8 +39,8 @@ import {
 } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import { AgentError } from "../AgentError.ts"
+import { run as runHost } from "../internal/host/host.ts"
 import { closeSync, openSync, renameSync, writeSync } from "../internal/node.ts"
-import { run as runHost } from "./Host.ts"
 import { ensureDir, HostSpec, logPath, ReadyLine } from "./HostSpec.ts"
 
 /**

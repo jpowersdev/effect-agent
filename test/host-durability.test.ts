@@ -22,7 +22,6 @@ import {
   writeFileSync
 } from "node:fs"
 import { join } from "node:path"
-import * as Host from "../src/host/Host.ts"
 import { DetachedAgent, type HostProtocol, HostSpec } from "../src/host/index.ts"
 import {
   AgentError,
@@ -33,6 +32,7 @@ import {
   SessionNotFound,
   TurnId
 } from "../src/index.ts"
+import * as Host from "../src/internal/host/host.ts"
 import { host } from "./support/hostCommand.ts"
 import { liveHosts, liveNode, tmpRoot } from "./support/node.ts"
 

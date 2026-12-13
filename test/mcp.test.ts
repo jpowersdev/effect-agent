@@ -8,7 +8,7 @@ import { Effect, Option } from "effect"
 import { SessionId } from "../src/AgentSession.ts"
 import * as ClaudeAgent from "../src/claude/ClaudeAgent.ts"
 import * as CodexAgent from "../src/codex/CodexAgent.ts"
-import * as CodexHooks from "../src/codex/CodexHooks.ts"
+import * as CodexHooks from "../src/internal/codex/hooks.ts"
 import * as Mcp from "../src/internal/mcp.ts"
 import { standIn } from "./support/fixture.ts"
 

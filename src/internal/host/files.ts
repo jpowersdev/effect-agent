@@ -9,7 +9,9 @@
  */
 import { Clock, Duration, Effect, FileSystem, Option, Path, Schema, String as Str } from "effect"
 import { SecureRandom } from "effect/crypto"
-import { AgentError } from "../AgentError.ts"
+import { AgentError } from "../../AgentError.ts"
+import { Manifest, manifestPath } from "../../host/HostSpec.ts"
+import * as ProcessTree from "../../ProcessTree.ts"
 import {
   closeSync,
   createHash,
@@ -21,10 +23,8 @@ import {
   rmSync,
   type Socket,
   writeSync
-} from "../internal/node.ts"
-import * as ProcessTree from "../ProcessTree.ts"
-import * as EventFile from "./EventFile.ts"
-import { Manifest, manifestPath } from "./HostSpec.ts"
+} from "../node.ts"
+import * as EventFile from "./eventFile.ts"
 
 /**
  * Defaults for the optional `HostSpec` settings.

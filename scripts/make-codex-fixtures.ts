@@ -15,7 +15,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs"
 
-const dir = new URL("../test/fixtures/codex/", import.meta.url).pathname
+const dir = new URL("../test/fixtures/codex", import.meta.url).pathname
 const read = (name: string) =>
   readFileSync(`${dir}${name}.jsonl`, "utf8")
     .trim()

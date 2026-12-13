@@ -5,109 +5,123 @@
  * `@jpowersdev/effect-agent/antigravity`; sessions that outlive their process
  * in `@jpowersdev/effect-agent/host`.
  *
+ * @stability unstable
  * @since 0.1.0
  */
 
 /**
  * The `Agent` service: one provider, and the options for opening a session.
  *
- * @since 0.1.0
+ * @stability unstable
  * @category re-exports
+ * @since 0.1.0
  */
 export * from "./Agent.ts"
 
 /**
  * A session: one agent process working in one directory.
  *
- * @since 0.3.0
+ * @stability unstable
  * @category re-exports
+ * @since 0.3.0
  */
 export * from "./AgentSession.ts"
 
 /**
  * A message: input you give a session, and where it went.
  *
- * @since 0.3.0
+ * @stability unstable
  * @category re-exports
+ * @since 0.3.0
  */
 export * from "./Message.ts"
 
 /**
  * A turn: the agent's work on a message, and how it ended.
  *
- * @since 0.3.0
+ * @stability unstable
  * @category re-exports
+ * @since 0.3.0
  */
 export * from "./Turn.ts"
 
 /**
  * The normalized event stream.
  *
- * @since 0.1.0
+ * @stability unstable
  * @category re-exports
+ * @since 0.1.0
  */
 export * from "./AgentEvent.ts"
 
 /**
  * An infrastructure or protocol failure, for anything without a more specific error.
  *
- * @since 0.1.0
+ * @stability unstable
  * @category re-exports
+ * @since 0.1.0
  */
 export * from "./AgentError.ts"
 
 /**
  * What a turn used: tokens, and what they cost.
  *
- * @since 0.3.0
+ * @stability unstable
  * @category re-exports
+ * @since 0.3.0
  */
 export * from "./Usage.ts"
 
 /**
  * Usage-limit windows.
  *
- * @since 0.3.0
+ * @stability unstable
  * @category re-exports
+ * @since 0.3.0
  */
 export * from "./UsageLimit.ts"
 
 /**
  * Control over how agent processes start.
  *
- * @since 0.1.0
+ * @stability unstable
  * @category modules
+ * @since 0.1.0
  */
 export * as Launcher from "./Launcher.ts"
 
 /**
  * Token prices, for providers that report tokens but not cost (Codex).
  *
- * @since 0.1.0
+ * @stability unstable
  * @category modules
+ * @since 0.1.0
  */
 export * as Pricing from "./Pricing.ts"
 
 /**
  * Stopping everything an agent started.
  *
- * @since 0.1.0
+ * @stability unstable
  * @category modules
+ * @since 0.1.0
  */
 export * as ProcessTree from "./ProcessTree.ts"
 
 /**
  * Idle detection shared by the providers.
  *
- * @since 0.1.0
+ * @stability unstable
  * @category modules
+ * @since 0.1.0
  */
 export * as Watchdog from "./Watchdog.ts"
 
 /**
  * Git worktrees for sessions: make, list with what would be lost, remove.
  *
- * @since 0.10.0
+ * @stability unstable
  * @category modules
+ * @since 0.10.0
  */
 export * as Worktree from "./Worktree.ts"

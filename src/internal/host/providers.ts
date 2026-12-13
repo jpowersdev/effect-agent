@@ -7,11 +7,11 @@
  */
 import { Effect, FileSystem, Layer, type Path } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
-import type { Agent } from "../Agent.ts"
-import type { Options as ClaudeAgentOptions } from "../claude/ClaudeAgent.ts"
-import type { ReplayedHook } from "../claude/ClaudeReplay.ts"
-import * as Json from "../internal/json.ts"
-import { type ClaudeOptionsSpec, type ProviderSpec, toDuration } from "./HostSpec.ts"
+import type { Agent } from "../../Agent.ts"
+import type { Options as ClaudeAgentOptions } from "../../claude/ClaudeAgent.ts"
+import type { ReplayedHook } from "../../claude/ClaudeReplay.ts"
+import { type ClaudeOptionsSpec, type ProviderSpec, toDuration } from "../../host/HostSpec.ts"
+import * as Json from "../json.ts"
 
 const claudeOptions = (spec: ClaudeOptionsSpec = {}): ClaudeAgentOptions => ({
   ...(spec.settingSources !== undefined && { settingSources: spec.settingSources }),
@@ -30,9 +30,9 @@ const claude = (spec: ProviderSpec) =>
     const fs = yield* FileSystem.FileSystem
     const [ClaudeAgent, ClaudeReplay, ClaudeSdk] = yield* Effect.all(
       [
-        Effect.promise(() => import("../claude/ClaudeAgent.ts")),
-        Effect.promise(() => import("../claude/ClaudeReplay.ts")),
-        Effect.promise(() => import("../claude/ClaudeSdk.ts"))
+        Effect.promise(() => import("../../claude/ClaudeAgent.ts")),
+        Effect.promise(() => import("../../claude/ClaudeReplay.ts")),
+        Effect.promise(() => import("../../claude/ClaudeSdk.ts"))
       ],
       { concurrency: "unbounded" }
     )
@@ -54,9 +54,9 @@ const codex = (spec: ProviderSpec) =>
   Effect.gen(function*() {
     const [CodexAgent, CodexAppServer, CodexReplay] = yield* Effect.all(
       [
-        Effect.promise(() => import("../codex/CodexAgent.ts")),
-        Effect.promise(() => import("../codex/CodexAppServer.ts")),
-        Effect.promise(() => import("../codex/CodexReplay.ts"))
+        Effect.promise(() => import("../../codex/CodexAgent.ts")),
+        Effect.promise(() => import("../../codex/CodexAppServer.ts")),
+        Effect.promise(() => import("../../codex/CodexReplay.ts"))
       ],
       { concurrency: "unbounded" }
     )
@@ -81,9 +81,9 @@ const antigravity = (spec: ProviderSpec) =>
   Effect.gen(function*() {
     const [AntigravityAgent, AntigravityAcp, AntigravityReplay] = yield* Effect.all(
       [
-        Effect.promise(() => import("../antigravity/AntigravityAgent.ts")),
-        Effect.promise(() => import("../antigravity/AntigravityAcp.ts")),
-        Effect.promise(() => import("../antigravity/AntigravityReplay.ts"))
+        Effect.promise(() => import("../../antigravity/AntigravityAgent.ts")),
+        Effect.promise(() => import("../../antigravity/AntigravityAcp.ts")),
+        Effect.promise(() => import("../../antigravity/AntigravityReplay.ts"))
       ],
       { concurrency: "unbounded" }
     )

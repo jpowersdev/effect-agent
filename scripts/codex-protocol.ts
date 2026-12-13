@@ -1,5 +1,5 @@
 /**
- * Checks src/codex/protocol.ts against the app-server protocol of a codex
+ * Checks src/internal/codex/protocol.ts against the app-server protocol of a codex
  * binary, and shows what changed since the pinned release.
  *
  *   node scripts/codex-protocol.ts                 # against `codex` on PATH

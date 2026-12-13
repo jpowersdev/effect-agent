@@ -12,7 +12,6 @@ import { Deferred, Duration, Effect, Fiber, Layer, Option, Scope, Stream } from 
 import { execSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { CodexAgent, CodexAppServer } from "../src/codex/index.ts"
-import type * as P from "../src/codex/protocol.ts"
 import type {
   AgentError,
   AgentEvent,
@@ -25,9 +24,10 @@ import type {
   TurnSucceeded
 } from "../src/index.ts"
 import { Agent, Launcher, SessionId } from "../src/index.ts"
+import type * as P from "../src/internal/codex/protocol.ts"
 
 const ROOT = "/tmp/effect-agent-live/codex"
-const FIXTURES = new URL("../test/fixtures/codex/", import.meta.url).pathname
+const FIXTURES = new URL("../test/fixtures/codex", import.meta.url).pathname
 const args = process.argv.slice(2)
 const recording = args.includes("--record")
 const only = args.filter((a) => !a.startsWith("--"))

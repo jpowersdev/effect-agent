@@ -17,8 +17,8 @@
  */
 import { type Cause, Deferred, Duration, Effect, Exit, Option, Queue, Stream } from "effect"
 import { SecureRandom } from "effect/crypto"
-import { type BeforeToolResult, refuseTool } from "../Agent.ts"
-import type { HookCall, HookName, HookRequest, HookStreamItem } from "./protocol.ts"
+import { type BeforeToolResult, refuseTool } from "../../Agent.ts"
+import type { HookCall, HookName, HookRequest, HookStreamItem } from "../../host/protocol.ts"
 
 export interface Answerer {
   readonly clientId: string

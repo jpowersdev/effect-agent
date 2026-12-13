@@ -12,7 +12,7 @@ import { Duration, Effect, FileSystem, type PlatformError, Schema, String as Str
 import { SessionSettings } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
 import { SessionId, SessionNotFound } from "../AgentSession.ts"
-import { CodexSandbox } from "../codex/CodexSandboxSchema.ts"
+import { CodexSandbox } from "../internal/codex/sandboxSchema.ts"
 import * as Env from "../internal/env.ts"
 import { tmpdir } from "../internal/node.ts"
 import { DurationInput, EnvOverrides } from "../internal/schema.ts"

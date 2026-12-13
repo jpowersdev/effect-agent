@@ -24,7 +24,7 @@ import {
 } from "../src/index.ts"
 
 const ROOT = "/tmp/effect-agent-live/antigravity"
-const FIXTURES = new URL("../test/fixtures/antigravity/", import.meta.url).pathname
+const FIXTURES = new URL("../test/fixtures/antigravity", import.meta.url).pathname
 const args = process.argv.slice(2)
 const recording = args.includes("--record")
 const only = args.filter((a) => !a.startsWith("--"))

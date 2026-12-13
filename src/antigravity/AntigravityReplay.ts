@@ -36,6 +36,7 @@ import {
   String as Str
 } from "effect"
 import { AgentError } from "../AgentError.ts"
+import * as P from "../internal/antigravity/protocol.ts"
 import {
   AntigravityAcp,
   type Connection,
@@ -46,7 +47,6 @@ import {
   makeRpcCore,
   type ProcessExit
 } from "./AntigravityAcp.ts"
-import * as P from "./protocol.ts"
 
 /**
  * One line of a recording.

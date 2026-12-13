@@ -200,6 +200,9 @@ importers:
       '@effect/vitest':
         specifier: 4.2.1
         version: 4.2.1(effect@4.2.1)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
+      '@jpowersdev/effect-library-kit':
+        specifier: 0.1.2
+        version: 0.1.2(@effect/tsgo@0.76.2)(effect@4.2.1)(oxlint@1.97.0(oxlint-tsgolint@7.0.2009))(redis@6.3.0(@opentelemetry/api@1.10.0))
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -1254,6 +1257,20 @@ packages:
 
   '@isaacs/nonrecursive-glob-match@1.1.0':
     resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
+
+  '@jpowersdev/effect-library-kit@0.1.2':
+    resolution: {integrity: sha512-d52/3ACyvEuC+XiV2BRhGn6cZvKXxTYkassOyByO69gm6vEPP+J9VRAIOcGqq2yGDp2+NCPgVJswAbBBhY7RRQ==}
+    engines: {node: '>=24'}
+    hasBin: true
+    peerDependencies:
+      '@effect/tsgo': '>=0.76.0'
+      effect: ^4.0.0
+      oxlint: ^1.90.0
+    peerDependenciesMeta:
+      '@effect/tsgo':
+        optional: true
+      oxlint:
+        optional: true
 
   '@jridgewell/gen-mapping@0.4.0-beta.0':
     resolution: {integrity: sha512-JdGNkbE4GlNPYQhM0L95fBQr7ctLZJ276QXQLTad4t1oSdnnCI3fDq9DW3BqYAWv8Wc3+HS+4Gsii1oPMCfz1w==}
@@ -3671,6 +3688,11 @@ packages:
   typedarray@0.0.6:
     resolution: {integrity: sha512-/aCDEGatGvZ2BIk+HmLf4ifCJFwvKFNb9/JeZPMulfgFracn9QFcAf5GO8B/mweUjSoblS5In0cWhqpfs/5PQA==}
 
+  typescript@5.9.3:
+    resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
+    engines: {node: '>=14.17'}
+    hasBin: true
+
   typescript@7.0.2:
     resolution: {integrity: sha512-8FYau96o3NKOhbjKi/qNvG/W5jhzxkbdm5sj9AbZ/5T5sWqn3hJgLfGx27sRKZWTvyzCP8dLRBTf5tBTSRVUNA==}
     engines: {node: '>=16.20.0'}
@@ -4931,6 +4953,20 @@ snapshots:
     optional: true
 
   '@isaacs/nonrecursive-glob-match@1.1.0': {}
+
+  '@jpowersdev/effect-library-kit@0.1.2(@effect/tsgo@0.76.2)(effect@4.2.1)(oxlint@1.97.0(oxlint-tsgolint@7.0.2009))(redis@6.3.0(@opentelemetry/api@1.10.0))':
+    dependencies:
+      '@effect/platform-node': 4.2.1(effect@4.2.1)(redis@6.3.0(@opentelemetry/api@1.10.0))
+      effect: 4.2.1
+      glob: 14.0.9
+      typescript: 5.9.3
+    optionalDependencies:
+      '@effect/tsgo': 0.76.2
+      oxlint: 1.97.0(oxlint-tsgolint@7.0.2009)
+    transitivePeerDependencies:
+      - bufferutil
+      - redis
+      - utf-8-validate
 
   '@jridgewell/gen-mapping@0.4.0-beta.0':
     dependencies:
@@ -7767,6 +7803,8 @@ snapshots:
       mime-types: 3.0.2
 
   typedarray@0.0.6: {}
+
+  typescript@5.9.3: {}
 
   typescript@7.0.2:
     optionalDependencies:

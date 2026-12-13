@@ -24,7 +24,6 @@ import { createHash } from "node:crypto"
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { connect } from "node:net"
 import { join, relative } from "node:path"
-import * as Host from "../src/host/Host.ts"
 import { DetachedAgent, HostProtocol, HostSpec } from "../src/host/index.ts"
 import {
   Agent,
@@ -37,6 +36,7 @@ import {
   TurnId,
   UsageLimited
 } from "../src/index.ts"
+import * as Host from "../src/internal/host/host.ts"
 import { host } from "./support/hostCommand.ts"
 import { liveHosts, tmpRoot } from "./support/node.ts"
 

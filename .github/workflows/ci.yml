@@ -23,6 +23,7 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      managed: ${{ steps.filter.outputs.managed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,11 +40,13 @@ jobs:
               - "!assets/**"
               - "!**/*.md"
               - "!.github/workflows/docs.yml"
+            managed:
+              - "{AGENTS.md,.agents/**}"
 
   node:
     name: Typecheck, lint, test, build
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.managed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -53,8 +56,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: pnpm typecheck
+      - run: pnpm check
       - run: pnpm lint
+      - run: pnpm circular
+      - run: pnpm jsdocs --check
       - run: pnpm test
         env:
           EFFECT_AGENT_OOM_TESTS: "1"

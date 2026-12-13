@@ -5,7 +5,7 @@
  *
  * @internal
  */
-import type { PriceTable } from "../Pricing.ts"
+import type { PriceTable } from "../../Pricing.ts"
 
 /** When the prices below last changed. */
 export const asOf = "2026-12-12"

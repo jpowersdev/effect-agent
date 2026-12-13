@@ -30,14 +30,10 @@ export interface Policy {
   readonly deny: ReadonlyArray<Pattern>
 }
 
-// The three uses of `effect/Glob`, which Effect marks experimental. Effect has
-// no stable glob matcher, and writing one here would be worse than tracking
-// its changes, so the rule is off for these lines only.
-// oxlint-disable-next-line effecttsgo/experimental-api-usage
+// Uses `effect/Glob`, which Effect marks experimental. Effect has no stable
+// glob matcher, and writing one here would be worse than tracking its changes.
 type Pattern = Glob.Glob
-// oxlint-disable-next-line effecttsgo/experimental-api-usage
 const compile = (pattern: string): Pattern => Glob.make(pattern, { dot: true })
-// oxlint-disable-next-line effecttsgo/experimental-api-usage
 const matches = (reading: string) => (glob: Pattern): boolean => Glob.match(glob, reading)
 
 /**

@@ -5,8 +5,8 @@
  * @internal
  */
 import { Context } from "effect"
-import type { PriceTable } from "../Pricing.ts"
-import { prices } from "./CodexPrices.ts"
+import type { PriceTable } from "../../Pricing.ts"
+import { prices } from "./prices.ts"
 
 /** @internal */
 export const CodexPricing: Context.Reference<PriceTable> = Context.Reference<PriceTable>(
