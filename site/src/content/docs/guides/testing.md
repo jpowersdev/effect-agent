@@ -18,9 +18,10 @@ const Recording = ClaudeAgent.layer().pipe(
 )
 ```
 
-For Codex, `CodexAppServer.layer({ record })` does the same. Each connection starts the
-file afresh, except one that opens while another is recording (a `status` call during
-a session, say): that one isn't recorded.
+For Codex and Antigravity, `CodexAppServer.layer({ record })` and
+`AntigravityAcp.layer({ record })` do the same. Each connection starts the file afresh,
+except one that opens while another is recording (a `status` call during a session, say):
+that one isn't recorded.
 
 ## Replay it in a test
 
@@ -44,8 +45,10 @@ it.effect("replies on the issue", () =>
   }).pipe(Effect.provide(Replay)))
 ```
 
-For Codex, use `CodexReplay.layer(recordingText)`. The program has to make the calls it
-made while recording. If it doesn't, the replay fails with `replay_diverged`.
+For Codex, use `CodexReplay.layer(recordingText)`; for Antigravity, use
+`AntigravityReplay.layer(recordingText)` or `AntigravityReplay.layerFile(path)`. The
+program has to make the calls it made while recording. If it doesn't, the replay fails
+with `replay_diverged`.
 
 ## Test your hooks
 
@@ -79,6 +82,7 @@ EFFECT_AGENT_TEST_HOST=bun pnpm test  # session hosts under Bun instead of Node
 # Against the real CLIs (costs a little)
 node scripts/live-claude.ts
 node scripts/live-codex.ts
+node scripts/live-antigravity.ts
 
 pnpm build
 ```

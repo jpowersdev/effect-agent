@@ -1,6 +1,6 @@
 ---
 title: "Providers"
-description: "Run sessions on Claude Code or Codex, and switch between them."
+description: "Run sessions on Claude Code, Codex, or Antigravity, and switch between them."
 sidebar:
   order: 1
 ---
@@ -28,33 +28,48 @@ program.pipe(Effect.provide(Claude))
 ## Use Codex
 
 Codex sessions each start a `codex app-server` process, so the layer needs your
-platform's services. Codex reports tokens but not cost. Give it prices and it estimates
-cost, which is also what `spendCapUsd` is checked against.
+platform's services. Codex reports tokens but not cost; `CodexAgent` ships default token
+prices (`CodexAgent.CodexPricing`) to estimate cost and enforce `spendCapUsd`, which you
+can override with `Layer.succeed(CodexAgent.CodexPricing, table)`.
 
 ```ts
+import { NodeServices } from "@effect/platform-node"
 import { CodexAgent, CodexAppServer } from "@jpowersdev/effect-agent/codex"
 
-const Codex = CodexAgent.layer({
-  // USD per million tokens, by model id. "*" covers the rest.
-  pricing: {
-    "*": {
-      input: 1.25,
-      cachedInput: 0.125,
-      output: 10
-    }
-  }
-}).pipe(
+const Codex = CodexAgent.layer().pipe(
   Layer.provide(CodexAppServer.layer()),
+  Layer.provide(NodeServices.layer)
+)
+```
+
+## Use Antigravity
+
+Antigravity sessions each start an `agy acp` process (ACP v1 over stdio) using the `agy`
+CLI on `PATH` (or `agyPath` on `AntigravityAcp.layer`). Sessions reuse cached `agy`
+sign-in credentials automatically, or authenticate via `GEMINI_API_KEY` or
+`GOOGLE_CLOUD_PROJECT` when set in the environment. When ACP doesn't report USD cost,
+`AntigravityAgent` estimates it from `AntigravityAgent.AntigravityPricing`.
+
+```ts
+import { NodeServices } from "@effect/platform-node"
+import { AntigravityAcp, AntigravityAgent } from "@jpowersdev/effect-agent/antigravity"
+
+const Antigravity = AntigravityAgent.layer().pipe(
+  Layer.provide(AntigravityAcp.layer()),
   Layer.provide(NodeServices.layer)
 )
 ```
 
 ## Pick one at startup
 
-Both layers provide the same service, so the choice can come from config.
+All three layers provide the same `Agent` service, so the choice can come from config.
 
 ```ts
-const Provider = process.env.AGENT === "codex" ? Codex : Claude
+const Provider = process.env.AGENT === "codex"
+  ? Codex
+  : process.env.AGENT === "antigravity"
+  ? Antigravity
+  : Claude
 
 program.pipe(
   Effect.provide(Provider),
@@ -69,7 +84,7 @@ provider's name.
 
 ```ts
 const capabilities = yield * agent.capabilities
-// { provider: "codex", version: "0.162.1", steer: true, cost: "estimated", ... }
+// { provider: "antigravity", version: "1.5.29", steer: true, cost: "estimated", ... }
 
 const session = yield * agent.open(
   capabilities.spendCap !== "none" ? { cwd, spendCapUsd: 5 } : { cwd }
@@ -78,18 +93,46 @@ const session = yield * agent.open(
 
 ## What each supports
 
-|                             | Claude                              | Codex                                                                |
-| --------------------------- | ----------------------------------- | -------------------------------------------------------------------- |
-| Steer into the running turn | ✅ at the next tool boundary        | ✅                                                                   |
-| Resume, history             | ✅                                  | ✅                                                                   |
-| Cost                        | ✅ reported                         | 🟡 estimated from `pricing`                                          |
-| Spend cap                   | ✅                                  | 🟡 estimated, enforced by interrupting                               |
-| Hooks                       | ✅                                  | ✅                                                                   |
-| `disable.askUser`           | ✅                                  | ✅ refused when called, on models that have an asynchronous ask tool |
-| `disable.subagents`         | ✅                                  | ✅ refused when called                                               |
-| `disable.tools`             | ✅ any tool                         | ✅ any tool: removed, or refused when called                         |
-| `mcp`                       | ✅ servers and claude.ai connectors | ✅ servers in Codex's config, checked by a hook                      |
-| Account `status`            | ✅                                  | ✅                                                                   |
+|                                           | Claude                              | Codex                                                                | Antigravity                                                                   |
+| ----------------------------------------- | ----------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Steer into the running turn               | ✅ at the next tool boundary        | ✅ `turn/steer`                                                      | ✅ concurrent `session/prompt`                                                |
+| Resume, history                           | ✅                                  | ✅                                                                   | ✅ `session/resume`, `session/load`                                           |
+| Fork (`resume` + `fork: true`)            | ✅                                  | ✅ `thread/fork`                                                     | ✅ `session/fork` (where the installed `agy` supports it)                     |
+| Structured output                         | ✅ fixed at session open            | ✅ per-turn OpenAI strict schema                                     | ❌ unsupported (`open` fails if `outputSchema` is passed)                     |
+| Streaming (`TextDelta` / `ThinkingDelta`) | ✅                                  | ✅                                                                   | ✅                                                                            |
+| Cost                                      | ✅ reported                         | 🟡 estimated from `CodexPricing`                                     | 🟡 reported if ACP sends USD `cost`, else estimated from `AntigravityPricing` |
+| Spend cap                                 | ✅ native (`maxBudgetUsd`)          | 🟡 estimated, enforced by interrupting                               | 🟡 reported or estimated, enforced via `session/cancel`                       |
+| Hooks (`RunOptions.hooks`)                | ✅ also detached                    | ✅ also detached, via command hooks                                  | ❌ unsupported (`open` fails if `hooks` is passed)                            |
+| `disable.askUser`                         | ✅                                  | ✅ refused when called, on models that have an asynchronous ask tool | ✅ refused via `PreToolUse` hook (`ask_question`)                             |
+| `disable.subagents`                       | ✅                                  | ✅ refused when called                                               | ✅ refused via `PreToolUse` hook (`invoke_subagent`, `swarm`, etc.)           |
+| `disable.tools`                           | ✅ any tool                         | ✅ any tool: removed, or refused when called                         | ✅ any tool: refused via `PreToolUse` hook                                    |
+| `mcp`                                     | ✅ servers and claude.ai connectors | ✅ servers in Codex's config, checked by a hook                      | ✅ servers in `~/.gemini/config/mcp_config.json`, isolated via `--gemini-dir` |
+| `mcpServers`                              | ✅ HTTP and stdio                   | ✅ HTTP and stdio (`[A-Za-z0-9_]` names)                             | ✅ HTTP and stdio via ACP `session/new` (`[A-Za-z0-9_-]` names)               |
+| Background tasks off                      | ✅ `backgroundTasks: false`         | ❌ no option                                                         | ❌ no option                                                                  |
+| Account `status`                          | ✅                                  | ✅                                                                   | ✅ auth check via `agy acp` + quota windows via `agy usage --json` (v1.5.22+) |
+
+## How Antigravity differs
+
+- **Transport & auth.** Speaks ACP v1 over stdio with `agy acp` (verified on `initialize`).
+  Reuses cached `agy` sign-in credentials automatically, and auto-authenticates via
+  `GEMINI_API_KEY` or `GOOGLE_CLOUD_PROJECT` when set in the environment.
+- **Session isolation via `--gemini-dir`.** Each session runs with a scoped temporary
+  `--gemini-dir` whose `antigravity-cli` directory symlinks to `~/.gemini/antigravity-cli`
+  (so auth and saved conversations persist), whose `config/mcp_config.json` is empty unless
+  `mcp` is set, and whose `config/hooks.json` installs `PreToolUse` hooks that hard-refuse
+  `disable.*` tools and fail-closed-check every MCP call (`call_mcp_tool` and eager
+  `mcp_<server>_<tool>`). Emitted MCP `ToolCall` events are normalized to
+  `mcp__<server>__<tool>` to match Claude and Codex.
+- **Model & effort selection.** Accepts either a base model id (`gemini-4-neon`, set via
+  `session/set_config_option`) or a combined slug (`gemini-4-neon-high`, set via
+  `session/set_model`), and maps `effort` to `thought_level`.
+- **Unsupported controls fail loudly.** Because `agy acp` has no JSON-schema output API and
+  Antigravity's `PreToolUse`/`PostToolUse` hooks cannot inject context or read tool outputs,
+  `open` fails with `AgentError` if `outputSchema` or `hooks` are passed.
+- **Permissions & sandbox.** Defaults to `permissionMode: "bypassPermissions"`
+  (`--dangerously-skip-permissions`); set `permissionMode: "dontAsk"` to decline prompts,
+  and `sandbox: true` (`--sandbox`) or `mode` (`"default" | "accept-edits" | "auto" | "plan"`)
+  on `AntigravityAgent.layer(...)`.
 
 ## How Codex differs
 
