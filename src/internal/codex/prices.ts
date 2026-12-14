@@ -5,10 +5,10 @@
  *
  * @internal
  */
-import type { PriceTable } from "../../Pricing.ts"
+import type { PriceTable } from "../Pricing.ts"
 
 /** When the prices below last changed. */
-export const asOf = "2026-12-07"
+export const asOf = "2026-12-14"
 
 /** Where they come from. */
 export const source = "https://developers.openai.com/api/docs/pricing"
@@ -34,25 +34,6 @@ export const prices: PriceTable = {
     input: 0.15,
     cachedInput: 0.075,
     output: 0.6
-  },
-  "gpt-5": {
-    input: 1.25,
-    cachedInput: 0.125,
-    output: 10
-  },
-  "gpt-5-mini": {
-    input: 0.25,
-    cachedInput: 0.025,
-    output: 2
-  },
-  "gpt-5-nano": {
-    input: 0.05,
-    cachedInput: 0.005,
-    output: 0.4
-  },
-  "gpt-5-pro": {
-    input: 15,
-    output: 120
   },
   "gpt-5.1": {
     input: 1.25,
@@ -151,13 +132,9 @@ export const prices: PriceTable = {
     cachedInput: 0.1,
     output: 10
   },
-  "o3": {
-    input: 2,
-    cachedInput: 0.5,
-    output: 8
-  },
-  "o3-pro": {
-    input: 20,
-    output: 80
+  "gpt-6.3-astra": {
+    input: 8,
+    cachedInput: 0.4,
+    output: 40
   }
 }
