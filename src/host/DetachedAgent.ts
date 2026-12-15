@@ -100,7 +100,7 @@ import {
 } from "../internal/host/files.ts"
 import { providerLayer } from "../internal/host/providers.ts"
 import { closeSync, openSync, spawn } from "../internal/node.ts"
-import { HooksNotRun, isHooksNotRun, optionsProblem } from "../internal/session.ts"
+import { exactToolNamesProblem, HooksNotRun, isHooksNotRun, optionsProblem } from "../internal/session.ts"
 import * as Launcher from "../Launcher.ts"
 import type { MessageId } from "../Message.ts"
 import * as ProcessTree from "../ProcessTree.ts"
@@ -275,10 +275,12 @@ export interface DetachedSession extends AgentSession {
 export interface AttachOptions {
   /**
    * Answer the session's hook calls with these, whatever it was opened with
-   * (where the provider has hooks, a session registers all of them). Of the
-   * attached clients with a hook, the one that attached most recently answers
-   * it; a client attached without hooks never does. Fails if the session opened
-   * without hooks because a policy stops them (`info.capabilities.hooks`).
+   * (a session registers every hook its provider supports). Of the attached
+   * clients with a hook, the one that attached most recently answers it; a
+   * client attached without hooks never does. Fails if the session can't run
+   * one of them: the provider doesn't support it (Antigravity takes only
+   * `beforeTool`), or a policy stopped hooks when the session opened. See
+   * `info.capabilities.hooks` and `info.capabilities.refuseTool`.
    */
   readonly hooks?: Hooks
   /** Override `Options.hookTimeout` for the calls this client answers. */
@@ -290,6 +292,11 @@ const hookNames = (hooks: Hooks | undefined): Array<HookName> =>
     ? []
     : Arr.filter(["beforeTool", "afterTool", "beforeStop"] as const, (k) => hooks[k] !== undefined)
 
+const hooksSupported = (
+  caps: { readonly hooks: boolean; readonly refuseTool: boolean },
+  names: ReadonlyArray<HookName>
+): boolean => caps.hooks || (caps.refuseTool && Arr.every(names, (n) => n === "beforeTool"))
+
 /**
  * What detached sessions add to `Agent`: `open` typed as `DetachedSession`, `attach` by session id, `list` of live hosts, and `eventLog` for a session's log.
  *
@@ -300,9 +307,10 @@ export class SessionHosts extends Context.Service<
   SessionHosts,
   {
     /**
-     * `Agent.open`, typed as a `DetachedSession`. `options.hooks` stay in this
-     * process: the host forwards each hook call to an attached client that
-     * has that hook (see `attach`). Refused where the provider has no hooks.
+     * Opens a `DetachedSession` with the same options as `Agent.open`.
+     * `options.hooks` stay in this process: the host forwards each hook call to
+     * an attached client that has that hook (see `attach`). Fails if the
+     * provider doesn't support a hook that was passed.
      */
     readonly open: (
       options: SessionOptions,
@@ -1023,23 +1031,37 @@ export const layer = (
       // ---- services ----
 
       const hookTimeout = options.hookTimeout ?? Duration.seconds(5)
-      /** Hooks are only forwarded where the provider runs them (`capabilities.hooks`). */
+      /** Hooks are only forwarded where the provider runs them (`capabilities.hooks`, or `beforeTool` when `capabilities.refuseTool`). */
       const refuseHooks = (hooks: Hooks | undefined) =>
         Effect.gen(function*() {
           const names = hookNames(hooks)
-          if (names.length === 0 || (yield* local.capabilities).hooks) return undefined
+          if (names.length === 0) return undefined
+          const caps = yield* local.capabilities
+          if (hooksSupported(caps, names)) return undefined
+          if (caps.refuseTool) {
+            const unsupported = Arr.filter(names, (n) => n !== "beforeTool")
+            return yield* agentError(
+              `${provider} only supports hooks.beforeTool for tool refusal (${
+                Arr.join(unsupported, ", ")
+              } not supported; capabilities.hooks is false)`
+            )
+          }
           return yield* agentError(
             `${provider} does not support SessionOptions.hooks (${Arr.join(names, ", ")}): capabilities.hooks is false`
           )
         })
 
-      /** A session opened without hooks never calls them, so answering them would silently do nothing. */
-      const refuseIfNoHooks = (socket: string) =>
+      /** Reject hooks the running host did not register. */
+      const refuseIfNoHooks = (socket: string, names: ReadonlyArray<HookName>) =>
         dial(socket, Effect.void).pipe(
-          Effect.flatMap((conn) => Effect.as(Scope.close(conn.scope, Exit.void), conn.info.capabilities.hooks)),
-          Effect.flatMap((hooks) => {
-            if (hooks) return Effect.void
-            const reason = "this session runs no hooks: a policy stopped them when it opened (see the host's log)"
+          Effect.flatMap((conn) => Effect.as(Scope.close(conn.scope, Exit.void), conn.info.capabilities)),
+          Effect.flatMap((caps) => {
+            if (hooksSupported(caps, names)) return Effect.void
+            const reason = caps.refuseTool
+              ? `this session only supports hooks.beforeTool for tool refusal (${
+                Arr.join(Arr.filter(names, (n) => n !== "beforeTool"), ", ")
+              } not supported)`
+              : "this session runs no hooks: a policy stopped them when it opened (see the host's log), or its host is from an older release"
             return Effect.fail(agentError(reason, HooksNotRun.make({ message: reason })))
           })
         )
@@ -1058,7 +1080,15 @@ export const layer = (
                 const problem = sessionIdProblem(run.resume)
                 if (problem !== null) return yield* agentError(`invalid sessionId: ${problem}`)
               }
-              const invalid = optionsProblem(run)
+              const invalid = optionsProblem(run) ??
+                (provider !== "claude"
+                  ? exactToolNamesProblem(
+                    run.disable?.tools,
+                    "disable.tools",
+                    provider,
+                    "use hooks.beforeTool with refuseTool() for argument-level rules"
+                  )
+                  : null)
               if (invalid !== null) return yield* agentError(invalid)
               yield* refuseHooks(run.hooks)
               // A fork leaves the session it copies alone, so that one may be running.
@@ -1113,16 +1143,26 @@ export const layer = (
                   ? { hooks: run.hooks, timeout: session.hookTimeout ?? hookTimeout }
                   : undefined
                 const opened = yield* connect(ready, onScopeClose, answering)
-                if (run.outputSchema === undefined) return opened
-                // A host from a release before 0.10.0 drops `outputSchema`, and its turns would succeed without `structured`.
+                const requestedHooks = hookNames(run.hooks)
+                if (run.outputSchema === undefined && requestedHooks.length === 0) return opened
                 const info = yield* opened.info.pipe(
                   Effect.mapError((e) => (isAgentError(e) ? e : agentError(e.message, e)))
                 )
-                if (info.capabilities.structuredOutput) return opened
-                yield* opened.detach
-                return yield* agentError(
-                  "outputSchema: the session host does not take one; it is from a release before 0.10.0"
-                )
+                if (requestedHooks.length > 0 && !hooksSupported(info.capabilities, requestedHooks)) {
+                  yield* opened.detach
+                  return yield* agentError(
+                    `hooks: the session host does not support ${
+                      Arr.join(requestedHooks, ", ")
+                    }; it may be from an older release`
+                  )
+                }
+                if (run.outputSchema !== undefined && !info.capabilities.structuredOutput) {
+                  yield* opened.detach
+                  return yield* agentError(
+                    "outputSchema: the session host does not take one; it is from a release before 0.10.0"
+                  )
+                }
+                return opened
               }).pipe(
                 Effect.onError(() => Effect.sync(() => void signal(ready.pid, "SIGTERM")))
               )
@@ -1156,10 +1196,11 @@ export const layer = (
               const answering = attachOptions.hooks !== undefined
                 ? { hooks: attachOptions.hooks, timeout: attachOptions.hookTimeout ?? hookTimeout }
                 : undefined
+              const attachHookNames = hookNames(attachOptions.hooks)
               let connected = false
               return yield* Effect.when(
-                refuseIfNoHooks(manifest.socket),
-                Effect.sync(() => hookNames(attachOptions.hooks).length > 0)
+                refuseIfNoHooks(manifest.socket, attachHookNames),
+                Effect.sync(() => attachHookNames.length > 0)
               ).pipe(
                 Effect.andThen(connect(manifest, onScopeClose, answering, () => {
                   connected = true

@@ -126,9 +126,12 @@ const session = yield* hosts.attach(sessionId, {
 })
 ```
 
-Any client can answer any hook, whether or not `open` had it. The client that attached
-most recently answers. With nobody to answer, or no answer within `hookTimeout`
-(5 seconds), the hook adds nothing and the turn carries on.
+Any client can answer any hook the provider supports, whether or not `open` had it. Claude
+and Codex support all three; Antigravity supports only `beforeTool` refusals
+(`capabilities.refuseTool`), and `open` and `attach` fail with `afterTool` or `beforeStop`.
+Of the attached clients that supplied that hook, the most recently attached answers. With
+nobody to answer, or no answer within `hookTimeout` (5 seconds), the hook adds nothing and
+the turn carries on.
 
 If a managed policy stops Codex running hooks, a session whose `open` had none, and whose
 `disable` doesn't need them, opens without them. `attach` with hooks then fails.

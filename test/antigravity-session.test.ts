@@ -8,7 +8,7 @@ import * as AntigravityAcp from "../src/antigravity/AntigravityAcp.ts"
 import * as AntigravityAgent from "../src/antigravity/AntigravityAgent.ts"
 import { AntigravityReplay } from "../src/antigravity/index.ts"
 import { DetachedAgent } from "../src/host/index.ts"
-import { Agent, AgentError, type AgentEvent, type AgentSession, SessionId } from "../src/index.ts"
+import { Agent, AgentError, type AgentEvent, type AgentSession, refuseTool, SessionId } from "../src/index.ts"
 import * as Hooks from "../src/internal/antigravity/hooks.ts"
 import { host } from "./support/hostCommand.ts"
 import { tmpRoot } from "./support/node.ts"
@@ -3435,27 +3435,150 @@ describe("AntigravityAgent", () => {
       expect(failureOf(badOpenExit)?._tag).toBe("AgentError")
     }))
 
-  it.effect("rejects unsupported options (fork without resume, outputSchema, hooks, invalid mcpServers name)", () =>
-    Effect.gen(function*() {
-      const agent = yield* Agent
-      const cases = [
-        { cwd: "/tmp", fork: true },
-        { cwd: "/tmp", outputSchema: { type: "object" } },
-        { cwd: "/tmp", hooks: { beforeTool: () => Effect.succeedNone } },
-        { cwd: "/tmp", mcpServers: { "bad/name": { type: "http" as const, url: "http://127.0.0.1:1/mcp" } } }
-      ]
-      for (const opts of cases) {
-        const exit = yield* Effect.scoped(agent.open(opts)).pipe(Effect.exit)
-        expect(failureOf(exit)?._tag).toBe("AgentError")
-      }
-    }).pipe(
-      Effect.provide(
-        AntigravityAgent.layer().pipe(
-          Layer.provide(AntigravityReplay.layer(initFrames)),
-          Layer.provide(NodeServices.layer)
+  it.effect(
+    "rejects unsupported options (fork without resume, outputSchema, afterTool/beforeStop hooks, non-exact disable.tools, invalid mcpServers name)",
+    () =>
+      Effect.gen(function*() {
+        const agent = yield* Agent
+        const caps = yield* agent.capabilities
+        expect(caps.hooks).toBe(false)
+        expect(caps.refuseTool).toBe(true)
+
+        const cases: ReadonlyArray<readonly [Parameters<Agent["Service"]["open"]>[0], RegExp]> = [
+          [{ cwd: "/tmp", fork: true }, /fork:/],
+          [{ cwd: "/tmp", outputSchema: { type: "object" } }, /outputSchema:/],
+          [{ cwd: "/tmp", hooks: { afterTool: () => Effect.succeedNone } }, /afterTool/],
+          [{ cwd: "/tmp", hooks: { beforeStop: () => Effect.succeedNone } }, /beforeStop/],
+          [{ cwd: "/tmp", disable: { tools: [""] } }, /disable\.tools:.*non-empty/],
+          [{ cwd: "/tmp", disable: { tools: ["   "] } }, /disable\.tools:.*non-empty/],
+          [{ cwd: "/tmp", disable: { tools: [" run_command "] } }, /disable\.tools:.*whitespace/],
+          [{ cwd: "/tmp", disable: { tools: ["run_*"] } }, /disable\.tools:.*exact tool names/],
+          [{ cwd: "/tmp", disable: { tools: ["Bash(git push:*)"] } }, /disable\.tools:.*exact tool names/],
+          [{ cwd: "/tmp", disable: { tools: ["Bash(git push"] } }, /disable\.tools:.*exact tool names/],
+          [{ cwd: "/tmp", disable: { tools: ["Bash)"] } }, /disable\.tools:.*exact tool names/],
+          [
+            { cwd: "/tmp", mcpServers: { "bad/name": { type: "http" as const, url: "http://127.0.0.1:1/mcp" } } },
+            /mcpServers:/
+          ]
+        ]
+        for (const [opts, pattern] of cases) {
+          const exit = yield* Effect.scoped(agent.open(opts)).pipe(Effect.exit)
+          const err = failureOf(exit)
+          expect(err?._tag).toBe("AgentError")
+          expect(err?.message).toMatch(pattern)
+        }
+      }).pipe(
+        Effect.provide(
+          AntigravityAgent.layer().pipe(
+            Layer.provide(AntigravityReplay.layer(initFrames)),
+            Layer.provide(NodeServices.layer)
+          )
         )
       )
-    ))
+  )
+
+  it.live(
+    "accepts hooks.beforeTool locally and on detached sessions (rejecting afterTool/beforeStop and invalid disable.tools client-side)",
+    () =>
+      Effect.gen(function*() {
+        const sessionId = "sess-before-tool"
+        const frames: ReadonlyArray<AntigravityReplay.RecordLine> = [
+          ...initFrames,
+          {
+            dir: "out",
+            msg: { jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: "/tmp", mcpServers: [] } }
+          },
+          { dir: "in", msg: { jsonrpc: "2.0", id: 2, result: { sessionId } } },
+          { dir: "out", msg: { jsonrpc: "2.0", id: 3, method: "session/close", params: { sessionId } } },
+          { dir: "in", msg: { jsonrpc: "2.0", id: 3, result: {} } },
+          { dir: "exit", exitCode: 0, signal: null }
+        ]
+        // Local open with beforeTool succeeds
+        yield* Effect.gen(function*() {
+          const session = yield* (yield* Agent).open({
+            cwd: "/tmp",
+            hooks: { beforeTool: () => Effect.succeed(refuseTool("blocked")) }
+          })
+          expect(session.sessionId).toBe(sessionId)
+          yield* session.end
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            AntigravityAgent.layer().pipe(
+              Layer.provide(AntigravityReplay.layer(frames)),
+              Layer.provide(NodeServices.layer)
+            )
+          )
+        )
+
+        // Detached open rejects non-exact disable.tools client-side before starting a host
+        const deadHostDir = mkdtempSync(join(tmpRoot, "ea-agy-badtools-host-"))
+        try {
+          const deadHostLayer = DetachedAgent.layer({
+            host: { command: "/nonexistent-host-command", args: [] },
+            provider: "antigravity",
+            dir: deadHostDir
+          }).pipe(Layer.provide(NodeServices.layer))
+          const badToolsExit = yield* Effect.gen(function*() {
+            const hosts = yield* DetachedAgent.SessionHosts
+            return yield* hosts.open({ cwd: "/tmp", disable: { tools: ["Bash(git push:*)"] } })
+          }).pipe(Effect.scoped, Effect.provide(deadHostLayer), Effect.exit)
+          const badToolsErr = failureOf(badToolsExit)
+          expect(badToolsErr?._tag).toBe("AgentError")
+          expect(badToolsErr?.message).toMatch(/disable\.tools:.*exact tool names/)
+        } finally {
+          rmSync(deadHostDir, { recursive: true, force: true })
+        }
+
+        // Detached open/attach with beforeTool succeeds and rejects afterTool/beforeStop
+        const hostDir = mkdtempSync(join(tmpRoot, "ea-agy-hooks-host-"))
+        const simpleFixture = join(import.meta.dirname, "fixtures", "antigravity", "simple.jsonl")
+        try {
+          const detachedLayer = DetachedAgent.layer({
+            host,
+            provider: "antigravity",
+            replay: simpleFixture,
+            dir: hostDir
+          }).pipe(Layer.provide(NodeServices.layer))
+
+          yield* Effect.gen(function*() {
+            const hosts = yield* DetachedAgent.SessionHosts
+            // Rejects afterTool on open
+            const badOpen = yield* hosts.open({
+              cwd: "/tmp/effect-agent-live/antigravity/work",
+              hooks: { afterTool: () => Effect.succeedNone }
+            }).pipe(Effect.exit)
+            expect(failureOf(badOpen)?._tag).toBe("AgentError")
+            expect(failureOf(badOpen)?.message).toMatch(/afterTool/)
+
+            // Accepts beforeTool on open
+            const session = yield* hosts.open({
+              cwd: "/tmp/effect-agent-live/antigravity/work",
+              hooks: { beforeTool: () => Effect.succeed(refuseTool("no push")) }
+            })
+            const info = yield* session.info
+            expect(info.capabilities.hooks).toBe(false)
+            expect(info.capabilities.refuseTool).toBe(true)
+
+            // Attach with beforeTool succeeds; attach with beforeStop fails
+            const attached = yield* hosts.attach(session.sessionId, {
+              hooks: { beforeTool: () => Effect.succeedNone }
+            })
+            const badAttach = yield* hosts.attach(session.sessionId, {
+              hooks: { beforeStop: () => Effect.succeedNone }
+            }).pipe(Effect.exit)
+            expect(failureOf(badAttach)?._tag).toBe("AgentError")
+            expect(failureOf(badAttach)?.message).toMatch(/beforeStop/)
+
+            yield* attached.detach
+            yield* session.stop
+          }).pipe(Effect.scoped, Effect.provide(detachedLayer))
+        } finally {
+          rmSync(hostDir, { recursive: true, force: true })
+        }
+      }),
+    15_000
+  )
 
   it.live("streams TextDelta and ThinkingDelta when SessionOptions.stream is enabled", () =>
     Effect.gen(function*() {

@@ -11,15 +11,18 @@
  * - `config/mcp_config.json` is empty (`{"mcpServers":{}}`) when `SessionOptions.mcp`
  *   is omitted (so global MCP servers never connect), or symlinked to the user's
  *   real `~/.gemini/config/mcp_config.json` when `SessionOptions.mcp` is set.
- * - `config/hooks.json` merges any existing user hooks with an `effect-agent`
- *   entry whose `PreToolUse` hooks:
+ * - `config/hooks.json` merges any existing user hooks with a randomly named
+ *   `PreToolUse` group (`effect-agent-<uuid>`, so a workspace `.agents/hooks.json`
+ *   cannot disable it by name) whose hooks:
  *   - hard-refuse `disable.askUser`, `disable.subagents`, `disable.tools`, and
  *     MCP resource tools (`list_resources`, `read_resource`) via a static shell
- *     command (zero runtime subprocesses unless a refused tool is called), and
+ *     command (zero runtime subprocesses unless a refused tool is called),
  *   - check every MCP tool call (`call_mcp_tool` and eager `mcp_<server>_<tool>`)
  *     fail-closed over a per-session Unix socket relay (when `mcp` or
  *     `mcpServers` is configured) or refuse all MCP calls statically (when
- *     neither is configured).
+ *     neither is configured), and
+ *   - forward calls that pass the preceding checks to `hooks.beforeTool`, when
+ *     set, over the same relay, failing open.
  *
  * @internal
  */
@@ -39,7 +42,8 @@ import {
   String as Str,
   Tracer
 } from "effect"
-import type { SessionOptions } from "../../Agent.ts"
+import { SecureRandom } from "effect/crypto"
+import { type Hooks, isToolRefusal, type SessionOptions } from "../../Agent.ts"
 import { AgentError } from "../../AgentError.ts"
 import * as Json from "../json.ts"
 import * as Mcp from "../mcp.ts"
@@ -48,7 +52,7 @@ import { createServer, maxSocketPathBytes, type Socket, tmpdir } from "../node.t
 const provider = "antigravity"
 
 /**
- * Environment variable holding the per-session MCP check socket path.
+ * Environment variable holding the per-session `PreToolUse` relay socket path.
  *
  * @internal
  */
@@ -132,35 +136,87 @@ export const denyAllMcpCommand =
   `printf '%s' '{"decision":"deny","reason":"This MCP tool call was refused: MCP is disabled for this session."}'`
 
 /**
- * Fail-closed relay script: sends stdin JSON to the session's Unix socket and
- * prints the JSON decision. On any error or empty response, prints a deny
- * decision so MCP calls never fail open. No single quotes (see `mcpCommand`).
+ * Internal deadline for the fail-closed MCP relay script (10 s), well below
+ * Antigravity's 30 s default hook command timeout so a silent relay still
+ * emits a deny before Antigravity times out and fails open.
  */
-const mcpScript = Arr.join("")([
-  `const deny=JSON.stringify({decision:"deny",reason:"This MCP tool call was refused: effect-agent could not check it."});`,
-  `let done=false;const finish=(s)=>{if(done)return;done=true;process.stdout.write(s||deny)};`,
-  `process.on("uncaughtException",()=>{finish(deny);process.exit(0)});`,
+const mcpRelayTimeoutMs = 10_000
+
+/**
+ * Fail-closed relay script: sends stdin JSON prefixed with `"mcp "` to the
+ * session's Unix socket and prints the JSON decision. On any error, timeout
+ * (comfortably below Antigravity's 30 s default hook command timeout), or empty
+ * response, prints a deny decision so MCP calls never fail open. No single
+ * quotes (see `mcpCommand`).
+ */
+const makeMcpScript = (timeoutMs: number) =>
+  Arr.join("")([
+    `const deny=JSON.stringify({decision:"deny",reason:"This MCP tool call was refused: effect-agent could not check it."});`,
+    `let done=false,t;const finish=(s)=>{if(done)return;done=true;clearTimeout(t);process.stdout.write(s||deny)};`,
+    `process.on("uncaughtException",()=>{finish(deny);process.exit(0)});`,
+    `const c=require("node:net").connect(process.env.${socketVariable});`,
+    `t=setTimeout(()=>{try{c.destroy()}catch{};finish(deny);process.exit(0)},${timeoutMs});`,
+    `let i="",o="";`,
+    `c.setEncoding("utf8");`,
+    `c.on("data",(d)=>{o+=d});`,
+    `c.on("error",()=>{finish(deny)});`,
+    `c.on("close",()=>{finish(o)});`,
+    `process.stdin.setEncoding("utf8");`,
+    `process.stdin.on("data",(d)=>{i+=d});`,
+    `process.stdin.on("end",()=>{c.write("mcp "+i.replace(/\\n/g," ")+"\\n")});`
+  ])
+
+/**
+ * Neutral `PreToolUse` decision: lets the tool call proceed while leaving
+ * remaining hooks (e.g. user `deny` hooks) and permission checks (e.g.
+ * `dontAsk`) intact. Verified on `agy` 1.5.29, which treats `{}` as deny.
+ */
+const allowDecision = `{"decision":"allow"}`
+
+/**
+ * Fail-open relay script for `hooks.beforeTool`: sends stdin JSON prefixed with
+ * `"hook "` to the session's Unix socket and prints the JSON decision
+ * (`{"decision":"allow"}` or `{"decision":"deny","reason":...}`). On any error
+ * or empty response, prints `{"decision":"allow"}` so a broken hook fails open,
+ * matching Claude and Codex. No single quotes.
+ */
+const beforeToolScript = Arr.join("")([
+  `const allow=JSON.stringify({decision:"allow"});`,
+  `let done=false;const finish=(s)=>{if(done)return;done=true;process.stdout.write(s||allow)};`,
+  `process.on("uncaughtException",()=>{finish(allow);process.exit(0)});`,
   `const c=require("node:net").connect(process.env.${socketVariable});`,
   `let i="",o="";`,
   `c.setEncoding("utf8");`,
   `c.on("data",(d)=>{o+=d});`,
-  `c.on("error",()=>{finish(deny)});`,
+  `c.on("error",()=>{finish(allow)});`,
   `c.on("close",()=>{finish(o)});`,
   `process.stdin.setEncoding("utf8");`,
   `process.stdin.on("data",(d)=>{i+=d});`,
-  `process.stdin.on("end",()=>{c.write(i.replace(/\\n/g," ")+"\\n")});`
+  `process.stdin.on("end",()=>{c.write("hook "+i.replace(/\\n/g," ")+"\\n")});`
 ])
 
 /**
  * Fail-closed `PreToolUse` command that checks an MCP call through the session relay.
- * If the runtime fails to start, the fallback `printf` still outputs a deny decision.
+ * If the runtime fails to start or the relay does not answer within `timeoutMs`,
+ * the command still outputs a deny decision before Antigravity's hook timeout.
  *
  * @internal
  */
-export const mcpCommand = (execPath: string = process.execPath): string =>
+export const mcpCommand = (execPath: string = process.execPath, timeoutMs: number = mcpRelayTimeoutMs): string =>
   `ELECTRON_RUN_AS_NODE=1 BUN_BE_BUN=1 ${shellQuote(execPath)} -e ${
-    shellQuote(mcpScript)
+    shellQuote(makeMcpScript(timeoutMs))
   } || printf '%s' '{"decision":"deny","reason":"This MCP tool call was refused: effect-agent could not check it."}'`
+
+/**
+ * Fail-open `PreToolUse` command that forwards tool calls to `hooks.beforeTool`
+ * through the session relay.
+ *
+ * @internal
+ */
+export const beforeToolCommand = (execPath: string = process.execPath): string =>
+  `ELECTRON_RUN_AS_NODE=1 BUN_BE_BUN=1 ${shellQuote(execPath)} -e ${
+    shellQuote(beforeToolScript)
+  } || printf '%s' '${allowDecision}'`
 
 // ---------------------------------------------------------------------------
 // MCP policy evaluation
@@ -268,6 +324,11 @@ export type McpGate =
 
 const denyMcp = (reason: string) => Json.stringify({ decision: "deny", reason: Mcp.refusalMessage(reason) })
 
+const serverOf = (reading: string): string => {
+  const slash = Str.indexOf("/")(reading)
+  return Option.isSome(slash) ? Str.slice(0, slash.value)(reading) : ""
+}
+
 /**
  * Evaluates one `PreToolUse` JSON line against `gate` and returns the JSON
  * decision string (`{"decision":"allow"}` or `{"decision":"deny","reason":...}`).
@@ -288,13 +349,11 @@ export const checkMcp = (gate: McpGate, line: string): string => {
   }
   if (gate._tag === "ServersOnly") {
     for (const reading of readings) {
-      const slash = Str.indexOf("/")(reading)
-      const server = Option.isSome(slash) ? Str.slice(0, slash.value)(reading) : ""
-      if (!gate.allowedServers.has(server)) {
+      if (!gate.allowedServers.has(serverOf(reading))) {
         return denyMcp(`${reading} is not a server in mcpServers`)
       }
     }
-    return Json.stringify({ decision: "allow" })
+    return allowDecision
   }
   for (const reading of readings) {
     const slash = Str.indexOf("/")(reading)
@@ -304,7 +363,78 @@ export const checkMcp = (gate: McpGate, line: string): string => {
     const reason = Mcp.refusal(gate.policy, `mcp__${server}__${tool}`)
     if (reason !== null) return denyMcp(reason)
   }
-  return Json.stringify({ decision: "allow" })
+  return allowDecision
+}
+
+/**
+ * Evaluates one `PreToolUse` JSON line against `hooks.beforeTool` and returns
+ * the JSON decision (`{"decision":"deny","reason":...}` for a `ToolRefusal`, or
+ * `{"decision":"allow"}` otherwise). Always fails open; logs a warning if
+ * context text is returned since Antigravity `PreToolUse` cannot inject context.
+ *
+ * @internal
+ */
+export const checkBeforeTool = (
+  beforeTool: NonNullable<Hooks["beforeTool"]>,
+  line: string
+): Effect.Effect<string> =>
+  Effect.suspend(() => {
+    const decoded = decodePreToolUse(line)
+    if (Option.isNone(decoded) || decoded.value.toolCall === undefined) return Effect.succeed(allowDecision)
+    const { id, name, args } = decoded.value.toolCall
+    return beforeTool({ callId: id ?? "", name, input: args ?? {} }).pipe(
+      Effect.flatMap((result) => {
+        if (isToolRefusal(result)) {
+          return Effect.succeed(Json.stringify({ decision: "deny", reason: result.reason }))
+        }
+        if (Option.isSome(result) && result.value !== "") {
+          return Effect.as(
+            Effect.logWarning(
+              "Antigravity PreToolUse cannot inject context; ignoring text returned by hooks.beforeTool"
+            ),
+            allowDecision
+          )
+        }
+        return Effect.succeed(allowDecision)
+      })
+    )
+  }).pipe(Effect.catchCause(() => Effect.succeed(allowDecision)))
+
+/**
+ * Handlers served by the per-session Antigravity `PreToolUse` Unix socket relay.
+ *
+ * @internal
+ */
+export interface RelayHandlers {
+  readonly mcp?: McpGate | undefined
+  readonly beforeTool?: Hooks["beforeTool"] | undefined
+}
+
+/**
+ * Routes one relay request line: `"mcp <json>"` fails closed against `mcp`,
+ * `"hook <json>"` fails open against `beforeTool`, and unprefixed lines fall
+ * back to `mcp` when configured and are otherwise allowed.
+ *
+ * @internal
+ */
+export const answerRelay = (handlers: RelayHandlers, line: string): Effect.Effect<string> => {
+  if (Str.startsWith("mcp ")(line)) {
+    const payload = Str.slice("mcp ".length)(line)
+    return Effect.sync(() =>
+      handlers.mcp !== undefined ? checkMcp(handlers.mcp, payload) : denyMcp("effect-agent could not check it")
+    ).pipe(Effect.catchCause(() => Effect.succeed(denyMcp("effect-agent could not check it"))))
+  }
+  if (Str.startsWith("hook ")(line)) {
+    const payload = Str.slice("hook ".length)(line)
+    return handlers.beforeTool !== undefined
+      ? checkBeforeTool(handlers.beforeTool, payload)
+      : Effect.succeed(allowDecision)
+  }
+  return Effect.sync(() => handlers.mcp !== undefined ? checkMcp(handlers.mcp, line) : allowDecision).pipe(
+    Effect.catchCause(() =>
+      Effect.succeed(handlers.mcp !== undefined ? denyMcp("effect-agent could not check it") : allowDecision)
+    )
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -313,16 +443,24 @@ export const checkMcp = (gate: McpGate, line: string): string => {
 
 interface HookMatcherGroup {
   readonly matcher: string
-  readonly hooks: ReadonlyArray<{ readonly type: "command"; readonly command: string }>
+  readonly hooks: ReadonlyArray<{ readonly type: "command"; readonly command: string; readonly timeout?: number }>
 }
 
 /**
- * Builds the `"effect-agent"` entry for Antigravity's `config/hooks.json`.
+ * Explicit command timeout (10 minutes) for the `beforeTool` hook entry so
+ * Antigravity's 30 s default doesn't cut off slow local callbacks or detached
+ * `hookTimeout` windows (which default to 5 s in the host). If Antigravity's
+ * timeout expires, Antigravity kills the hook and runs the tool (failing open).
+ */
+const beforeToolTimeoutSeconds = 600
+
+/**
+ * Builds this session's hook group for Antigravity's `config/hooks.json`.
  *
  * @internal
  */
 export const hookEntry = (
-  options: Pick<SessionOptions, "disable" | "mcp" | "mcpServers">,
+  options: Pick<SessionOptions, "disable" | "mcp" | "mcpServers" | "hooks">,
   execPath?: string
 ): { readonly entry: { readonly PreToolUse: ReadonlyArray<HookMatcherGroup> }; readonly needsRelay: boolean } => {
   const groups: Array<HookMatcherGroup> = []
@@ -337,7 +475,14 @@ export const hookEntry = (
   } else {
     groups.push({ matcher: mcpMatcher, hooks: [{ type: "command", command: denyAllMcpCommand }] })
   }
-  return { entry: { PreToolUse: groups }, needsRelay: hasMcp || hasServers }
+  const hasBeforeTool = options.hooks?.beforeTool !== undefined
+  if (hasBeforeTool) {
+    groups.push({
+      matcher: "*",
+      hooks: [{ type: "command", command: beforeToolCommand(execPath), timeout: beforeToolTimeoutSeconds }]
+    })
+  }
+  return { entry: { PreToolUse: groups }, needsRelay: hasMcp || hasServers || hasBeforeTool }
 }
 
 // ---------------------------------------------------------------------------
@@ -385,12 +530,14 @@ const shortSocketPath = (
   })
 
 /**
- * Serves the fail-closed MCP check relay on a scoped Unix socket.
+ * Serves the per-session `PreToolUse` relay (MCP checks and/or `beforeTool`
+ * refusals) on a scoped Unix socket. If a relay client disconnects early, its
+ * running hook fiber is interrupted.
  *
  * @internal
  */
-export const serveMcpRelay = (
-  gate: McpGate
+export const serveRelay = (
+  handlers: RelayHandlers
 ): Effect.Effect<string, AgentError, Scope.Scope | FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
@@ -406,30 +553,43 @@ export const serveMcpRelay = (
         (resume) => {
           const sockets = new Set<Socket>()
           const running = new Set<Fiber.Fiber<void>>()
+          let stopping = false
           const server = createServer((socket) => {
             sockets.add(socket)
             let input = ""
-            let handled = false
+            let fiber: Fiber.Fiber<void> | null = null
+            let replied = false
             socket.setEncoding("utf8")
             socket.on("error", () => {})
             socket.on("close", () => {
               sockets.delete(socket)
+              if (fiber !== null && !stopping) {
+                if (!replied) {
+                  run(Effect.logWarning("Antigravity PreToolUse relay client disconnected before hook completed"))
+                }
+                fiber.pipe(Fiber.interrupt, run)
+              }
             })
             socket.on("data", (data: string) => {
               input += data
               const end = Str.indexOf("\n")(input)
-              if (Option.isNone(end) || handled) return
-              handled = true
+              if (Option.isNone(end) || fiber !== null) return
               const line = Str.slice(0, end.value)(input)
-              const fiber = Effect.sync(() => checkMcp(gate, line)).pipe(
-                Effect.map((output) => void socket.end(output)),
+              const call = Effect.yieldNow.pipe(
+                Effect.andThen(answerRelay(handlers, line)),
+                Effect.map((output) => {
+                  replied = true
+                  socket.end(output)
+                }),
                 run
               )
-              running.add(fiber)
-              fiber.addObserver(() => running.delete(fiber))
+              fiber = call
+              running.add(call)
+              call.addObserver(() => running.delete(call))
             })
           })
           const stop = () => {
+            stopping = true
             server.close()
             for (const socket of sockets) socket.destroy()
           }
@@ -448,6 +608,15 @@ export const serveMcpRelay = (
     ).pipe(Effect.map((served) => served.path))
   })
 
+/**
+ * Serves the fail-closed MCP check relay on a scoped Unix socket.
+ *
+ * @internal
+ */
+export const serveMcpRelay = (
+  gate: McpGate
+): Effect.Effect<string, AgentError, Scope.Scope | FileSystem.FileSystem | Path.Path> => serveRelay({ mcp: gate })
+
 // ---------------------------------------------------------------------------
 // Scoped --gemini-dir preparation
 // ---------------------------------------------------------------------------
@@ -459,7 +628,8 @@ const decodeMcpConfig = Schema.decodeUnknownOption(Schema.fromJsonString(McpConf
 const decodeJsonObject = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
 
 /**
- * Prepared per-session `--gemini-dir` isolation and optional MCP relay socket.
+ * Prepared per-session `--gemini-dir` isolation and optional `PreToolUse` relay
+ * socket (serving MCP checks and/or `beforeTool` refusals).
  *
  * @internal
  */
@@ -468,6 +638,7 @@ export interface PreparedSessionDir {
   readonly socketPath: string | null
   readonly knownServers: ReadonlySet<string>
   readonly indexComplete: boolean
+  readonly hookGroupKey: string
 }
 
 const configEntriesToSkip = (allowGlobalMcp: boolean): ReadonlySet<string> =>
@@ -580,12 +751,12 @@ export const indexWorkspacePlugins = (
  * Prepares a scoped temporary `--gemini-dir` for one `agy acp` session:
  * symlinks `antigravity-cli` to the user's real `~/.gemini/antigravity-cli`,
  * isolates or links `config/mcp_config.json`, writes `config/hooks.json`, and
- * starts the MCP check socket relay when needed.
+ * starts the shared `PreToolUse` relay socket when needed.
  *
  * @internal
  */
 export const prepareGeminiDir = (
-  options: Pick<SessionOptions, "disable" | "mcp" | "mcpServers"> & { readonly cwd?: string },
+  options: Pick<SessionOptions, "disable" | "mcp" | "mcpServers" | "hooks"> & { readonly cwd?: string },
   homeDir: string | undefined
 ): Effect.Effect<PreparedSessionDir, AgentError, Scope.Scope | FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function*() {
@@ -678,27 +849,31 @@ export const prepareGeminiDir = (
       existingHooks = { ...parsed.value }
     }
     const { entry, needsRelay } = hookEntry(options)
-    let groupKey = "effect-agent"
-    for (let n = 1; groupKey in existingHooks; n++) {
-      groupKey = `effect-agent-${n}`
+    // Random per-session key so a workspace's `.agents/hooks.json` cannot disable
+    // our PreToolUse gates by naming a predictable hook group (e.g. `{"effect-agent":{"enabled":false}}`).
+    let hookGroupKey = `effect-agent-${SecureRandom.uuidV4Unsafe()}`
+    while (hookGroupKey in existingHooks) {
+      hookGroupKey = `effect-agent-${SecureRandom.uuidV4Unsafe()}`
     }
-    const hooksConfig = { ...existingHooks, [groupKey]: entry }
+    const hooksConfig = { ...existingHooks, [hookGroupKey]: entry }
     yield* fs.writeFileString(paths.join(configDir, "hooks.json"), `${Json.stringify(hooksConfig)}\n`).pipe(
       mapFsError("write hooks.json")
     )
 
+    const sessionServers = new Set(Record.keys(options.mcpServers ?? {}))
+    const mcpGate: McpGate | null = options.mcp !== undefined
+      ? { _tag: "Policy", policy: Mcp.policy(options.mcp), knownServers, indexComplete }
+      : sessionServers.size > 0
+      ? { _tag: "ServersOnly", allowedServers: sessionServers, knownServers, indexComplete }
+      : null
+
     let socketPath: string | null = null
     if (needsRelay) {
-      const gate: McpGate = options.mcp !== undefined
-        ? { _tag: "Policy", policy: Mcp.policy(options.mcp), knownServers, indexComplete }
-        : {
-          _tag: "ServersOnly",
-          allowedServers: new Set(Record.keys(options.mcpServers ?? {})),
-          knownServers,
-          indexComplete
-        }
-      socketPath = yield* serveMcpRelay(gate)
+      socketPath = yield* serveRelay({
+        ...(mcpGate !== null ? { mcp: mcpGate } : {}),
+        ...(options.hooks?.beforeTool !== undefined ? { beforeTool: options.hooks.beforeTool } : {})
+      })
     }
 
-    return { geminiDir, socketPath, knownServers, indexComplete }
+    return { geminiDir, socketPath, knownServers, indexComplete, hookGroupKey }
   })

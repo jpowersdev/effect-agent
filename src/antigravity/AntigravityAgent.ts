@@ -400,19 +400,29 @@ const withAutoAuth = <A>(
     })
   )
 
-const hasHooks = (hooks: SessionOptions["hooks"]): boolean =>
-  hooks !== undefined &&
-  (hooks.beforeTool !== undefined || hooks.afterTool !== undefined || hooks.beforeStop !== undefined)
+const unsupportedHooks = (hooks: SessionOptions["hooks"]): ReadonlyArray<string> =>
+  hooks === undefined
+    ? []
+    : Arr.filter(["afterTool", "beforeStop"] as const, (k) => hooks[k] !== undefined)
 
 const validateOptions = (options: SessionOptions): AgentError | null => {
-  const common = Session.optionsProblem(options) ?? Mcp.serverNameProblem(options.mcpServers, provider)
+  const common = Session.optionsProblem(options) ??
+    Mcp.serverNameProblem(options.mcpServers, provider) ??
+    Session.exactToolNamesProblem(
+      options.disable?.tools,
+      "disable.tools",
+      provider,
+      "use hooks.beforeTool with refuseTool() for argument-level rules"
+    )
   if (common !== null) return agentError(common)
   if (options.outputSchema !== undefined) {
     return agentError("outputSchema: Antigravity ACP does not support structured output schemas")
   }
-  if (hasHooks(options.hooks)) {
-    const message =
-      "Antigravity ACP does not support SessionOptions.hooks (PreToolUse cannot inject context and PostToolUse has no tool output)"
+  const unsupported = unsupportedHooks(options.hooks)
+  if (unsupported.length > 0) {
+    const message = `Antigravity ACP only supports hooks.beforeTool for tool refusal (${
+      Arr.join(unsupported, ", ")
+    } not supported; PreToolUse cannot inject context)`
     return agentError(`cannot install hooks: ${message}`, Session.HooksNotRun.make({ message }))
   }
   return null
@@ -1829,7 +1839,7 @@ export const make = (options: Options = {}) =>
         spendCap: "estimated" as const,
         resetTimes: true,
         hooks: false,
-        refuseTool: false,
+        refuseTool: true,
         reattach: false,
         disable: { askUser: true, subagents: true, tools: "any" as const }
       }))

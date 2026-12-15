@@ -452,12 +452,20 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       /** Bound once connections are tracked (below). */
       let dropHookDelivery = keepHookDelivery
       const hookBridge = yield* HookBridge.make({ dropDelivery: () => dropHookDelivery() })
-      // Registered whether or not `open` passed hooks, so any client can supply any hook later.
-      const hasHooks = yield* agent.capabilities.pipe(
-        Effect.map((c) => c.hooks),
-        Effect.orElseSucceed(() => false)
+      // Registered whether or not `open` passed hooks, so any client can supply any hook the provider supports later.
+      // Providers that only support `beforeTool` refusals (`hooks: false, refuseTool: true`, e.g. Antigravity)
+      // register just `beforeTool`.
+      const caps = yield* agent.capabilities.pipe(
+        Effect.orElseSucceed(() => ({ hooks: false, refuseTool: false }))
       )
-      const runOptions: SessionOptions = { ...spec.run, ...(hasHooks && { hooks: clientHooks(hookBridge) }) }
+      const hasHooks = caps.hooks
+      const canRefuseTool = caps.refuseTool
+      const bridgeHooks: Hooks | undefined = hasHooks
+        ? clientHooks(hookBridge)
+        : canRefuseTool
+        ? { beforeTool: (call) => hookBridge.call("beforeTool", call) }
+        : undefined
+      const runOptions: SessionOptions = { ...spec.run, ...(bridgeHooks !== undefined && { hooks: bridgeHooks }) }
 
       // ---- lock helper: exclusive per-session ownership ----
       const acquireOwnedLock = (targetId: string) =>
@@ -525,6 +533,7 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       // Hooks only `attach` might want aren't worth failing a session over (a managed policy can stop them on Codex). `Info` says they're missing.
       // A session whose `disable` needs them fails this second `open` too: it was promised those tools are stopped.
       let hooksRun = hasHooks
+      let refuseToolRun = canRefuseTool
       if (spec.hooks !== true && Exit.isFailure(opened)) {
         const failure = Cause.findErrorOption(opened.cause)
         if (Option.isSome(failure) && isAgentError(failure.value) && Session.isHooksNotRun(failure.value.cause)) {
@@ -532,6 +541,7 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
           yield* Scope.close(sessionScope, Exit.void)
           sessionScope = yield* Scope.fork(hostScope)
           hooksRun = false
+          refuseToolRun = false
           opened = yield* agent.open(spec.run).pipe(Scope.provide(sessionScope), Effect.exit)
         }
       }
@@ -688,7 +698,7 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
               capabilities: {
                 ...capabilities,
                 hooks: hooksRun,
-                refuseTool: hooksRun && capabilities.refuseTool,
+                refuseTool: refuseToolRun && capabilities.refuseTool,
                 reattach: true
               },
               lastSeq: log.lastSeq(),

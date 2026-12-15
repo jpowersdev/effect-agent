@@ -1050,7 +1050,14 @@ const openSession = Effect.fn("CodexAgent.open")(function*(
   trustCache: TrustCache,
   sessionScope: Scope.Closeable
 ) {
-  const invalid = Session.optionsProblem(options) ?? Mcp.serverNameProblem(options.mcpServers, provider)
+  const invalid = Session.optionsProblem(options) ??
+    Mcp.serverNameProblem(options.mcpServers, provider) ??
+    Session.exactToolNamesProblem(
+      options.disable?.tools,
+      "disable.tools",
+      provider,
+      "use hooks.beforeTool with refuseTool() for argument-level rules"
+    )
   if (invalid !== null) return yield* agentError(invalid)
   const overrides = threadOverrides(options, agentOptions.config, agentOptions.sandbox)
   const pricing = yield* CodexPricing

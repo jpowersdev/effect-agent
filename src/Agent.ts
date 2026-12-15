@@ -87,7 +87,14 @@ export const SessionSettings = Schema.Struct({
       askUser: Schema.optionalKey(Schema.Boolean),
       /** Subagent tools (Claude `Agent`/`Task`, Codex multi-agent). */
       subagents: Schema.optionalKey(Schema.Boolean),
-      /** Provider-native tool names. Removed where the provider can; on Codex, some are refused when called instead. */
+      /**
+       * Provider-native tool names. Removed where the provider can, otherwise
+       * refused when called (some on Codex, all on Antigravity). Codex and
+       * Antigravity take exact names only (`[A-Za-z0-9_.:/-]+`): `open` fails
+       * for empty or whitespace-padded names, globs, or Claude-style
+       * `Tool(pattern)` entries. For argument-level rules, use
+       * `hooks.beforeTool` with `refuseTool`.
+       */
       tools: Schema.String.pipe(Schema.Array, Schema.optionalKey)
     })
   ),
@@ -208,7 +215,12 @@ export type SessionSettings = typeof SessionSettings.Type
  * @category models
  */
 export interface SessionOptions extends SessionSettings {
-  /** Callbacks that can add context to the turn. Only where `capabilities.hooks` is true. */
+  /**
+   * Callbacks invoked around tool calls and turn stop. Full hooks require
+   * `capabilities.hooks`; `beforeTool` refusals (`refuseTool`) work wherever
+   * `capabilities.refuseTool` is true (including Antigravity, where `afterTool`
+   * and `beforeStop` fail `open`).
+   */
   readonly hooks?: Hooks
 }
 
@@ -278,18 +290,31 @@ export const isToolRefusal = (u: unknown): u is ToolRefusal =>
 export type BeforeToolResult = Option.Option<string> | ToolRefusal
 
 /**
- * Each hook may return text that is added to the model's context. Hooks run
- * inside the agent's tool loop, so keep them fast; a failing hook adds nothing.
+ * Lifecycle callbacks invoked inside the agent's tool loop.
  *
- * `beforeTool` may instead refuse the call (`refuseTool`): the tool doesn't
- * run, and the model gets the reason as its result. A refusal holds with
- * permissions bypassed, as for `mcp`. It fails open: a hook that fails, times
- * out, or (on a detached session) has no client to answer it refuses nothing.
- * Where `capabilities.refuseTool` isn't true, as on a host from an older
- * release, a refusal is only added to the model's context, and the tool runs.
+ * **Details**
  *
- * @since 0.1.0
+ * - Where `capabilities.hooks` is true, each hook may return text that is added
+ *   to the model's context (`beforeStop` keeps the turn going with that text).
+ * - Where `capabilities.refuseTool` is true, `beforeTool` may return
+ *   `refuseTool(reason)`: the tool doesn't run, and the model gets `reason` as
+ *   its result. A refusal holds with permissions bypassed, as for `mcp`.
+ * - Where `capabilities.refuseTool` is true and `capabilities.hooks` is false
+ *   (as on Antigravity), only `beforeTool` is accepted and any non-empty
+ *   context text it returns is ignored with a warning.
+ *
+ * **Gotchas**
+ *
+ * - Hooks run on the critical path of the tool loop, so keep them fast; a
+ *   failing hook adds nothing.
+ * - Refusals fail open: a hook that fails, times out, or (on a detached
+ *   session) has no client to answer it refuses nothing.
+ * - On an older host that supports context injection (`capabilities.hooks:
+ *   true`) but not refusals (`capabilities.refuseTool: false`), a refusal is
+ *   added to the model's context instead, and the tool runs.
+ *
  * @category models
+ * @since 0.1.0
  */
 export interface Hooks {
   readonly beforeTool?: (call: ToolHookInput) => Effect.Effect<BeforeToolResult>
@@ -322,8 +347,9 @@ export const Capabilities = Schema.Struct({
   cost: Schema.Literals(["reported", "estimated", "none"]),
   spendCap: Schema.Literals(["native", "estimated", "none"]),
   resetTimes: Schema.Boolean,
+  /** Full `SessionOptions.hooks` (`beforeTool` context injection, `afterTool`, `beforeStop`). */
   hooks: Schema.Boolean,
-  /** `beforeTool` can refuse a call (`refuseTool`). */
+  /** `hooks.beforeTool` can refuse a call (`refuseTool`), even when `hooks` is false (e.g. Antigravity). */
   refuseTool: Schema.Boolean,
   reattach: Schema.Boolean,
   /** Which `SessionOptions.disable` settings are enforced (not merely requested). */
