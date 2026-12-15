@@ -93,23 +93,23 @@ const session = yield* agent.open(
 
 ## What each supports
 
-|                                           | Claude                              | Codex                                                                | Antigravity                                                                   |
-| ----------------------------------------- | ----------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Steer into the running turn               | ✅ at the next tool boundary        | ✅ `turn/steer`                                                      | ✅ concurrent `session/prompt`                                                |
-| Resume, history                           | ✅                                  | ✅                                                                   | ✅ `session/resume`, `session/load`                                           |
-| Fork (`resume` + `fork: true`)            | ✅                                  | ✅ `thread/fork`                                                     | ✅ `session/fork` (where the installed `agy` supports it)                     |
-| Structured output                         | ✅ fixed at session open            | ✅ per-turn OpenAI strict schema                                     | ❌ unsupported (`open` fails if `outputSchema` is passed)                     |
-| Streaming (`TextDelta` / `ThinkingDelta`) | ✅                                  | ✅                                                                   | ✅                                                                            |
-| Cost                                      | ✅ reported                         | 🟡 estimated from `CodexPricing`                                     | 🟡 reported if ACP sends USD `cost`, else estimated from `AntigravityPricing` |
-| Spend cap                                 | ✅ native (`maxBudgetUsd`)          | 🟡 estimated, enforced by interrupting                               | 🟡 reported or estimated, enforced via `session/cancel`                       |
-| Hooks (`SessionOptions.hooks`)            | ✅ also detached                    | ✅ also detached, via command hooks                                  | ❌ unsupported (`open` fails if `hooks` is passed)                            |
-| `disable.askUser`                         | ✅                                  | ✅ refused when called, on models that have an asynchronous ask tool | ✅ refused via `PreToolUse` hook (`ask_question`)                             |
-| `disable.subagents`                       | ✅                                  | ✅ refused when called                                               | ✅ refused via `PreToolUse` hook (`invoke_subagent`, `swarm`, etc.)           |
-| `disable.tools`                           | ✅ any tool                         | ✅ any tool: removed, or refused when called                         | ✅ any tool: refused via `PreToolUse` hook                                    |
-| `mcp`                                     | ✅ servers and claude.ai connectors | ✅ servers in Codex's config, checked by a hook                      | ✅ servers in `~/.gemini/config/mcp_config.json`, isolated via `--gemini-dir` |
-| `mcpServers`                              | ✅ HTTP and stdio                   | ✅ HTTP and stdio (`[A-Za-z0-9_]` names)                             | ✅ HTTP and stdio via ACP `session/new` (`[A-Za-z0-9_-]` names)               |
-| Background tasks off                      | ✅ `backgroundTasks: false`         | ❌ no option                                                         | ❌ no option                                                                  |
-| Account `status`                          | ✅                                  | ✅                                                                   | ✅ auth check via `agy acp` + quota windows via `agy usage --json` (v1.5.22+) |
+|                                           | Claude                              | Codex                                                                | Antigravity                                                                                                                                                                                           |
+| ----------------------------------------- | ----------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Steer into the running turn               | ✅ at the next tool boundary        | ✅ `turn/steer`                                                      | ✅ concurrent `session/prompt`                                                                                                                                                                        |
+| Resume, history                           | ✅                                  | ✅                                                                   | ✅ `session/resume`, `session/load`                                                                                                                                                                   |
+| Fork (`resume` + `fork: true`)            | ✅                                  | ✅ `thread/fork`                                                     | ✅ `session/fork` (where the installed `agy` supports it)                                                                                                                                             |
+| Structured output                         | ✅ fixed at session open            | ✅ per-turn OpenAI strict schema                                     | ❌ unsupported (`open` fails if `outputSchema` is passed)                                                                                                                                             |
+| Streaming (`TextDelta` / `ThinkingDelta`) | ✅                                  | ✅                                                                   | ✅                                                                                                                                                                                                    |
+| Cost                                      | ✅ reported                         | 🟡 estimated from `CodexPricing`                                     | 🟡 reported if ACP sends USD `cost`, else estimated from `AntigravityPricing`                                                                                                                         |
+| Spend cap                                 | ✅ native (`maxBudgetUsd`)          | 🟡 estimated, enforced by interrupting                               | 🟡 reported or estimated, enforced via `session/cancel`                                                                                                                                               |
+| Hooks (`SessionOptions.hooks`)            | ✅ also detached                    | ✅ also detached, via command hooks                                  | 🟡 `beforeTool` refusals (`refuseTool`) via `PreToolUse`, also detached (`capabilities.refuseTool: true`); `afterTool`, `beforeStop`, and context injection unsupported (`capabilities.hooks: false`) |
+| `disable.askUser`                         | ✅                                  | ✅ refused when called, on models that have an asynchronous ask tool | ✅ refused via `PreToolUse` hook (`ask_question`)                                                                                                                                                     |
+| `disable.subagents`                       | ✅                                  | ✅ refused when called                                               | ✅ refused via `PreToolUse` hook (`invoke_subagent`, `swarm`, etc.)                                                                                                                                   |
+| `disable.tools`                           | ✅ any tool                         | ✅ any tool, by exact name: removed, or refused when called          | ✅ any tool, by exact name: refused via `PreToolUse` hook                                                                                                                                             |
+| `mcp`                                     | ✅ servers and claude.ai connectors | ✅ servers in Codex's config, checked by a hook                      | ✅ servers in `~/.gemini/config/mcp_config.json`, isolated via `--gemini-dir`                                                                                                                         |
+| `mcpServers`                              | ✅ HTTP and stdio                   | ✅ HTTP and stdio (`[A-Za-z0-9_]` names)                             | ✅ HTTP and stdio via ACP `session/new` (`[A-Za-z0-9_-]` names)                                                                                                                                       |
+| Background tasks off                      | ✅ `backgroundTasks: false`         | ❌ no option                                                         | ❌ no option                                                                                                                                                                                          |
+| Account `status`                          | ✅                                  | ✅                                                                   | ✅ auth check via `agy acp` + quota windows via `agy usage --json` (v1.5.22+)                                                                                                                         |
 
 ## How Antigravity differs
 
@@ -121,14 +121,24 @@ const session = yield* agent.open(
   (so auth and saved conversations persist), whose `config/mcp_config.json` is empty unless
   `mcp` is set, and whose `config/hooks.json` installs `PreToolUse` hooks that hard-refuse
   `disable.*` tools and fail-closed-check every MCP call (`call_mcp_tool` and eager
-  `mcp_<server>_<tool>`). Emitted MCP `ToolCall` events are normalized to
-  `mcp__<server>__<tool>` to match Claude and Codex.
+  `mcp_<server>_<tool>`). `beforeTool` receives Antigravity's native tool names and
+  arguments (including `call_mcp_tool`). Emitted MCP `ToolCall` events are normalized to
+  `mcp__<server>__<tool>` when the server is known unambiguously.
 - **Model & effort selection.** Accepts either a base model id (`gemini-4-neon`, set via
   `session/set_config_option`) or a combined slug (`gemini-4-neon-high`, set via
   `session/set_model`), and maps `effort` to `thought_level`.
-- **Unsupported controls fail loudly.** Because `agy acp` has no JSON-schema output API and
-  Antigravity's `PreToolUse`/`PostToolUse` hooks cannot inject context or read tool outputs,
-  `open` fails with `AgentError` if `outputSchema` or `hooks` are passed.
+- **Hooks only refuse.** `hooks.beforeTool` can refuse a call with `refuseTool(...)`,
+  locally and on detached sessions, and the refusal holds under
+  `--dangerously-skip-permissions`. Like all hooks it fails open. Each `beforeTool` call
+  starts a short-lived process of your runtime (node or bun) and makes a socket round trip;
+  a detached session pays this on every tool call that reaches `beforeTool`, even if it
+  never uses hooks, because the host registers `beforeTool` so that a client can attach
+  later and answer it. Antigravity's
+  `PreToolUse` cannot add context, so nonempty text returned from `beforeTool` is ignored
+  with a warning. `open` and `attach` fail with `hooks.afterTool` or `hooks.beforeStop`. So
+  `capabilities.refuseTool` is `true` and `capabilities.hooks` is `false`.
+- **No structured output.** `agy acp` has no JSON-schema output API, so `open` fails with
+  `AgentError` if `outputSchema` is passed.
 - **Permissions & sandbox.** Defaults to `permissionMode: "bypassPermissions"`
   (`--dangerously-skip-permissions`); set `permissionMode: "dontAsk"` to decline prompts,
   and `sandbox: true` (`--sandbox`) or `mode` (`"default" | "accept-edits" | "auto" | "plan"`)

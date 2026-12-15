@@ -6,7 +6,7 @@
  *
  * @internal
  */
-import { Duration, Effect, Option, Schema, type Scope, type Stream } from "effect"
+import { Duration, Effect, Option, Schema, type Scope, type Stream, String as Str } from "effect"
 import { SecureRandom } from "effect/crypto"
 import type { SessionOptions } from "../Agent.ts"
 import { AgentError } from "../AgentError.ts"
@@ -15,6 +15,7 @@ import { SessionClosed } from "../AgentSession.ts"
 import { MessageId } from "../Message.ts"
 import * as Watchdog from "../Watchdog.ts"
 import * as EventHub from "./eventHub.ts"
+import * as Json from "./json.ts"
 import * as TurnTracker from "./turnTracker.ts"
 
 /**
@@ -63,6 +64,38 @@ export const optionsProblem = (
       if (graceMs === null || graceMs < 0) {
         return "watchdog.grace must be a non-negative finite duration"
       }
+    }
+  }
+  return null
+}
+
+const exactToolName = /^[A-Za-z0-9_.:/-]+$/
+
+/**
+ * Why `tools` (e.g. `disable.tools`) is invalid on a provider that only matches
+ * exact tool names (rejects empty/padded names, globs, and Claude-style
+ * `Tool(pattern)` syntax that would otherwise silently match nothing), or null.
+ *
+ * @internal
+ */
+export const exactToolNamesProblem = (
+  tools: ReadonlyArray<string> | undefined,
+  field: string,
+  provider: string,
+  hint: string
+): string | null => {
+  if (tools === undefined) return null
+  for (const name of tools) {
+    if (Str.trim(name) === "") return `${field}: tool name must be non-empty`
+    if (name !== Str.trim(name)) {
+      return `${field}: ${
+        Json.stringify(name)
+      } has leading or trailing whitespace; ${provider} matches exact tool names`
+    }
+    if (!exactToolName.test(name)) {
+      return `${field}: ${
+        Json.stringify(name)
+      } looks like a pattern rather than an exact tool name; ${provider} only matches exact tool names (${hint})`
     }
   }
   return null

@@ -136,10 +136,16 @@ agent.open({
 })
 ```
 
-Sessions always run with permission checks off (Claude's `bypassPermissions`). Without
-`mcp` (below) they load no MCP servers: none of the user's, and no claude.ai connectors or
-ChatGPT apps. One exception: Codex still loads the servers in its `config.toml`, because
-no per-session setting turns those off (see [How Codex differs](../providers/#how-codex-differs)).
+On Codex and Antigravity, `disable.tools` takes exact provider-native names matching
+`[A-Za-z0-9_.:/-]+`, and `open` fails for a pattern such as a glob or `Bash(git push:*)`.
+To refuse calls by their arguments, use `hooks.beforeTool` with `refuseTool` (below).
+
+Sessions run with permission checks off unless the provider layer says otherwise
+(`ClaudeAgent.Options.permissionMode`, `CodexAgent.Options.sandbox`,
+`AntigravityAgent.Options.permissionMode`). Without `mcp` (below), sessions load only their
+own `mcpServers`: no user-configured servers, no claude.ai connectors, and no ChatGPT apps.
+Codex is an exception because it still loads servers from `config.toml` (see
+[How Codex differs](../providers/#how-codex-differs)).
 
 ## Let it use the machine's MCP servers
 
@@ -224,6 +230,9 @@ agent.open({
 Hooks run inside the agent's tool loop, so keep them fast. A hook that fails adds
 nothing. They run even if the user has turned their own hooks off.
 
+`beforeStop` and `afterTool` need `capabilities.hooks`. Antigravity does not support them,
+so `open` fails if they are passed.
+
 ## Remind it of a rule
 
 `beforeTool` runs before each tool call, and can add a note the model sees with it.
@@ -235,11 +244,15 @@ const beforeTool = (call: ToolHookInput) =>
   )
 ```
 
+Context injection also needs `capabilities.hooks`. On Antigravity, nonempty text returned
+from `beforeTool` is ignored with a warning in the log.
+
 ## Refuse a tool call
 
 `beforeTool` can return `refuseTool(reason)` instead: the tool doesn't run, and the model
 gets the reason as its result. It holds with permissions bypassed, for built-in tools
-(Claude's Bash and Write, Codex's commands and `apply_patch`) and MCP tools alike.
+(Claude's Bash and Write, Codex's commands and `apply_patch`, Antigravity's `run_command`
+and `write_file`) and MCP tools alike.
 
 ```ts
 const beforeTool = (_call: ToolHookInput) =>

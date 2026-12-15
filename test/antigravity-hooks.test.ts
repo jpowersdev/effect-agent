@@ -1,14 +1,15 @@
 import { NodeServices } from "@effect/platform-node"
 import { describe, expect, it } from "@effect/vitest"
-import { Cause, Effect, Exit, FileSystem, Layer, Option, Path, PlatformError, Predicate, Stream } from "effect"
+import { Cause, Effect, Exit, FileSystem, Layer, Option, Path, PlatformError, Predicate, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { createServer } from "node:http"
+import { createServer as createHttpServer } from "node:http"
+import { createServer as createNetServer, type Socket as NetSocket } from "node:net"
 import { join } from "node:path"
 import { AntigravityAcp, AntigravityAgent } from "../src/antigravity/index.ts"
-import { DetachedAgent } from "../src/host/index.ts"
-import { Agent } from "../src/index.ts"
+import { DetachedAgent, HostProtocol } from "../src/host/index.ts"
+import { Agent, refuseTool } from "../src/index.ts"
 import * as Hooks from "../src/internal/antigravity/hooks.ts"
 import * as Mcp from "../src/internal/mcp.ts"
 import { host } from "./support/hostCommand.ts"
@@ -99,6 +100,126 @@ describe("AntigravityHooks", () => {
     expect(run("mcp_slack_post")).toMatchObject({ decision: "deny" })
   })
 
+  it.live("runs beforeToolCommand over the relay, honoring refuseTool and failing open with allow on errors", () =>
+    Effect.gen(function*() {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      const seen: Array<{ readonly callId: string; readonly name: string; readonly input: unknown }> = []
+      const socketPath = yield* Hooks.serveRelay({
+        mcp: { _tag: "ServersOnly", allowedServers: new Set(["studio"]) },
+        beforeTool: (call) =>
+          Effect.gen(function*() {
+            seen.push(call)
+            const cmd = Predicate.isObject(call.input) && typeof call.input["CommandLine"] === "string"
+              ? call.input["CommandLine"]
+              : ""
+            if (call.name === "run_command" && cmd.includes("git push")) {
+              return refuseTool("git push is blocked on this task")
+            }
+            if (call.name === "defect_tool") return yield* Effect.die("hook boom")
+            if (call.name === "context_tool") return Option.some("context not supported")
+            return Option.none()
+          })
+      })
+
+      const invoke = (cmd: string, payload: unknown, env: Record<string, string | undefined>) =>
+        spawner
+          .string(
+            ChildProcess.make("sh", ["-c", cmd], {
+              stdin: Stream.make(JSON.stringify(payload)).pipe(Stream.encodeText),
+              env,
+              extendEnv: true
+            })
+          )
+          .pipe(Effect.map((out) => JSON.parse(out)))
+
+      const env = { [Hooks.socketVariable]: socketPath }
+      const beforeCmd = Hooks.beforeToolCommand()
+
+      // Refused command -> deny with reason
+      const denied = yield* invoke(
+        beforeCmd,
+        { toolCall: { id: "c1", name: "run_command", args: { CommandLine: "git push origin main" } } },
+        env
+      )
+      expect(denied).toEqual({ decision: "deny", reason: "git push is blocked on this task" })
+
+      // Allowed command -> {"decision":"allow"} (real agy treats {} as deny)
+      const allowed = yield* invoke(
+        beforeCmd,
+        { toolCall: { id: "c2", name: "run_command", args: { CommandLine: "git status" } } },
+        env
+      )
+      expect(allowed).toEqual({ decision: "allow" })
+
+      // Hook defect -> fails open with {"decision":"allow"}
+      const defected = yield* invoke(beforeCmd, { toolCall: { id: "c3", name: "defect_tool", args: {} } }, env)
+      expect(defected).toEqual({ decision: "allow" })
+
+      // Context text returned -> ignored with {"decision":"allow"}
+      const ignoredContext = yield* invoke(beforeCmd, { toolCall: { id: "c4", name: "context_tool", args: {} } }, env)
+      expect(ignoredContext).toEqual({ decision: "allow" })
+
+      // Unreachable socket -> fails open with {"decision":"allow"}
+      const unreachable = yield* invoke(
+        beforeCmd,
+        { toolCall: { id: "c5", name: "run_command", args: { CommandLine: "git push" } } },
+        { [Hooks.socketVariable]: "/tmp/nonexistent-ea-agy-before.sock" }
+      )
+      expect(unreachable).toEqual({ decision: "allow" })
+
+      // Omitted toolCall.args normalizes to {} so detached HostProtocol.HookCall JSON encoding succeeds
+      const noArgs = yield* invoke(beforeCmd, { toolCall: { id: "c6", name: "no_args_tool" } }, env)
+      expect(noArgs).toEqual({ decision: "allow" })
+      const noArgsCall = seen.find((c) => c.callId === "c6")
+      expect(noArgsCall).toEqual({ callId: "c6", name: "no_args_tool", input: {} })
+      const encodedNoArgs = yield* Schema.encodeEffect(HostProtocol.HookCall)(noArgsCall!)
+      expect(encodedNoArgs).toEqual({
+        callId: "c6",
+        name: "no_args_tool",
+        input: {}
+      })
+
+      // Same relay socket also serves fail-closed MCP checks
+      const mcpAllowed = yield* invoke(
+        Hooks.mcpCommand(),
+        { toolCall: { id: "m1", name: "call_mcp_tool", args: { ServerName: "studio", ToolName: "ping" } } },
+        env
+      )
+      expect(mcpAllowed).toEqual({ decision: "allow" })
+
+      expect(seen.map((c) => c.callId)).toEqual(["c1", "c2", "c3", "c4", "c6"])
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
+
+  it.live("prepares hooks.json with a randomized key and beforeTool PreToolUse matcher even without MCP", () =>
+    Effect.gen(function*() {
+      const fakeHome = mkdtempSync(join(tmpRoot, "ea-agy-bt-"))
+      try {
+        yield* Effect.scoped(
+          Effect.gen(function*() {
+            const first = yield* Hooks.prepareGeminiDir(
+              { hooks: { beforeTool: () => Effect.succeedNone } },
+              fakeHome
+            )
+            const second = yield* Hooks.prepareGeminiDir(
+              { hooks: { beforeTool: () => Effect.succeedNone } },
+              fakeHome
+            )
+            expect(first.socketPath).not.toBeNull()
+            expect(first.hookGroupKey).toMatch(/^effect-agent-[0-9a-f-]+$/)
+            expect(first.hookGroupKey).not.toBe(second.hookGroupKey)
+            const hooks = JSON.parse(readFileSync(join(first.geminiDir, "config", "hooks.json"), "utf8"))
+            const groups: Array<{ matcher: string; hooks: ReadonlyArray<{ timeout?: number }> }> =
+              hooks[first.hookGroupKey].PreToolUse
+            const wildcard = groups.find((g) => g.matcher === "*")
+            expect(wildcard).toBeDefined()
+            expect(wildcard?.hooks[0]?.timeout).toBe(600)
+          })
+        )
+      } finally {
+        rmSync(fakeHome, { recursive: true, force: true })
+      }
+    }).pipe(Effect.provide(NodeServices.layer)))
+
   it.live("runs mcpCommand end-to-end over the Unix socket relay and fails closed when unreachable", () =>
     Effect.gen(function*() {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -139,6 +260,40 @@ describe("AntigravityHooks", () => {
         { [Hooks.socketVariable]: "/tmp/nonexistent-ea-agy.sock" }
       )
       expect(unreachable).toMatchObject({ decision: "deny" })
+
+      // Accepting but silent socket times out and fails closed with deny (before agy's 30s hook timeout)
+      const silentDir = mkdtempSync(join(tmpRoot, "ea-agy-silent-"))
+      const silentSock = join(silentDir, "s")
+      const silentSockets = new Set<NetSocket>()
+      const silentServer = createNetServer((socket) => {
+        silentSockets.add(socket)
+        socket.on("close", () => silentSockets.delete(socket))
+        socket.on("error", () => {})
+      })
+      try {
+        yield* Effect.callback<void>((resume) => {
+          silentServer.listen(silentSock, () => resume(Effect.void))
+        })
+        const fastCmd = Hooks.mcpCommand(process.execPath, 200)
+        const timedOut = yield* spawner
+          .string(
+            ChildProcess.make("sh", ["-c", fastCmd], {
+              stdin: Stream.make(
+                JSON.stringify({
+                  toolCall: { name: "call_mcp_tool", args: { ServerName: "perch", ToolName: "get_home" } }
+                })
+              ).pipe(Stream.encodeText),
+              env: { [Hooks.socketVariable]: silentSock },
+              extendEnv: true
+            })
+          )
+          .pipe(Effect.map((out) => JSON.parse(out)))
+        expect(timedOut).toMatchObject({ decision: "deny" })
+      } finally {
+        for (const socket of silentSockets) socket.destroy()
+        silentServer.close()
+        rmSync(silentDir, { recursive: true, force: true })
+      }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
 
   it.live("prepares an isolated --gemini-dir with symlinked antigravity-cli, merged hooks, and cleans up on scope close", () =>
@@ -166,10 +321,10 @@ describe("AntigravityHooks", () => {
               mcpServers: {}
             })
             expect(existsSync(join(isolatedDir, "config", "plugins"))).toBe(false)
-            // User hooks are preserved alongside effect-agent's PreToolUse hooks
+            // User hooks are preserved alongside effect-agent's PreToolUse hooks (under a randomized key)
             const hooks = JSON.parse(readFileSync(join(isolatedDir, "config", "hooks.json"), "utf8"))
             expect(hooks["user-hook"]).toBeDefined()
-            expect(hooks["effect-agent"].PreToolUse).toHaveLength(2)
+            expect(hooks[prepared.hookGroupKey].PreToolUse).toHaveLength(2)
           })
         )
         expect(existsSync(isolatedDir)).toBe(false)
@@ -184,7 +339,7 @@ describe("AntigravityHooks", () => {
             expect(existsSync(join(prepared.geminiDir, "config", "plugins"))).toBe(true)
           })
         )
-        // When a user already has a hook group named `effect-agent`, preserve it and use a distinct key
+        // When a user already has a hook group named `effect-agent`, preserve it alongside our randomized key
         writeFileSync(
           join(realConfig, "hooks.json"),
           JSON.stringify({ "effect-agent": { Stop: [{ matcher: ".*", hooks: [] }] } })
@@ -194,7 +349,7 @@ describe("AntigravityHooks", () => {
             const prepared = yield* Hooks.prepareGeminiDir({ disable: { askUser: true } }, fakeHome)
             const hooks = JSON.parse(readFileSync(join(prepared.geminiDir, "config", "hooks.json"), "utf8"))
             expect(hooks["effect-agent"]).toEqual({ Stop: [{ matcher: ".*", hooks: [] }] })
-            expect(hooks["effect-agent-1"].PreToolUse).toHaveLength(2)
+            expect(hooks[prepared.hookGroupKey].PreToolUse).toHaveLength(2)
           })
         )
 
@@ -425,7 +580,7 @@ describe("AntigravityHooks", () => {
     () =>
       Effect.gen(function*() {
         const hits: Array<string> = []
-        const server = createServer((req, res) => {
+        const server = createHttpServer((req, res) => {
           hits.push(req.url ?? "")
           let body = ""
           req.setEncoding("utf8")

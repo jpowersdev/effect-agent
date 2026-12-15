@@ -895,4 +895,32 @@ describe("CodexAgent session lifecycle", () => {
       expect(seenEnvs[0]).toMatchObject({ CODEX_HOME: "/custom/home", SHARED: "layer" })
       expect(seenEnvs[1]).toMatchObject({ CODEX_HOME: "/custom/home", SHARED: "call" })
     }).pipe(Effect.scoped))
+
+  it.effect("rejects non-exact tool names in disable.tools", () =>
+    Effect.gen(function*() {
+      const fakeServer = Layer.succeed(CodexAppServer.CodexAppServer, {
+        connect: () => Effect.die("should not connect"),
+        version: Effect.succeed("0.162.1")
+      })
+      const layer = CodexAgent.layer().pipe(Layer.provide(fakeServer), Layer.provide(NodeServices.layer))
+      const badCases: ReadonlyArray<readonly [string, RegExp]> = [
+        ["", /non-empty/],
+        ["   ", /non-empty/],
+        [" exec_command ", /whitespace/],
+        ["exec_*", /exact tool names/],
+        ["Bash(git push:*)", /exact tool names/],
+        ["Bash(git push", /exact tool names/],
+        ["Bash)", /exact tool names/]
+      ]
+      for (const [tool, pattern] of badCases) {
+        const err = yield* Effect.flatMap(Agent, (a) => a.open({ cwd: "/w", disable: { tools: [tool] } })).pipe(
+          Effect.scoped,
+          Effect.provide(layer),
+          Effect.flip
+        )
+        expect(err._tag).toBe("AgentError")
+        expect(err.message).toContain("disable.tools")
+        expect(err.message).toMatch(pattern)
+      }
+    }))
 })
