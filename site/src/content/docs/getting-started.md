@@ -92,4 +92,5 @@ test suite runs session hosts on both.
 
 - [Providers](../guides/providers/): what Claude Code, Codex, and Antigravity each support.
 - [Sessions](../guides/sessions/): send, steer, interrupt.
+- [Controlling tools](../guides/controlling-tools/): forbid tools, refuse calls by arguments, and scope MCP servers.
 - [API reference](../api/core/): every export, generated from the source.

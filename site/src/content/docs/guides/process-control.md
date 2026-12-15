@@ -2,7 +2,7 @@
 title: "Process control"
 description: "Clean up after agents, limit their resources, and catch stuck turns."
 sidebar:
-  order: 5
+  order: 6
 ---
 
 ## Clean up after a session

@@ -341,7 +341,7 @@ export const sdkHooks = (hooks: Hooks, run: RunHook = Effect.runPromise): NonNul
       (input, signal) =>
         runBeforeTool(
           run,
-          () => beforeTool({ callId: input.tool_use_id, name: input.tool_name, input: input.tool_input }),
+          () => beforeTool({ callId: input.tool_use_id, name: input.tool_name, input: input.tool_input ?? {} }),
           signal
         )
     )
@@ -354,7 +354,7 @@ export const sdkHooks = (hooks: Hooks, run: RunHook = Effect.runPromise): NonNul
           afterTool({
             callId: input.tool_use_id,
             name: input.tool_name,
-            input: input.tool_input,
+            input: input.tool_input ?? {},
             output: toolResponseText(input.tool_response),
             isError: false
           }),
@@ -367,7 +367,7 @@ export const sdkHooks = (hooks: Hooks, run: RunHook = Effect.runPromise): NonNul
           afterTool({
             callId: input.tool_use_id,
             name: input.tool_name,
-            input: input.tool_input,
+            input: input.tool_input ?? {},
             output: input.error,
             isError: true
           }),

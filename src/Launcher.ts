@@ -44,12 +44,19 @@ export interface LaunchContext {
 export type Wrap = (command: Command) => Command
 
 /**
- * @since 0.1.0
+ * Types for the `Launcher` service.
+ *
+ * @since 0.15.0
  * @category services
  */
-export class Launcher extends Context.Service<
-  Launcher,
-  {
+export declare namespace Launcher {
+  /**
+   * The `Launcher` service interface (`yield* Launcher`).
+   *
+   * @since 0.15.0
+   * @category models
+   */
+  export interface Service {
     /**
      * Called once per agent process, before it starts, in the session's
      * Scope (so it can create resources, such as temp files, released when
@@ -57,7 +64,13 @@ export class Launcher extends Context.Service<
      */
     readonly prepare: (context: LaunchContext) => Effect.Effect<Wrap, AgentError, Scope.Scope>
   }
->()("@jpowersdev/effect-agent/Launcher") {}
+}
+
+/**
+ * @since 0.1.0
+ * @category services
+ */
+export class Launcher extends Context.Service<Launcher, Launcher.Service>()("@jpowersdev/effect-agent/Launcher") {}
 
 /**
  * A `Launcher` layer from its `prepare` function.

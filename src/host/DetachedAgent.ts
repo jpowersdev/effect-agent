@@ -298,14 +298,19 @@ const hooksSupported = (
 ): boolean => caps.hooks || (caps.refuseTool && Arr.every(names, (n) => n === "beforeTool"))
 
 /**
- * What detached sessions add to `Agent`: `open` typed as `DetachedSession`, `attach` by session id, `list` of live hosts, and `eventLog` for a session's log.
+ * Types for the `SessionHosts` service.
  *
- * @since 0.13.0
+ * @since 0.15.0
  * @category services
  */
-export class SessionHosts extends Context.Service<
-  SessionHosts,
-  {
+export declare namespace SessionHosts {
+  /**
+   * The `SessionHosts` service interface (`yield* SessionHosts`).
+   *
+   * @since 0.15.0
+   * @category models
+   */
+  export interface Service {
     /**
      * Opens a `DetachedSession` with the same options as `Agent.open`.
      * `options.hooks` stay in this process: the host forwards each hook call to
@@ -335,7 +340,17 @@ export class SessionHosts extends Context.Service<
       fromSeq?: number
     ) => Stream.Stream<SeqEvent, SessionNotFound | EventsTrimmed | SessionError>
   }
->()("@jpowersdev/effect-agent/host/DetachedAgent/SessionHosts") {}
+}
+
+/**
+ * What detached sessions add to `Agent`: `open` typed as `DetachedSession`, `attach` by session id, `list` of live hosts, and `eventLog` for a session's log.
+ *
+ * @since 0.13.0
+ * @category services
+ */
+export class SessionHosts extends Context.Service<SessionHosts, SessionHosts.Service>()(
+  "@jpowersdev/effect-agent/host/DetachedAgent/SessionHosts"
+) {}
 
 const removeHostFiles = (
   dir: string,

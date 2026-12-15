@@ -174,14 +174,19 @@ export interface Options {
 }
 
 /**
- * Starts `agy acp` connections.
+ * Types for the `AntigravityAcp` service.
  *
- * @since 0.12.0
+ * @since 0.15.0
  * @category services
  */
-export class AntigravityAcp extends Context.Service<
-  AntigravityAcp,
-  {
+export declare namespace AntigravityAcp {
+  /**
+   * The `AntigravityAcp` service interface (`yield* AntigravityAcp`).
+   *
+   * @since 0.15.0
+   * @category models
+   */
+  export interface Service {
     readonly connect: (options: ConnectOptions) => Effect.Effect<Connection, AgentError, Scope.Scope>
     /** The `agy` CLI version, without starting a session. */
     readonly version: Effect.Effect<string | null, AgentError>
@@ -191,7 +196,17 @@ export class AntigravityAcp extends Context.Service<
      */
     readonly usage: (env?: Readonly<Record<string, string | undefined>>) => Effect.Effect<P.UsageSnapshot | null>
   }
->()("@jpowersdev/effect-agent/antigravity/AntigravityAcp") {}
+}
+
+/**
+ * Starts `agy acp` connections.
+ *
+ * @since 0.12.0
+ * @category services
+ */
+export class AntigravityAcp extends Context.Service<AntigravityAcp, AntigravityAcp.Service>()(
+  "@jpowersdev/effect-agent/antigravity/AntigravityAcp"
+) {}
 
 /**
  * The `initialize` params: ACP protocol version 1, client info, and client capabilities.

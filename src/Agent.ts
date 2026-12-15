@@ -89,11 +89,12 @@ export const SessionSettings = Schema.Struct({
       subagents: Schema.optionalKey(Schema.Boolean),
       /**
        * Provider-native tool names. Removed where the provider can, otherwise
-       * refused when called (some on Codex, all on Antigravity). Codex and
+       * refused when called (some on Codex, all on Antigravity). Empty or
+       * whitespace-only names fail `open` on every provider. Codex and
        * Antigravity take exact names only (`[A-Za-z0-9_.:/-]+`): `open` fails
-       * for empty or whitespace-padded names, globs, or Claude-style
-       * `Tool(pattern)` entries. For argument-level rules, use
-       * `hooks.beforeTool` with `refuseTool`.
+       * for whitespace-padded names, globs, or Claude-style `Tool(pattern)`
+       * entries. For argument-level rules, use `hooks.beforeTool` with
+       * `refuseTool`.
        */
       tools: Schema.String.pipe(Schema.Array, Schema.optionalKey)
     })
@@ -403,6 +404,37 @@ export interface StatusOptions {
 }
 
 /**
+ * Types for the `Agent` service.
+ *
+ * @since 0.15.0
+ * @category services
+ */
+export declare namespace Agent {
+  /**
+   * The provider-neutral agent service interface (`yield* Agent`).
+   *
+   * @since 0.15.0
+   * @category models
+   */
+  export interface Service {
+    readonly provider: string
+    readonly capabilities: Effect.Effect<Capabilities, AgentError>
+    readonly open: (options: SessionOptions) => Effect.Effect<AgentSession, SessionNotFound | AgentError, Scope.Scope>
+    /** Sign-in and usage-limit status, without running a turn. */
+    readonly status: (options?: StatusOptions) => Effect.Effect<AccountStatus, AgentError>
+    /**
+     * A stored session's history as events: `UserMessage`, `Text`, `ToolCall`,
+     * `ToolResult`, `Compacted`, grouped by `TurnStarted`, with `TurnEnded`
+     * where the provider recorded how the turn ended.
+     */
+    readonly history: (
+      sessionId: SessionId,
+      options: { readonly cwd: string }
+    ) => Effect.Effect<ReadonlyArray<AgentEvent>, SessionNotFound | AgentError>
+  }
+}
+
+/**
  * The provider-neutral agent service; each provider module's `layer` provides it.
  *
  * @example
@@ -432,22 +464,4 @@ export interface StatusOptions {
  * @since 0.1.0
  * @category services
  */
-export class Agent extends Context.Service<
-  Agent,
-  {
-    readonly provider: string
-    readonly capabilities: Effect.Effect<Capabilities, AgentError>
-    readonly open: (options: SessionOptions) => Effect.Effect<AgentSession, SessionNotFound | AgentError, Scope.Scope>
-    /** Sign-in and usage-limit status, without running a turn. */
-    readonly status: (options?: StatusOptions) => Effect.Effect<AccountStatus, AgentError>
-    /**
-     * A stored session's history as events: `UserMessage`, `Text`, `ToolCall`,
-     * `ToolResult`, `Compacted`, grouped by `TurnStarted`, with `TurnEnded`
-     * where the provider recorded how the turn ended.
-     */
-    readonly history: (
-      sessionId: SessionId,
-      options: { readonly cwd: string }
-    ) => Effect.Effect<ReadonlyArray<AgentEvent>, SessionNotFound | AgentError>
-  }
->()("@jpowersdev/effect-agent/Agent") {}
+export class Agent extends Context.Service<Agent, Agent.Service>()("@jpowersdev/effect-agent/Agent") {}

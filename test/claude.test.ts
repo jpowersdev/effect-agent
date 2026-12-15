@@ -26,7 +26,17 @@ import { dirname, join } from "node:path"
 import * as ClaudeAgent from "../src/claude/ClaudeAgent.ts"
 import * as ClaudeSdk from "../src/claude/ClaudeSdk.ts"
 import { ClaudeReplay } from "../src/claude/index.ts"
-import { AccountStatus, Agent, AgentEvent, Launcher, refuseTool, SessionId, TurnId } from "../src/index.ts"
+import { HostProtocol } from "../src/host/index.ts"
+import {
+  AccountStatus,
+  Agent,
+  AgentEvent,
+  Launcher,
+  refuseTool,
+  SessionId,
+  type ToolHookInput,
+  TurnId
+} from "../src/index.ts"
 import { standIn } from "./support/fixture.ts"
 import { tmpRoot } from "./support/node.ts"
 
@@ -1604,5 +1614,84 @@ describe("ClaudeSdk config dir isolation", () => {
           expect(Exit.isFailure(turnExit)).toBe(true)
         })
       ).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("rejects empty or whitespace-only disable.tools while still allowing Claude patterns", () =>
+    Effect.gen(function*() {
+      const mockSdk = Layer.succeed(
+        ClaudeSdk.ClaudeSdk,
+        ClaudeSdk.ClaudeSdk.of({
+          open: () => Effect.die("should not spawn"),
+          sessionExists: () => Effect.succeed(false),
+          version: Effect.succeed("2.1.301"),
+          status: () => Effect.die("unused"),
+          history: () => Effect.succeed(null)
+        })
+      )
+      const layer = ClaudeAgent.layer().pipe(Layer.provide(mockSdk), Layer.provide(NodeServices.layer))
+      const agent = yield* Agent.pipe(Effect.provide(layer))
+      const emptyErr = yield* agent.open({ cwd: "/tmp", disable: { tools: [""] } }).pipe(Effect.scoped, Effect.flip)
+      expect(emptyErr._tag).toBe("AgentError")
+      expect(emptyErr.message).toContain("disable.tools")
+      const blankErr = yield* agent.open({ cwd: "/tmp", disable: { tools: ["   "] } }).pipe(Effect.scoped, Effect.flip)
+      expect(blankErr._tag).toBe("AgentError")
+      expect(blankErr.message).toContain("disable.tools")
+      // Claude-style patterns remain valid in buildOptions.
+      const built = ClaudeAgent.buildOptions(
+        { cwd: "/tmp", disable: { tools: ["Bash(git push:*)"] } },
+        {},
+        SessionId.make("s1")
+      )
+      expect(built.disallowedTools).toEqual(["Bash(git push:*)"])
+    }))
+
+  it.effect("sdkHooks normalizes undefined tool_input to {} for detached HookCall JSON encoding", () =>
+    Effect.gen(function*() {
+      const seen: Array<ToolHookInput> = []
+      const encodeCall = Schema.encodeEffect(Schema.toCodecJson(HostProtocol.HookCall))
+      const hooks = ClaudeAgent.sdkHooks({
+        beforeTool: (hookCall) =>
+          Effect.sync(() => {
+            seen.push(hookCall)
+            return Option.none()
+          }),
+        afterTool: (hookCall) =>
+          Effect.sync(() => {
+            seen.push(hookCall)
+            return Option.none()
+          })
+      })
+      const base = { session_id: "s", transcript_path: "/tmp/t", cwd: "/tmp", tool_name: "Bash" }
+      yield* Effect.promise(() =>
+        call(hooks.PreToolUse![0].hooks[0], {
+          ...base,
+          hook_event_name: "PreToolUse",
+          tool_use_id: "c1",
+          tool_input: undefined
+        })
+      )
+      yield* Effect.promise(() =>
+        call(hooks.PostToolUse![0].hooks[0], {
+          ...base,
+          hook_event_name: "PostToolUse",
+          tool_use_id: "c2",
+          tool_input: undefined,
+          tool_response: "ok"
+        })
+      )
+      yield* Effect.promise(() =>
+        call(hooks.PostToolUseFailure![0].hooks[0], {
+          ...base,
+          hook_event_name: "PostToolUseFailure",
+          tool_use_id: "c3",
+          tool_input: undefined,
+          error: "boom"
+        })
+      )
+      expect(seen.map((c) => c.input)).toEqual([{}, {}, {}])
+      for (const hookCall of seen) {
+        const encoded = yield* encodeCall(hookCall)
+        expect(encoded).toMatchObject({ input: {} })
+      }
     }))
 })

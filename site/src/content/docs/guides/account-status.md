@@ -2,7 +2,7 @@
 title: "Account status"
 description: "Check sign-in, usage limits and plan before you start work."
 sidebar:
-  order: 4
+  order: 5
 ---
 
 `agent.status()` reports whether the account can run a turn right now. It doesn't start
@@ -49,6 +49,8 @@ if (isUsableFor(status, "claude-fable-5-1")) {
 Pass the environment that points the CLI at it.
 
 ```ts
+import { Config, Redacted } from "effect"
+
 yield* agent.status({
   env: {
     CLAUDE_CONFIG_DIR: "/home/me/.claude-work"
@@ -59,9 +61,11 @@ yield* agent.status({
     CODEX_HOME: "/home/me/.codex-work"
   }
 })
+
+const workGeminiKey = yield* Config.Redacted("WORK_GEMINI_API_KEY")
 yield* agent.status({
   env: {
-    GEMINI_API_KEY: process.env.WORK_GEMINI_API_KEY
+    GEMINI_API_KEY: Redacted.value(workGeminiKey)
   }
 })
 ```

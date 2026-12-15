@@ -3,13 +3,16 @@
  * the answers, and a real relay process talking to a real socket.
  */
 import { describe, expect, it } from "@effect/vitest"
-import { Deferred, Effect, Exit, FileSystem, Layer, Option, Scope } from "effect"
+import { Deferred, Effect, Exit, FileSystem, Layer, Option, Schema, Scope } from "effect"
 import { execFileSync, spawn, spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, rmSync } from "node:fs"
-import { connect } from "node:net"
-import { Agent, type Hooks } from "../src/Agent.ts"
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { connect, createServer, type Socket } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Agent, type Hooks, type ToolHookInput } from "../src/Agent.ts"
 import { AgentError } from "../src/AgentError.ts"
 import { CodexAgent, CodexAppServer } from "../src/codex/index.ts"
+import { HostProtocol } from "../src/host/index.ts"
 import * as CodexHooks from "../src/internal/codex/hooks.ts"
 import type * as P from "../src/internal/codex/protocol.ts"
 import { at, string } from "./support/fixture.ts"
@@ -199,6 +202,27 @@ describe("answer", () => {
       )
       expect(otherEvent).toBe("")
     }))
+
+  it.effect("normalizes omitted tool_input to {} so detached HookCall JSON encoding succeeds", () =>
+    Effect.gen(function*() {
+      const seen: Array<ToolHookInput> = []
+      const encodeCall = Schema.encodeEffect(Schema.toCodecJson(HostProtocol.HookCall))
+      const out = yield* CodexHooks.answer(
+        {
+          beforeTool: (call) =>
+            Effect.sync(() => {
+              seen.push(call)
+              return Option.none()
+            })
+        },
+        line({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_use_id: "c_no_args" }),
+        never
+      )
+      expect(out).toBe("")
+      expect(seen).toEqual([{ callId: "c_no_args", name: "Bash", input: {} }])
+      const encoded = yield* encodeCall(seen[0])
+      expect(encoded).toEqual({ callId: "c_no_args", name: "Bash", input: {} })
+    }))
 })
 
 const runtimes: ReadonlyArray<readonly [string, string]> = [
@@ -257,6 +281,41 @@ describe("the relay process", () => {
         expect(noSocket).toEqual({ code: 0, stdout: "" })
       }))
   }
+
+  liveNode("mcpCommand fails closed with exit 2 when the relay hangs without answering", () =>
+    Effect.gen(function*() {
+      const dir = mkdtempSync(join(tmpdir(), "ea-codex-silent-"))
+      const silentSocket = join(dir, "s")
+      const accepted = new Set<Socket>()
+      const silentServer = createServer((sock) => {
+        accepted.add(sock)
+        sock.on("close", () => accepted.delete(sock))
+        sock.on("error", () => {})
+      })
+      try {
+        yield* Effect.promise(() => new Promise<void>((resolve) => silentServer.listen(silentSocket, resolve)))
+        const fastCmd = CodexHooks.mcpCommand(nodePath, 200)
+        const result = yield* Effect.promise(
+          () =>
+            new Promise<{ readonly code: number | null; readonly stderr: string }>((resolve) => {
+              const child = spawn("sh", ["-c", fastCmd], {
+                env: { ...process.env, [CodexHooks.socketVariable]: silentSocket },
+                stdio: ["pipe", "ignore", "pipe"]
+              })
+              let stderr = ""
+              child.stderr.on("data", (d) => (stderr += d))
+              child.on("close", (code) => resolve({ code, stderr }))
+              child.stdin.end(JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "mcp__srv__tool" }))
+            })
+        )
+        expect(result.code).toBe(2)
+        expect(result.stderr).toContain("effect-agent could not check it")
+      } finally {
+        for (const sock of accepted) sock.destroy()
+        silentServer.close()
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }))
 
   liveNode("a relay that goes away interrupts its call", () =>
     Effect.gen(function*() {

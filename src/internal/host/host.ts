@@ -394,8 +394,8 @@ const settle = (outcome: TurnOutcome): Effect.Effect<TurnSucceeded, TurnFailure>
  * @category constructors
  */
 export const clientHooks = (bridge: HookBridge.HookBridge): Hooks => ({
-  beforeTool: (call) => bridge.call("beforeTool", call),
-  afterTool: (call) => Effect.map(bridge.call("afterTool", call), textOf),
+  beforeTool: (call) => bridge.call("beforeTool", { ...call, input: call.input ?? {} }),
+  afterTool: (call) => Effect.map(bridge.call("afterTool", { ...call, input: call.input ?? {} }), textOf),
   beforeStop: () => Effect.map(bridge.call("beforeStop", null), textOf)
 })
 
@@ -463,7 +463,7 @@ export const run = (spec: HostSpec, io: HostIO, shutdown: Deferred.Deferred<Reas
       const bridgeHooks: Hooks | undefined = hasHooks
         ? clientHooks(hookBridge)
         : canRefuseTool
-        ? { beforeTool: (call) => hookBridge.call("beforeTool", call) }
+        ? { beforeTool: (call) => hookBridge.call("beforeTool", { ...call, input: call.input ?? {} }) }
         : undefined
       const runOptions: SessionOptions = { ...spec.run, ...(bridgeHooks !== undefined && { hooks: bridgeHooks }) }
 
