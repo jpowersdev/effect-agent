@@ -136,9 +136,11 @@ agent.open({
 })
 ```
 
-On Codex and Antigravity, `disable.tools` takes exact provider-native names matching
+Empty or whitespace-only `disable.tools` entries fail `open` on every provider. On Codex
+and Antigravity, `disable.tools` takes exact provider-native names matching
 `[A-Za-z0-9_.:/-]+`, and `open` fails for a pattern such as a glob or `Bash(git push:*)`.
-To refuse calls by their arguments, use `hooks.beforeTool` with `refuseTool` (below).
+To refuse calls by their arguments, use `hooks.beforeTool` with `refuseTool` (below), or
+see [Controlling tools](../controlling-tools/) for the full picture across providers.
 
 Sessions run with permission checks off unless the provider layer says otherwise
 (`ClaudeAgent.Options.permissionMode`, `CodexAgent.Options.sandbox`,

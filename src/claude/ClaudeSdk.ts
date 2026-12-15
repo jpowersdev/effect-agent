@@ -520,14 +520,19 @@ export interface SessionLookup {
 }
 
 /**
- * The transport: `layer` spawns the real CLI, `ClaudeReplay.layer` plays back a recording.
+ * Types for the `ClaudeSdk` service.
  *
- * @since 0.1.0
+ * @since 0.15.0
  * @category services
  */
-export class ClaudeSdk extends Context.Service<
-  ClaudeSdk,
-  {
+export declare namespace ClaudeSdk {
+  /**
+   * The `ClaudeSdk` service interface (`yield* ClaudeSdk`).
+   *
+   * @since 0.15.0
+   * @category models
+   */
+  export interface Service {
     /** Spawn a query and wait for the CLI's initialize handshake. */
     readonly open: (options: Options, launch?: Launch) => Effect.Effect<ClaudeQuery, ClaudeSdkError, Scope.Scope>
     /** Whether the CLI has a record of a session (for resume). */
@@ -542,7 +547,17 @@ export class ClaudeSdk extends Context.Service<
     /** A stored session's transcript; null if the CLI has no record of it in `cwd`. */
     readonly history: (lookup: SessionLookup) => Effect.Effect<HistorySnapshot | null, ClaudeSdkError>
   }
->()("@jpowersdev/effect-agent/claude/ClaudeSdk") {}
+}
+
+/**
+ * The transport: `layer` spawns the real CLI, `ClaudeReplay.layer` plays back a recording.
+ *
+ * @since 0.1.0
+ * @category services
+ */
+export class ClaudeSdk extends Context.Service<ClaudeSdk, ClaudeSdk.Service>()(
+  "@jpowersdev/effect-agent/claude/ClaudeSdk"
+) {}
 
 /**
  * @since 0.1.0

@@ -2,7 +2,7 @@
 title: "Reattach"
 description: "Keep sessions running across restarts and deploys, then pick them up again."
 sidebar:
-  order: 6
+  order: 7
 ---
 
 With `DetachedAgent`, each session runs in a host process of its own. Your process can

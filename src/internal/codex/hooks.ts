@@ -91,22 +91,35 @@ const relayScript = Arr.join("")([
 ])
 
 /**
+ * Internal deadline for `mcpCommand` waiting on the session relay. Kept short
+ * so a silent or hung relay still fails closed (exit 2) before Codex's own
+ * hook command timeout kills the process.
+ */
+const mcpRelayTimeoutMs = 10_000
+
+/**
  * Sends stdin to the socket as an MCP check, and exits 0 only if the answer is
  * `allow`; otherwise it prints the answer (the refusal) and fails, which
- * `mcpCommand` turns into a refusal. No single quotes (see `relayCommand`).
+ * `mcpCommand` turns into a refusal. On error, empty response, or timeout,
+ * prints a fail-closed refusal and exits non-zero. No single quotes (see
+ * `relayCommand`).
  */
-const mcpScript = Arr.join("")([
-  `process.on("uncaughtException",()=>process.exit(1));`,
-  `const c=require("node:net").connect(process.env.${socketVariable});`,
-  `let i="",o="";`,
-  `c.setEncoding("utf8");`,
-  `c.on("data",(d)=>{o+=d});`,
-  `c.on("error",()=>{});`,
-  `c.on("close",()=>{if(o==="allow")process.exit(0);process.stderr.write(o||"This MCP tool call was refused: effect-agent could not check it.");process.exit(1)});`,
-  `process.stdin.setEncoding("utf8");`,
-  `process.stdin.on("data",(d)=>{i+=d});`,
-  `process.stdin.on("end",()=>{c.write("mcp "+i.replace(/\\n/g," ")+"\\n")});`
-])
+const makeMcpScript = (timeoutMs: number) =>
+  Arr.join("")([
+    `const deny="This MCP tool call was refused: effect-agent could not check it.";`,
+    `let done=false,t;const finish=(ok,s)=>{if(done)return;done=true;clearTimeout(t);if(ok)process.exit(0);process.stderr.write(s||deny);process.exit(1)};`,
+    `process.on("uncaughtException",()=>finish(false,deny));`,
+    `const c=require("node:net").connect(process.env.${socketVariable});`,
+    `t=setTimeout(()=>{try{c.destroy()}catch{};finish(false,deny)},${timeoutMs});`,
+    `let i="",o="";`,
+    `c.setEncoding("utf8");`,
+    `c.on("data",(d)=>{o+=d});`,
+    `c.on("error",()=>{finish(false,deny)});`,
+    `c.on("close",()=>{finish(o==="allow",o)});`,
+    `process.stdin.setEncoding("utf8");`,
+    `process.stdin.on("data",(d)=>{i+=d});`,
+    `process.stdin.on("end",()=>{c.write("mcp "+i.replace(/\\n/g," ")+"\\n")});`
+  ])
 
 const shellQuote = (s: string) => `'${Str.replaceAll("'", `'\\''`)(s)}'`
 
@@ -121,13 +134,13 @@ export const relayCommand = (execPath: string = process.execPath): string =>
 
 /**
  * The hook command that checks an MCP call against `SessionOptions.mcp`. Anything
- * but the session's `allow`, including a runtime that won't start, exits 2,
- * which refuses the call.
+ * but the session's `allow`, including a runtime that won't start or a relay
+ * that does not answer within `timeoutMs`, exits 2, which refuses the call.
  *
  * @internal
  */
-export const mcpCommand = (execPath: string = process.execPath): string =>
-  `ELECTRON_RUN_AS_NODE=1 BUN_BE_BUN=1 ${shellQuote(execPath)} -e ${shellQuote(mcpScript)} || exit 2`
+export const mcpCommand = (execPath: string = process.execPath, timeoutMs: number = mcpRelayTimeoutMs): string =>
+  `ELECTRON_RUN_AS_NODE=1 BUN_BE_BUN=1 ${shellQuote(execPath)} -e ${shellQuote(makeMcpScript(timeoutMs))} || exit 2`
 
 /**
  * Matches MCP tools by the name a hook sees.
@@ -387,7 +400,7 @@ export const answer = (
     const decoded = decodeCall(line)
     if (Option.isNone(decoded)) return Effect.succeed("")
     const call = decoded.value
-    const tool = { callId: call.tool_use_id ?? "", name: call.tool_name ?? "", input: call.tool_input }
+    const tool = { callId: call.tool_use_id ?? "", name: call.tool_name ?? "", input: call.tool_input ?? {} }
     switch (call.hook_event_name) {
       case "PreToolUse":
         return hooks.beforeTool === undefined
@@ -494,11 +507,20 @@ export const serve = (
           sockets.add(socket)
           let input = ""
           let fiber: Fiber.Fiber<void> | null = null
+          let responded = false
           socket.setEncoding("utf8")
           socket.on("error", () => {})
           socket.on("close", () => {
             sockets.delete(socket)
-            if (fiber !== null && !stopping) fiber.pipe(Fiber.interrupt, run)
+            if (fiber !== null && !stopping) {
+              const interrupted = fiber.pipe(Fiber.interrupt)
+              const cleanup = responded
+                ? interrupted
+                : Effect.logWarning(
+                  "Codex hook relay client disconnected before response (hook timed out or was cancelled)"
+                ).pipe(Effect.andThen(interrupted))
+              run(cleanup)
+            }
           })
           socket.on("data", (data: string) => {
             input += data
@@ -507,7 +529,10 @@ export const serve = (
             // Not started until it's in `running`: a hook's first step could end up closing this scope.
             const call = Effect.yieldNow.pipe(
               Effect.andThen(answer(hooks, Str.slice(0, end.value)(input), consumeFailed, mcp)),
-              Effect.map((output) => void socket.end(output)),
+              Effect.map((output) => {
+                responded = true
+                socket.end(output)
+              }),
               run
             )
             fiber = call

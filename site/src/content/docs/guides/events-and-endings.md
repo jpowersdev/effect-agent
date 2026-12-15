@@ -2,7 +2,7 @@
 title: "Events and endings"
 description: "Follow a turn as it runs, store what happened, and handle the ways it fails."
 sidebar:
-  order: 3
+  order: 4
 ---
 
 All providers emit the same events, and a turn ends either with its result or with one

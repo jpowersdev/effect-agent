@@ -31,6 +31,7 @@ import { join } from "node:path"
 import { DetachedAgent, HostProtocol, HostSpec } from "../src/host/index.ts"
 import { type Hooks, refuseTool } from "../src/index.ts"
 import * as HookBridge from "../src/internal/host/hookBridge.ts"
+import * as Host from "../src/internal/host/host.ts"
 import { at } from "./support/fixture.ts"
 import { host } from "./support/hostCommand.ts"
 import { liveHosts, tmpRoot } from "./support/node.ts"
@@ -462,5 +463,33 @@ describe("hooks on detached sessions over a recording with hook calls", () => {
       const result = yield* Fiber.join(pending)
       expect(result).toEqual(refuseTool("blocked-by-A"))
       yield* Scope.close(scopeA, Exit.void)
+    }).pipe(Effect.scoped))
+
+  it.effect("clientHooks normalizes undefined tool input to {} for HookRequest JSON encoding", () =>
+    Effect.gen(function*() {
+      const bridge = yield* HookBridge.make()
+      const hooks = Host.clientHooks(bridge)
+      const reg = Deferred.makeUnsafe<void>()
+      const req = Deferred.makeUnsafe<HostProtocol.HookRequest>()
+      const encodeReq = Schema.encodeEffect(Schema.toCodecJson(HostProtocol.HookRequest))
+
+      yield* bridge.register({ clientId: "A", hooks: ["beforeTool"], timeoutMs: 5_000 }).pipe(
+        Stream.runForEach((item) =>
+          item._tag === "Registered"
+            ? Deferred.succeed(reg, undefined).pipe(Effect.asVoid)
+            : Deferred.succeed(req, item).pipe(Effect.asVoid)
+        ),
+        Effect.forkScoped
+      )
+      yield* Deferred.await(reg)
+
+      const pending = yield* hooks.beforeTool!({ callId: "c1", name: "Bash", input: undefined }).pipe(Effect.forkScoped)
+      const delivered = yield* Deferred.await(req)
+      expect(delivered.call).toEqual({ callId: "c1", name: "Bash", input: {} })
+      const encoded = yield* encodeReq(delivered)
+      expect(encoded).toMatchObject({ call: { callId: "c1", name: "Bash", input: {} } })
+      yield* bridge.respond(delivered.hookId, "nope", true, delivered.deliveryId)
+      const outcome = yield* Fiber.join(pending)
+      expect(outcome).toEqual(refuseTool("nope"))
     }).pipe(Effect.scoped))
 })

@@ -167,19 +167,34 @@ export interface Options {
 }
 
 /**
+ * Types for the `CodexAppServer` service.
+ *
+ * @since 0.15.0
+ * @category services
+ */
+export declare namespace CodexAppServer {
+  /**
+   * The `CodexAppServer` service interface (`yield* CodexAppServer`).
+   *
+   * @since 0.15.0
+   * @category models
+   */
+  export interface Service {
+    readonly connect: (options: ConnectOptions) => Effect.Effect<Connection, AgentError, Scope.Scope>
+    /** The codex version, without starting a session. */
+    readonly version: Effect.Effect<string | null, AgentError>
+  }
+}
+
+/**
  * Starts app-server connections.
  *
  * @since 0.1.0
  * @category services
  */
-export class CodexAppServer extends Context.Service<
-  CodexAppServer,
-  {
-    readonly connect: (options: ConnectOptions) => Effect.Effect<Connection, AgentError, Scope.Scope>
-    /** The codex version, without starting a session. */
-    readonly version: Effect.Effect<string | null, AgentError>
-  }
->()("@jpowersdev/effect-agent/codex/CodexAppServer") {}
+export class CodexAppServer extends Context.Service<CodexAppServer, CodexAppServer.Service>()(
+  "@jpowersdev/effect-agent/codex/CodexAppServer"
+) {}
 
 /**
  * Notifications we never use; opting out keeps recordings small and free of account metadata.

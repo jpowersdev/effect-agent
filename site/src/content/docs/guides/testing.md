@@ -2,7 +2,7 @@
 title: "Testing"
 description: "Test code that uses effect-agent against recorded sessions, with no agent running."
 sidebar:
-  order: 7
+  order: 8
 ---
 
 ## Record a session

@@ -5,7 +5,9 @@ sidebar:
   order: 1
 ---
 
-Your program asks for `Agent`. Which agent runs is decided by the layer you provide.
+Your program asks for `Agent`. Which provider handles a session is decided by the layer
+you provide — you can provide one layer for the whole app or mix different provider layers
+per task in the same running program.
 
 ## Use Claude Code
 
@@ -57,23 +59,6 @@ import { AntigravityAcp, AntigravityAgent } from "@jpowersdev/effect-agent/antig
 const Antigravity = AntigravityAgent.layer().pipe(
   Layer.provide(AntigravityAcp.layer()),
   Layer.provide(NodeServices.layer)
-)
-```
-
-## Pick one at startup
-
-All three layers provide the same `Agent` service, so the choice can come from config.
-
-```ts
-const Provider = process.env.AGENT === "codex"
-  ? Codex
-  : process.env.AGENT === "antigravity"
-  ? Antigravity
-  : Claude
-
-program.pipe(
-  Effect.provide(Provider),
-  NodeRuntime.runMain
 )
 ```
 

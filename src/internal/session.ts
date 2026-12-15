@@ -42,11 +42,17 @@ export const optionsProblem = (
   run: {
     readonly resume?: unknown
     readonly fork?: boolean
+    readonly disable?: SessionOptions["disable"]
     readonly watchdog?: SessionOptions["watchdog"]
   }
 ): string | null => {
   if (run.fork === true && run.resume === undefined) {
     return "fork: there is no session to fork; set resume to the session to copy"
+  }
+  if (run.disable?.tools !== undefined) {
+    for (const name of run.disable.tools) {
+      if (Str.trim(name) === "") return "disable.tools: tool name must be non-empty"
+    }
   }
   if (run.watchdog !== undefined) {
     const idleMs = durationMillis(run.watchdog.idle)

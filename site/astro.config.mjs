@@ -24,7 +24,24 @@ export default defineConfig({
       ],
       customCss: ["./src/styles/custom.css"],
       // Code fits the content column from 1440px up; narrower screens wrap it
-      expressiveCode: { defaultProps: { wrap: true } },
+      expressiveCode: {
+        defaultProps: { wrap: true },
+        // Night Owl dims `meta.type.parameters.ts entity.name.type` to slate grey
+        // (and omits `entity.name.type.module.ts` where it sets `.tsx`), which
+        // splits `Schema.Struct` / `Effect.Effect` / `Agent.Service` into
+        // grey.orange. Keep Starlight's theme intact and unify those to its
+        // normal type color.
+        customizeTheme(theme) {
+          const typeColor = theme.type === "dark" ? "#ffcb8b" : "#111111"
+          for (const rule of theme.settings) {
+            if (rule.name === "TypeScript[React] Entity Name Types as Parameters") {
+              rule.settings.foreground = typeColor
+            } else if (rule.name === "TypeScript Entity Name Type" && Array.isArray(rule.scope)) {
+              rule.scope.push("entity.name.type.module.ts")
+            }
+          }
+        },
+      },
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/jpowersdev/effect-agent" }],
       editLink: { baseUrl: "https://github.com/jpowersdev/effect-agent/edit/main/site/" },
       sidebar: [
